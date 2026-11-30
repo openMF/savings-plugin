@@ -18,4 +18,5 @@ public record BaseTellerReturnedCheckSearchData(
     Long tellerId,
     Long cashierId,
     Long officeId,
-    String officeName) {}
+    String officeName,
+    String originType) {}

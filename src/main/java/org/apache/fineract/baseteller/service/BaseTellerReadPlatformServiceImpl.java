@@ -176,7 +176,7 @@ public class BaseTellerReadPlatformServiceImpl implements BaseTellerReadPlatform
     }
     if (StringUtils.isNotBlank(customerName)) {
       where.append(" AND LOWER(COALESCE(c.display_name, '')) LIKE :customerName");
-      params.put("customerName", "%" + customerName.toLowerCase(Locale.ROOT) + "%");
+      params.put("customerName", "%" + customerName.trim().toLowerCase(Locale.ROOT) + "%");
     }
     if (tellerId != null) {
       where.append(" AND rc.teller_id = :tellerId");
@@ -188,7 +188,7 @@ public class BaseTellerReadPlatformServiceImpl implements BaseTellerReadPlatform
     }
     if (StringUtils.isNotBlank(checkNumber)) {
       where.append(" AND LOWER(rc.check_number) = :checkNumber");
-      params.put("checkNumber", checkNumber.toLowerCase(Locale.ROOT));
+      params.put("checkNumber", checkNumber.trim().toLowerCase(Locale.ROOT));
     }
     if (clientId != null) {
       where.append(" AND rc.client_id = :clientId");
@@ -411,7 +411,7 @@ public class BaseTellerReadPlatformServiceImpl implements BaseTellerReadPlatform
     return "SELECT rc.id, rc.deposit_check_detail_id, rc.check_number, rc.client_id,"
         + " c.display_name AS customer_name, rc.savings_account_id, sa.account_no,"
         + " rc.amount, rc.currency_code, rc.returned_on_date, rc.status,"
-        + " rc.teller_id, rc.cashier_id, rc.office_id, off.name AS office_name"
+        + " rc.teller_id, rc.cashier_id, rc.office_id, off.name AS office_name, rc.origin_type"
         + " FROM m_base_teller_returned_check rc"
         + " JOIN m_client c ON c.id = rc.client_id"
         + " LEFT JOIN m_savings_account sa ON sa.id = rc.savings_account_id"
@@ -425,7 +425,7 @@ public class BaseTellerReadPlatformServiceImpl implements BaseTellerReadPlatform
         + " rc.savings_account_id, sa.account_no, rc.amount, rc.currency_code,"
         + " rc.returned_on_date, rc.return_reason, rc.status, rc.teller_id, rc.cashier_id,"
         + " rc.office_id, off.name AS office_name, s.id AS settlement_id,"
-        + " s.receipt_number AS settlement_receipt_number, rc.settled_on_utc"
+        + " s.receipt_number AS settlement_receipt_number, rc.settled_on_utc, rc.origin_type"
         + " FROM m_base_teller_returned_check rc"
         + " LEFT JOIN m_base_teller_deposit d ON d.id = rc.deposit_id"
         + " LEFT JOIN m_base_teller_credit_payment cp ON cp.id = rc.credit_payment_id"
@@ -623,7 +623,8 @@ public class BaseTellerReadPlatformServiceImpl implements BaseTellerReadPlatform
           nullableLong(rs, "teller_id"),
           nullableLong(rs, "cashier_id"),
           nullableLong(rs, "office_id"),
-          rs.getString("office_name"));
+          rs.getString("office_name"),
+          rs.getString("origin_type"));
     }
   }
 
@@ -656,7 +657,8 @@ public class BaseTellerReadPlatformServiceImpl implements BaseTellerReadPlatform
           rs.getString("office_name"),
           nullableLong(rs, "settlement_id"),
           rs.getString("settlement_receipt_number"),
-          offsetDateTime(rs, "settled_on_utc"));
+          offsetDateTime(rs, "settled_on_utc"),
+          rs.getString("origin_type"));
     }
   }
 
