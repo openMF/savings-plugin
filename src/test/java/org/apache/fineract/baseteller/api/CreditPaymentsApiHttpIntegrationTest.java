@@ -14,7 +14,6 @@ import static org.hamcrest.Matchers.notNullValue;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 
-import io.restassured.http.ContentType;
 import io.restassured.response.Response;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
@@ -157,7 +156,7 @@ class CreditPaymentsApiHttpIntegrationTest extends SavingsIntegrationTestBase {
     assertEquals("1", querySingleValueInDefaultTenant(
         "SELECT COUNT(*) FROM m_cashier_transactions ct JOIN m_base_teller_credit_payment p"
             + " ON ct.entity_type='BASE_TELLER_CREDIT_PAYMENT' AND ct.entity_id=p.id"
-            + " WHERE p.loan_id=" + loanId));
+            + " WHERE p.idempotency_key='cash-payment-1'"));
     assertEquals("0.000000", querySingleValueInDefaultTenant(
         "SELECT (SUM(CASE WHEN type_enum=1 THEN amount ELSE 0 END)-"
             + "SUM(CASE WHEN type_enum=2 THEN amount ELSE 0 END))::numeric(19,6)"
@@ -280,6 +279,323 @@ class CreditPaymentsApiHttpIntegrationTest extends SavingsIntegrationTestBase {
         + currency + "\",\"paymentTypeId\":" + cashPaymentTypeId + ",\"transactionDate\":\"" + uiDate
         + "\",\"denominations\":[{\"denominationId\":\"" + cashDenomination + "\",\"value\":10,\"quantity\":"
         + tens + "}]}";
+  }
+
+  @Test
+  void contextConfigurationFailuresAreStructuredAndCannotAuthorizeDirectPayments() {
+    final String[] cases = {
+      "missing-staff",
+      "no-allocation",
+      "expired",
+      "future",
+      "wrong-office",
+      "ambiguous",
+      "inactive-staff",
+      "inactive-teller"
+    };
+    for (String scenario : cases) {
+      final String username = contextUser(scenario);
+      final String cashierFilter =
+          " WHERE staff_id=(SELECT staff_id FROM m_appuser WHERE username="
+              + sqlLiteral(username)
+              + ")";
+      final String tellerFilter =
+          " WHERE id=(SELECT teller_id FROM m_cashiers" + cashierFilter + " LIMIT 1)";
+      final String suffix;
+      switch (scenario) {
+        case "missing-staff" -> {
+          contextSql("UPDATE m_appuser SET staff_id=NULL WHERE username=%s", username);
+          suffix = "cashier.context.required";
+        }
+        case "no-allocation" -> {
+          contextSql("DELETE FROM m_cashiers" + cashierFilter);
+          suffix = "cashier.not.allocated";
+        }
+        case "expired" -> {
+          contextSql("UPDATE m_cashiers SET end_date=%s::date-1" + cashierFilter, businessDate);
+          suffix = "cashier.not.allocated";
+        }
+        case "future" -> {
+          contextSql("UPDATE m_cashiers SET start_date=%s::date+1" + cashierFilter, businessDate);
+          suffix = "cashier.not.allocated";
+        }
+        case "wrong-office" -> {
+          final Long office =
+              resource(
+                  postAdmin(
+                      "/offices",
+                      "{\"name\":\"WEB1496 Other\",\"parentId\":1,\"openingDate\":\""
+                          + businessDate
+                          + "\",\"dateFormat\":\"yyyy-MM-dd\",\"locale\":\"en\"}"));
+          contextSql("UPDATE m_tellers SET office_id=%s" + tellerFilter, office);
+          suffix = "cashier.not.allocated";
+        }
+        case "ambiguous" -> {
+          contextSql(
+              "INSERT INTO m_cashiers(staff_id,teller_id,full_day) SELECT staff_id,teller_id,true"
+                  + " FROM m_cashiers"
+                  + cashierFilter);
+          suffix = "cashier.allocation.ambiguous";
+        }
+        case "inactive-staff" -> {
+          contextSql(
+              "UPDATE m_staff SET is_active=false WHERE id=(SELECT staff_id FROM m_appuser WHERE"
+                  + " username=%s)",
+              username);
+          suffix = "cashier.staff.inactive";
+        }
+        case "inactive-teller" -> {
+          contextSql("UPDATE m_tellers SET state=400" + tellerFilter);
+          suffix = "cashier.not.allocated";
+        }
+        default -> throw new AssertionError(scenario);
+      }
+      final String before = financialSnapshot();
+      final Response response =
+          given(SavingsTestUtils.requestSpecWithAuth(getFineractPort(), username, "password"))
+              .when()
+              .get(PATH + "/context");
+      response
+          .then()
+          .statusCode(403)
+          .body(
+              "errors[0].userMessageGlobalisationCode",
+              equalTo("error.msg.base.teller.credit.payment." + suffix));
+      final String body =
+          paymentBody(
+              "web1496-" + scenario,
+              "CASH",
+              10,
+              cashPaymentTypeId,
+              "\"denominations\":[{\"denominationId\":\""
+                  + cashDenomination
+                  + "\",\"quantity\":1}]");
+      postAs(username, PATH + "/preview", body, 403).then().body(containsString(suffix));
+      postAs(username, PATH, body, 403).then().body(containsString(suffix));
+      assertEquals(before, financialSnapshot());
+    }
+    // Authentication and role denial remain native security failures.
+    given(SavingsTestUtils.requestSpec(getFineractPort()))
+        .auth()
+        .none()
+        .when()
+        .get(PATH + "/context")
+        .then()
+        .statusCode(401);
+    final String denied = contextUser("no-permission");
+    contextSql(
+        "DELETE FROM m_appuser_role WHERE appuser_id=(SELECT id FROM m_appuser WHERE username=%s)",
+        denied);
+    given(SavingsTestUtils.requestSpecWithAuth(getFineractPort(), denied, "password"))
+        .when()
+        .get(PATH + "/context")
+        .then()
+        .statusCode(403)
+        .body("userMessageGlobalisationCode", equalTo("error.msg.not.authorized"));
+  }
+
+  @Test
+  void administratorCanRepairMissingStaffThroughNativeUserAdministration() {
+    final String username = contextUser("admin-recovery");
+    final String userId =
+        querySingleValueInDefaultTenant(
+            "SELECT id FROM m_appuser WHERE username=" + sqlLiteral(username));
+    final String staffId =
+        querySingleValueInDefaultTenant(
+            "SELECT staff_id FROM m_appuser WHERE username=" + sqlLiteral(username));
+    contextSql("UPDATE m_appuser SET staff_id=NULL WHERE id=%s", userId);
+    given(SavingsTestUtils.requestSpecWithAuth(getFineractPort(), username, "password"))
+        .when()
+        .get(PATH + "/context")
+        .then()
+        .statusCode(403)
+        .body(containsString("cashier.context.required"));
+    given(SavingsTestUtils.requestSpecWithAuth(getFineractPort(), "mifos", "password"))
+        .body("{\"officeId\":1,\"staffId\":" + staffId + "}")
+        .when()
+        .put(API + "/users/" + userId)
+        .then()
+        .log()
+        .ifValidationFails()
+        .statusCode(200);
+    given(SavingsTestUtils.requestSpecWithAuth(getFineractPort(), username, "password"))
+        .when()
+        .get(PATH + "/context")
+        .then()
+        .statusCode(200)
+        .body("officeId", equalTo(1))
+        .body("cashierId", notNullValue());
+  }
+
+  @Test
+  void configurationIsMethodSpecificAndExpiredAssignmentsBlockNewPaymentsButAllowReplay() {
+    final String username = contextUser("ready");
+    final String beforeContext = financialSnapshot();
+    given(SavingsTestUtils.requestSpecWithAuth(getFineractPort(), username, "password"))
+        .when()
+        .get(PATH + "/context")
+        .then()
+        .statusCode(200)
+        .body("officeId", equalTo(1))
+        .body("businessDate", equalTo(businessDate))
+        .body("tellerId", notNullValue())
+        .body("cashierId", notNullValue());
+    assertEquals(beforeContext, financialSnapshot());
+    final String cashBody =
+        paymentBody(
+            "web1496-valid-cash",
+            "CASH",
+            10,
+            cashPaymentTypeId,
+            "\"denominations\":[{\"denominationId\":\"" + cashDenomination + "\",\"quantity\":1}]");
+    final String wrongType =
+        cashBody
+            .replace("web1496-valid-cash", "web1496-wrong-type")
+            .replace(
+                "\"paymentTypeId\":" + cashPaymentTypeId,
+                "\"paymentTypeId\":" + checkPaymentTypeId);
+    postAs(username, PATH + "/preview", wrongType, 403)
+        .then()
+        .body(containsString("payment.type.mismatch"));
+    postAs(username, PATH, wrongType, 403).then().body(containsString("payment.type.mismatch"));
+    // No check bank must not block cash, including execution.
+    contextSql("UPDATE m_base_teller_bank SET active=false WHERE id=%s", bankId);
+    final Response cash;
+    try {
+      given(SavingsTestUtils.requestSpecWithAuth(getFineractPort(), username, "password"))
+          .when()
+          .get(PATH + "/context")
+          .then()
+          .statusCode(200)
+          .body("banks", empty());
+      postAs(username, PATH + "/preview", cashBody, 200);
+      cash = postAs(username, PATH, cashBody, 200);
+      postAs(
+              username,
+              PATH + "/preview",
+              paymentBody(
+                  "web1496-bank-disabled",
+                  "CHECK",
+                  10,
+                  checkPaymentTypeId,
+                  checkJson("149600", "SUBJECT_TO_COLLECTION")),
+              403)
+          .then()
+          .body(containsString("bank.invalid"));
+      postAs(
+              username,
+              PATH,
+              paymentBody(
+                  "web1496-bank-disabled",
+                  "CHECK",
+                  10,
+                  checkPaymentTypeId,
+                  checkJson("149600", "SUBJECT_TO_COLLECTION")),
+              403)
+          .then()
+          .body(containsString("bank.invalid"));
+    } finally {
+      contextSql("UPDATE m_base_teller_bank SET active=true WHERE id=%s", bankId);
+    }
+    final Number pendingCheck;
+    // Denominations are needed only for cash in the selected loan currency.
+    contextSql(
+        "UPDATE m_service_payment_denomination SET active=false WHERE identifier=%s AND"
+            + " currency_code=%s",
+        cashDenomination, currency);
+    try {
+      postAs(username, PATH + "/preview", cashBody, 403)
+          .then()
+          .body(containsString("denomination.unsupported"));
+      postAs(username, PATH, cashBody.replace("web1496-valid-cash", "web1496-cash-disabled"), 403)
+          .then()
+          .body(containsString("denomination.unsupported"));
+      given(SavingsTestUtils.requestSpecWithAuth(getFineractPort(), username, "password"))
+          .when()
+          .get(PATH + "/context")
+          .then()
+          .statusCode(200);
+      final String checkBody =
+          paymentBody(
+              "web1496-check-no-cash",
+              "CHECK",
+              10,
+              checkPaymentTypeId,
+              checkJson("149601", "SUBJECT_TO_COLLECTION"));
+      final String balance = outstanding();
+      postAs(username, PATH + "/preview", checkBody, 200);
+      final Response pending = postAs(username, PATH, checkBody, 200);
+      pending.then().body("status", equalTo("PENDING_COLLECTION"));
+      pendingCheck = pending.path("check.id");
+      assertEquals(balance, outstanding());
+    } finally {
+      contextSql(
+          "UPDATE m_service_payment_denomination SET active=true WHERE identifier=%s AND"
+              + " currency_code=%s",
+          cashDenomination, currency);
+    }
+    contextSql(
+        "UPDATE m_cashiers SET end_date=%s::date-1 WHERE staff_id=(SELECT staff_id FROM m_appuser"
+            + " WHERE username=%s)",
+        businessDate, username);
+    final String before = financialSnapshot();
+    postAs(username, PATH, cashBody, 200)
+        .then()
+        .body("loanTransactionId", equalTo(cash.path("loanTransactionId")));
+    given(SavingsTestUtils.requestSpecWithAuth(getFineractPort(), username, "password"))
+        .when()
+        .get(PATH + "/" + cash.path("receiptNumber"))
+        .then()
+        .statusCode(200);
+    final String newBody = cashBody.replace("web1496-valid-cash", "web1496-after-expiry");
+    postAs(username, PATH + "/preview", newBody, 403)
+        .then()
+        .body(containsString("cashier.not.allocated"));
+    postAs(username, PATH, newBody, 403).then().body(containsString("cashier.not.allocated"));
+    assertEquals(before, financialSnapshot());
+    postAs(
+            username,
+            PATH + "/checks/" + pendingCheck + "/clear",
+            "{\"idempotencyKey\":\"web1496-clear-after-expiry\"}",
+            200)
+        .then()
+        .body("status", equalTo("CLEARED"))
+        .body("loanTransactionId", notNullValue());
+  }
+
+  private static String contextUser(String suffix) {
+    final String username = "web1496-" + suffix;
+    contextSql(
+        """
+        INSERT INTO m_staff(is_loan_officer,office_id,firstname,lastname,display_name,is_active)
+        VALUES(false,1,'WEB1496',%s,%s,true);
+        INSERT INTO m_tellers(office_id,name,state) VALUES(1,%s,300);
+        INSERT INTO m_cashiers(staff_id,teller_id,full_day)
+        SELECT s.id,t.id,true FROM m_staff s,m_tellers t WHERE s.display_name=%s AND t.name=%s;
+        INSERT INTO m_appuser(office_id,staff_id,username,firstname,lastname,password,email,
+          firsttime_login_remaining,nonexpired,nonlocked,nonexpired_credentials,enabled,
+          last_time_password_updated,password_never_expires)
+        SELECT 1,s.id,%s,'WEB1496','Operator',u.password,'web1496@example.test',false,
+          true,true,true,true,CURRENT_DATE,true FROM m_appuser u,m_staff s
+        WHERE u.username='mifos' AND s.display_name=%s;
+        INSERT INTO m_appuser_role(appuser_id,role_id)
+        SELECT u.id,r.id FROM m_appuser u,m_role r WHERE u.username=%s AND r.name='WEB-1253 teller';
+        """,
+        suffix, username, username, username, username, username, username, username);
+    return username;
+  }
+
+  private static void contextSql(String template, Object... parameters) {
+    executeSqlInDefaultTenant(template + ";", parameters);
+  }
+
+  private static String financialSnapshot() {
+    return querySingleValueInDefaultTenant(
+        "SELECT concat_ws(':',"
+            + "(SELECT COUNT(*) FROM m_base_teller_credit_payment),"
+            + "(SELECT COUNT(*) FROM m_loan_transaction),"
+            + "(SELECT COUNT(*) FROM m_cashier_transactions),"
+            + "(SELECT COUNT(*) FROM acc_gl_journal_entry))");
   }
 
   private static void createAndDisburseLoan() {
