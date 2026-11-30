@@ -27,4 +27,5 @@ public record BaseTellerReturnedCheckDetailData(
     String officeName,
     Long settlementId,
     String settlementReceiptNumber,
-    OffsetDateTime settledOnUtc) {}
+    OffsetDateTime settledOnUtc,
+    String originType) {}

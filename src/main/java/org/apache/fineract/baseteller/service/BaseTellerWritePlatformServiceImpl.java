@@ -10,6 +10,7 @@ import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import org.apache.commons.lang3.StringUtils;
@@ -36,6 +37,7 @@ import org.apache.fineract.commands.service.CommandWrapperBuilder;
 import org.apache.fineract.commands.service.PortfolioCommandSourceWritePlatformService;
 import org.apache.fineract.infrastructure.core.data.CommandProcessingResult;
 import org.apache.fineract.infrastructure.core.exception.GeneralPlatformDomainRuleException;
+import org.apache.fineract.infrastructure.core.serialization.JsonParserHelper;
 import org.apache.fineract.infrastructure.core.service.DateUtils;
 import org.apache.fineract.infrastructure.security.service.PlatformSecurityContext;
 import org.apache.fineract.organisation.teller.data.CashierData;
@@ -246,6 +248,7 @@ public class BaseTellerWritePlatformServiceImpl implements BaseTellerWritePlatfo
           "Cash received must be greater than or equal to the returned check amount.");
     }
     validatePaymentType(request);
+    final LocalDate transactionDate = returnedCheckTransactionDate(request);
     final CashierData cashier = resolveCashier(user);
     if (!returnedCheck.officeId().equals(user.getOffice().getId())
         || !returnedCheck.officeId().equals(cashier.getOfficeId())) {
@@ -261,7 +264,7 @@ public class BaseTellerWritePlatformServiceImpl implements BaseTellerWritePlatfo
             request, returnedCheck, user, cashier, receiptNumber, fingerprint, changeAmount);
     insertReturnedCheckSettlementDenominations(settlementId, request.denominations());
     final Long cashierTransactionId =
-        insertCashierCashIn(request, returnedCheck, user, cashier, settlementId);
+        insertCashierCashIn(request, returnedCheck, cashier, settlementId, transactionDate);
     final int updated =
         jdbcTemplate.update(
             "UPDATE m_base_teller_returned_check SET status = ?, cashier_transaction_id = ?,"
@@ -653,21 +656,35 @@ public class BaseTellerWritePlatformServiceImpl implements BaseTellerWritePlatfo
     }
   }
 
+  /** Parses transactionDate with the request dateFormat/locale; blank means the business date. */
+  private static LocalDate returnedCheckTransactionDate(
+      final BaseTellerReturnedCheckPaymentRequest request) {
+    if (StringUtils.isBlank(request.transactionDate())) {
+      return DateUtils.getBusinessLocalDate();
+    }
+    return JsonParserHelper.convertFrom(
+        request.transactionDate(),
+        "transactionDate",
+        StringUtils.defaultIfBlank(request.dateFormat(), "yyyy-MM-dd"),
+        StringUtils.isBlank(request.locale())
+            ? Locale.ENGLISH
+            : JsonParserHelper.localeFromString(request.locale()));
+  }
+
   private Long insertCashierCashIn(
       final BaseTellerReturnedCheckPaymentRequest request,
       final ReturnedCheckForSettlement returnedCheck,
-      final AppUser user,
       final CashierData cashier,
-      final Long settlementId) {
+      final Long settlementId,
+      final LocalDate transactionDate) {
     jdbcTemplate.update(
         "INSERT INTO m_cashier_transactions"
             + " (cashier_id, txn_type, txn_date, txn_amount, txn_note, entity_type,"
-            + " entity_id, currency_code)"
-            + " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            + " entity_id, currency_code, created_date)"
+            + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)",
         cashier.getId(),
         CASHIER_TXN_CASH_IN,
-        StringUtils.defaultIfBlank(
-            request.transactionDate(), DateUtils.getBusinessLocalDate().toString()),
+        transactionDate,
         returnedCheck.amount(),
         StringUtils.defaultIfBlank(request.note(), "Returned check payment"),
         RETURNED_CHECK_RESOURCE,
@@ -829,6 +846,8 @@ public class BaseTellerWritePlatformServiceImpl implements BaseTellerWritePlatfo
           tellerManagementReadPlatformService.getCashiersForTeller(teller.getId(), today, today);
       for (final CashierData cashier : cashiers) {
         if (staffId.equals(cashier.getStaffId())) {
+          // Fineract's cashier mapper leaves officeId empty; the teller owns the office.
+          cashier.setOfficeId(teller.getOfficeId());
           matchingCashiers.add(cashier);
         }
       }
