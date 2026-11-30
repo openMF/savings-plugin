@@ -10,11 +10,9 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
-import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
-import java.util.Collection;
 import java.util.List;
 import java.util.Locale;
 import lombok.RequiredArgsConstructor;
@@ -43,8 +41,6 @@ import org.apache.fineract.infrastructure.core.exception.GeneralPlatformDomainRu
 import org.apache.fineract.infrastructure.core.service.DateUtils;
 import org.apache.fineract.infrastructure.security.service.PlatformSecurityContext;
 import org.apache.fineract.organisation.teller.data.CashierData;
-import org.apache.fineract.organisation.teller.data.TellerData;
-import org.apache.fineract.organisation.teller.service.TellerManagementReadPlatformService;
 import org.apache.fineract.portfolio.loanaccount.data.LoanAccountData;
 import org.apache.fineract.portfolio.loanaccount.data.LoanSummaryData;
 import org.apache.fineract.portfolio.loanaccount.data.LoanTransactionData;
@@ -76,7 +72,7 @@ public class CreditPaymentPlatformServiceImpl
   private final BaseTellerReadPlatformService baseTellerReadPlatformService;
   private final LoanReadPlatformService loanReadPlatformService;
   private final PaymentTypeReadService paymentTypeReadService;
-  private final TellerManagementReadPlatformService tellerManagementReadPlatformService;
+  private final CreditPaymentCashierResolver cashierResolver;
   private final PortfolioCommandSourceWritePlatformService commandService;
 
   @Override
@@ -319,12 +315,12 @@ public class CreditPaymentPlatformServiceImpl
   }
 
   private Prepared prepare(final CreditPaymentRequest request, final AppUser user) {
+    final CashierData cashier = resolveCashier(user);
     final LoanAccountData loan = validatePayableLoan(request.loanId(), request.clientId(), request.currencyCode(), user);
     final PaymentTypeData paymentType = paymentTypeReadService.retrieveOne(request.paymentTypeId());
     if ((request.paymentMethod() == CreditPaymentMethod.CASH) != Boolean.TRUE.equals(paymentType.getIsCashPayment())) {
       throw invalid("payment.type.mismatch", "Payment type does not match the selected payment method.");
     }
-    final CashierData cashier = resolveCashier(user);
     if (request.paymentMethod() == CreditPaymentMethod.CHECK) {
       final CreditPaymentBankData bank = activeBank(request.check().bankId());
       return new Prepared(loan, cashier, List.of(), request.amount(), BigDecimal.ZERO, bank);
@@ -393,7 +389,12 @@ public class CreditPaymentPlatformServiceImpl
           "SELECT value FROM m_service_payment_denomination WHERE active=true"
               + " AND LOWER(currency_code)=LOWER(?) AND LOWER(identifier)=LOWER(?)",
           (rs, row) -> rs.getBigDecimal(1), currency, item.denominationId().trim());
-      if (values.isEmpty()) throw invalid("denomination.unsupported", "Denomination is not configured for this currency.");
+      if (values.isEmpty()) {
+        throw invalid(
+            "denomination.unsupported",
+            "An active denomination is required for the loan currency. Ask an administrator to"
+                + " configure cash denominations, then refresh context.");
+      }
       final BigDecimal configured = values.get(0);
       if (configured.signum() <= 0 || configured.stripTrailingZeros().scale() > decimals) {
         throw invalid("denomination.configuration.invalid", "Configured denomination is invalid for this currency.");
@@ -410,7 +411,12 @@ public class CreditPaymentPlatformServiceImpl
     final List<CreditPaymentBankData> rows = jdbcTemplate.query(
         "SELECT id,code,name FROM m_base_teller_bank WHERE id=? AND active=true",
         (rs, row) -> new CreditPaymentBankData(rs.getLong(1), rs.getString(2), rs.getString(3)), id);
-    if (rows.isEmpty()) throw invalid("bank.invalid", "Bank is not active or does not exist.");
+    if (rows.isEmpty()) {
+      throw invalid(
+          "bank.invalid",
+          "An active bank is required for check payments. Ask an administrator to configure the"
+              + " bank, then refresh context.");
+    }
     return rows.get(0);
   }
 
@@ -585,12 +591,7 @@ public class CreditPaymentPlatformServiceImpl
   private AppUser readableUser() { final AppUser user = context.authenticatedUser(); user.validateHasReadPermission(RESOURCE); return user; }
 
   private CashierData resolveCashier(final AppUser user) {
-    if (user.getStaffId() == null || user.getOffice() == null) throw invalid("cashier.context.required", "Authenticated user must be linked to staff and office.");
-    final LocalDate date = DateUtils.getBusinessLocalDate();
-    final Collection<TellerData> tellers = tellerManagementReadPlatformService.getTellers(user.getOffice().getId());
-    for (TellerData teller : tellers) for (CashierData cashier : tellerManagementReadPlatformService.getCashiersForTeller(teller.getId(), date, date))
-      if (user.getStaffId().equals(cashier.getStaffId())) return cashier;
-    throw invalid("cashier.not.allocated", "Authenticated user has no active cashier allocation.");
+    return cashierResolver.resolve(user);
   }
 
   private static void validateOffice(final Long officeId, final AppUser user) {
