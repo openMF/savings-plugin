@@ -7,6 +7,8 @@
 package org.apache.fineract.baseteller.api;
 
 import static io.restassured.RestAssured.given;
+import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.empty;
 import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.notNullValue;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -15,6 +17,8 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import io.restassured.http.ContentType;
 import io.restassured.response.Response;
 import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
+import java.util.Locale;
 import org.apache.fineract.testing.support.SavingsIntegrationTestBase;
 import org.apache.fineract.testing.support.SavingsTestUtils;
 import org.junit.jupiter.api.BeforeAll;
@@ -24,6 +28,8 @@ class CreditPaymentsApiHttpIntegrationTest extends SavingsIntegrationTestBase {
 
   private static final String PATH =
       SavingsTestUtils.CONTEXT_PATH + "/api/v2/base-teller/credit-payments";
+  private static final String RETURNED_PATH =
+      SavingsTestUtils.CONTEXT_PATH + "/api/v2/base-teller/returned-checks";
   private static final String API = SavingsTestUtils.CONTEXT_PATH + "/api/v1";
   private static final String USERNAME = "web1253-teller";
   private static final String NO_CLEAR_USERNAME = "web1253-no-clear";
@@ -69,7 +75,8 @@ class CreditPaymentsApiHttpIntegrationTest extends SavingsIntegrationTestBase {
         WHERE r.name='WEB-1253 teller' AND p.code IN
           ('READ_BASE_TELLER_CREDIT_PAYMENT','CREATE_BASE_TELLER_CREDIT_PAYMENT',
            'REPRINT_BASE_TELLER_CREDIT_PAYMENT','RETURN_BASE_TELLER_CREDIT_PAYMENT_CHECK',
-           'AUTHORIZE_BASE_TELLER_CHECK_CLEARING','REPAYMENT_LOAN')
+           'AUTHORIZE_BASE_TELLER_CHECK_CLEARING','REPAYMENT_LOAN',
+           'READ_BASE_TELLER_RETURNED_CHECK_PAYMENT','CREATE_BASE_TELLER_RETURNED_CHECK_PAYMENT')
         ON CONFLICT DO NOTHING;
 
         INSERT INTO m_role_permission (role_id,permission_id)
@@ -190,6 +197,89 @@ class CreditPaymentsApiHttpIntegrationTest extends SavingsIntegrationTestBase {
         .then().body("status", equalTo("RETURNED")).body("loanTransactionId", equalTo(null));
     assertEquals(beforeReturn, outstanding());
     assertEquals("LOAN", querySingleValueInDefaultTenant("SELECT origin_type FROM m_base_teller_returned_check WHERE credit_payment_check_id=" + returnedCheckId));
+    assertEquals("1", querySingleValueInDefaultTenant("SELECT COUNT(*) FROM m_base_teller_returned_check WHERE credit_payment_check_id=" + returnedCheckId));
+
+    // WEB-1494: the returned check is retrievable by the Returned Check Payment search.
+    final String returnedOn = querySingleValueInDefaultTenant(
+        "SELECT returned_on_date::text FROM m_base_teller_returned_check WHERE credit_payment_check_id=" + returnedCheckId);
+    final String beforeSearch = returnedCheckSnapshot();
+    final Response found = searchReturnedChecks(returnedOn, "  web1253 BORROWER ", tellerId(),
+        currency.toLowerCase(Locale.ROOT));
+    final String loanReturn = "pageItems.find { it.checkNumber == '90002' }";
+    found.then().body(loanReturn + ".originType", equalTo("LOAN")).body(loanReturn + ".status", equalTo("RETURNED"));
+    assertEquals(beforeSearch, returnedCheckSnapshot());
+    searchReturnedChecks(LocalDate.parse(returnedOn).minusDays(1).toString(), "web1253", tellerId(), currency)
+        .then().body("totalFilteredRecords", equalTo(0)).body("pageItems", empty());
+    final Number loanReturnId = found.path(loanReturn + ".id");
+    get(RETURNED_PATH + "/" + loanReturnId).then().body("originType", equalTo("LOAN"));
+    post(RETURNED_PATH + "/" + loanReturnId + "/settle", settleBody("web1494-loan-settle", 2), 403)
+        .then().body(containsString("loan.settlement.unsupported"));
+    assertEquals(beforeSearch, returnedCheckSnapshot());
+  }
+
+  @Test
+  void savingsReturnedCheckSettlesOnceWithReceipt() {
+    // No API records savings-deposit returns (WEB-1494); this fixture stands in for that producer.
+    executeSqlInDefaultTenant(
+        """
+        INSERT INTO m_base_teller_returned_check
+          (deposit_id,deposit_check_detail_id,client_id,check_type,check_bank,check_number,amount,
+           currency_code,office_id,teller_id,returned_on_date,return_reason,status,origin_type)
+        VALUES (NULL,914940,%s,'PERSONAL','WEB-1253 Test Bank','1494-1',25,%s,1,%s,CURRENT_DATE,
+                'NSF','RETURNED','SAVINGS');
+        """,
+        clientId, currency, tellerId());
+    final String returnedOn = querySingleValueInDefaultTenant(
+        "SELECT returned_on_date::text FROM m_base_teller_returned_check WHERE deposit_check_detail_id=914940");
+    final Response found = searchReturnedChecks(returnedOn, "web1253", tellerId(), currency);
+    found.then().body("pageItems.find { it.checkNumber == '1494-1' }.originType", equalTo("SAVINGS"));
+    final Number id = found.path("pageItems.find { it.checkNumber == '1494-1' }.id");
+    final String body = settleBody("web1494-savings-settle", 3);
+
+    final Response settled = post(RETURNED_PATH + "/" + id + "/settle", body, 200);
+    settled.then().body("status", equalTo("SETTLED")).body("changeAmount", equalTo(5.0F))
+        .body("cashierTransactionId", notNullValue());
+    assertEquals(businessDate, querySingleValueInDefaultTenant(
+        "SELECT txn_date::text FROM m_cashier_transactions WHERE id=" + settled.path("cashierTransactionId")));
+    post(RETURNED_PATH + "/" + id + "/settle", body, 200)
+        .then().body("receiptNumber", equalTo(settled.path("receiptNumber")));
+    get(RETURNED_PATH + "/receipts/" + settled.path("receiptNumber")).then().body("status", equalTo("SETTLED"));
+    post(RETURNED_PATH + "/" + id + "/settle", settleBody("web1494-savings-settle-again", 3), 403)
+        .then().body(containsString("returned.check.not.payable"));
+    assertEquals("1", querySingleValueInDefaultTenant(
+        "SELECT COUNT(*) FROM m_base_teller_returned_check_payment WHERE returned_check_id=" + id));
+    searchReturnedChecks(returnedOn, "web1253", tellerId(), currency)
+        .then().body("pageItems.findAll { it.checkNumber == '1494-1' }", empty());
+  }
+
+  private static String tellerId() {
+    return querySingleValueInDefaultTenant("SELECT id FROM m_tellers WHERE name='WEB-1253 Window'");
+  }
+
+  private static Response searchReturnedChecks(
+      final String date, final String customerName, final String tellerId, final String currencyCode) {
+    return given(SavingsTestUtils.requestSpecWithAuth(getFineractPort(), USERNAME, "password"))
+        .queryParam("date", date).queryParam("customerName", customerName)
+        .queryParam("tellerId", tellerId).queryParam("currencyCode", currencyCode)
+        .when().get(RETURNED_PATH).then().log().ifValidationFails().statusCode(200).extract().response();
+  }
+
+  private static String returnedCheckSnapshot() {
+    return querySingleValueInDefaultTenant(
+        "SELECT COALESCE((SELECT md5(string_agg(rc::text,'|' ORDER BY rc.id)) FROM m_base_teller_returned_check rc),'')"
+            + " || ':' || (SELECT COUNT(*) FROM m_base_teller_returned_check_payment)"
+            + " || ':' || (SELECT COUNT(*) FROM m_cashier_transactions)");
+  }
+
+  private static String settleBody(final String key, final int tens) {
+    // Same shape the web app sends: the date in the user's dateFormat and locale.
+    final String uiDate =
+        LocalDate.parse(businessDate).format(DateTimeFormatter.ofPattern("dd MMMM yyyy", Locale.ENGLISH));
+    return "{\"idempotencyKey\":\"" + key + "\",\"locale\":\"en\",\"dateFormat\":\"dd MMMM yyyy\","
+        + "\"cashReceived\":" + (tens * 10) + ",\"currencyCode\":\""
+        + currency + "\",\"paymentTypeId\":" + cashPaymentTypeId + ",\"transactionDate\":\"" + uiDate
+        + "\",\"denominations\":[{\"denominationId\":\"" + cashDenomination + "\",\"value\":10,\"quantity\":"
+        + tens + "}]}";
   }
 
   private static void createAndDisburseLoan() {
