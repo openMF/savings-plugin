@@ -17,6 +17,9 @@ import org.apache.fineract.baseteller.data.ServicePaymentQuoteRequest;
 import org.apache.fineract.baseteller.data.ServicePaymentReceiptData;
 import org.apache.fineract.baseteller.data.ServicePaymentRequest;
 import org.apache.fineract.baseteller.data.ServicePaymentServiceData;
+import org.apache.fineract.baseteller.data.ServicePaymentServiceRegistrationData;
+import org.apache.fineract.baseteller.data.ServicePaymentServiceRegistrationRequest;
+import org.apache.fineract.baseteller.service.ServicePaymentCatalogWritePlatformService;
 import org.apache.fineract.baseteller.service.ServicePaymentReadPlatformService;
 import org.apache.fineract.baseteller.service.ServicePaymentWritePlatformService;
 import org.apache.fineract.infrastructure.security.service.PlatformSecurityContext;
@@ -34,6 +37,7 @@ public class ServicePaymentsApiResource {
   private final PlatformSecurityContext context;
   private final ServicePaymentReadPlatformService readService;
   private final ServicePaymentWritePlatformService writeService;
+  private final ServicePaymentCatalogWritePlatformService catalogService;
 
   @GET
   @Path("/services")
@@ -42,6 +46,23 @@ public class ServicePaymentsApiResource {
   public List<ServicePaymentServiceData> services() {
     context.authenticatedUser().validateHasReadPermission(RESOURCE);
     return readService.services();
+  }
+
+  @POST
+  @Path("/services")
+  @Produces(MediaType.APPLICATION_JSON)
+  @Operation(
+      summary = "Register a bill and service payment service",
+      description =
+          "Tenant-level catalog administration. Requires CREATE_BASE_TELLER_SERVICE_CATALOG;"
+              + " teller payment permissions do not authorize registration. Performs no"
+              + " financial posting.")
+  public ServicePaymentServiceRegistrationData registerService(final String jsonRequestBody) {
+    context
+        .authenticatedUser()
+        .validateHasCreatePermission(ServicePaymentCatalogWritePlatformService.RESOURCE);
+    return catalogService.register(
+        GSON.fromJson(jsonRequestBody, ServicePaymentServiceRegistrationRequest.class));
   }
 
   @GET

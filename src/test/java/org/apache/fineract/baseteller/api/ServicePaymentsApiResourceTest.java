@@ -1,20 +1,31 @@
 package org.apache.fineract.baseteller.api;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import java.math.BigDecimal;
 import java.util.List;
+import org.apache.fineract.baseteller.data.ServicePaymentCommissionType;
 import org.apache.fineract.baseteller.data.ServicePaymentPayerType;
 import org.apache.fineract.baseteller.data.ServicePaymentReceiptData;
 import org.apache.fineract.baseteller.data.ServicePaymentServiceData;
+import org.apache.fineract.baseteller.data.ServicePaymentServiceRegistrationData;
+import org.apache.fineract.baseteller.data.ServicePaymentServiceRegistrationRequest;
+import org.apache.fineract.baseteller.service.ServicePaymentCatalogWritePlatformService;
 import org.apache.fineract.baseteller.service.ServicePaymentReadPlatformService;
 import org.apache.fineract.baseteller.service.ServicePaymentWritePlatformService;
+import org.apache.fineract.infrastructure.security.exception.NoAuthorizationException;
 import org.apache.fineract.infrastructure.security.service.PlatformSecurityContext;
 import org.apache.fineract.useradministration.domain.AppUser;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 
 class ServicePaymentsApiResourceTest {
 
@@ -58,6 +69,56 @@ class ServicePaymentsApiResourceTest {
   }
 
   @Test
+  void registrationRequiresCatalogPermissionAndParsesExactDecimals() {
+    final Fixture fixture = fixture();
+    final ServicePaymentServiceRegistrationData registered =
+        new ServicePaymentServiceRegistrationData(
+            9L,
+            "WATER",
+            "Water",
+            true,
+            "XYZ",
+            ServicePaymentCommissionType.PERCENTAGE,
+            new BigDecimal("2.5"),
+            new BigDecimal("16"),
+            1L,
+            2L,
+            3L,
+            4L,
+            7L,
+            null);
+    when(fixture.catalog.register(any())).thenReturn(registered);
+
+    assertSame(
+        registered,
+        fixture.resource.registerService(
+            "{\"code\":\"WATER\",\"name\":\"Water\",\"currencyCode\":\"XYZ\","
+                + "\"commissionType\":\"PERCENTAGE\",\"commissionValue\":\"2.50\","
+                + "\"commissionVatRate\":16,\"cashGlAccountId\":1,\"settlementGlAccountId\":2,"
+                + "\"commissionGlAccountId\":3,\"vatGlAccountId\":4}"));
+
+    final ArgumentCaptor<ServicePaymentServiceRegistrationRequest> request =
+        ArgumentCaptor.forClass(ServicePaymentServiceRegistrationRequest.class);
+    verify(fixture.user).validateHasCreatePermission("BASE_TELLER_SERVICE_CATALOG");
+    verify(fixture.catalog).register(request.capture());
+    assertEquals(new BigDecimal("2.50"), request.getValue().commissionValue());
+    assertEquals(ServicePaymentCommissionType.PERCENTAGE, request.getValue().commissionType());
+  }
+
+  @Test
+  void tellerPaymentPermissionDoesNotAuthorizeRegistration() {
+    final Fixture fixture = fixture();
+    doThrow(new NoAuthorizationException("denied"))
+        .when(fixture.user)
+        .validateHasCreatePermission("BASE_TELLER_SERVICE_CATALOG");
+
+    assertThrows(
+        NoAuthorizationException.class,
+        () -> fixture.resource.registerService("{\"code\":\"WATER\"}"));
+    verifyNoInteractions(fixture.catalog, fixture.write);
+  }
+
+  @Test
   void receiptReprintOnlyReadsExistingTransaction() {
     final Fixture fixture = fixture();
     final ServicePaymentReceiptData receipt = receipt();
@@ -73,8 +134,11 @@ class ServicePaymentsApiResourceTest {
     final AppUser user = mock(AppUser.class);
     final ServicePaymentReadPlatformService read = mock(ServicePaymentReadPlatformService.class);
     final ServicePaymentWritePlatformService write = mock(ServicePaymentWritePlatformService.class);
+    final ServicePaymentCatalogWritePlatformService catalog =
+        mock(ServicePaymentCatalogWritePlatformService.class);
     when(context.authenticatedUser()).thenReturn(user);
-    return new Fixture(user, read, write, new ServicePaymentsApiResource(context, read, write));
+    return new Fixture(
+        user, read, write, catalog, new ServicePaymentsApiResource(context, read, write, catalog));
   }
 
   private static ServicePaymentReceiptData receipt() {
@@ -117,5 +181,6 @@ class ServicePaymentsApiResourceTest {
       AppUser user,
       ServicePaymentReadPlatformService read,
       ServicePaymentWritePlatformService write,
+      ServicePaymentCatalogWritePlatformService catalog,
       ServicePaymentsApiResource resource) {}
 }
