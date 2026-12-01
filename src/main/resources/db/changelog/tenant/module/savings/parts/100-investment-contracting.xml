@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.9.xsd">
+  <changeSet id="WEB-1349-100-investment-contracting" author="mifos">
+    <createTable tableName="m_investment_beneficiary_revision">
+      <column name="application_id" type="VARCHAR(36)"><constraints nullable="false"/></column>
+      <column name="revision" type="BIGINT"><constraints nullable="false"/></column>
+      <column name="beneficiary_count" type="INT"><constraints nullable="false"/></column>
+      <column name="allocation_total" type="DECIMAL(5,2)"><constraints nullable="false"/></column>
+      <column name="snapshot_json" type="CLOB"><constraints nullable="false"/></column>
+      <column name="event" type="VARCHAR(30)"><constraints nullable="false"/></column>
+      <column name="beneficiary_id" type="VARCHAR(36)"><constraints nullable="false"/></column>
+      <column name="actor_id" type="BIGINT"><constraints nullable="false"/></column>
+      <column name="recorded_at_utc" type="VARCHAR(40)"><constraints nullable="false"/></column>
+      <column name="business_date" type="VARCHAR(10)"/>
+    </createTable>
+    <addPrimaryKey tableName="m_investment_beneficiary_revision" columnNames="application_id,revision" constraintName="pk_inv_beneficiary_rev"/>
+    <addForeignKeyConstraint baseTableName="m_investment_beneficiary_revision" baseColumnNames="application_id"
+        referencedTableName="m_investment_application" referencedColumnNames="id" constraintName="fk_inv_beneficiary_rev_app"/>
+    <createTable tableName="m_investment_contract_version">
+      <column name="application_id" type="VARCHAR(36)"><constraints nullable="false"/></column>
+      <column name="contract_version" type="BIGINT"><constraints nullable="false"/></column>
+      <column name="contract_type" type="VARCHAR(24)"><constraints nullable="false"/></column>
+      <column name="application_revision" type="BIGINT"><constraints nullable="false"/></column>
+      <column name="beneficiary_revision" type="BIGINT"><constraints nullable="false"/></column>
+      <column name="actor_id" type="BIGINT"><constraints nullable="false"/></column>
+      <column name="recorded_at_utc" type="VARCHAR(40)"><constraints nullable="false"/></column>
+      <column name="business_date" type="VARCHAR(10)"/>
+    </createTable>
+    <addPrimaryKey tableName="m_investment_contract_version" columnNames="application_id,contract_version" constraintName="pk_inv_contract_version"/>
+    <addForeignKeyConstraint baseTableName="m_investment_contract_version" baseColumnNames="application_id"
+        referencedTableName="m_investment_application" referencedColumnNames="id" constraintName="fk_inv_contract_version_app"/>
+    <createIndex tableName="m_investment_contract_version" indexName="ix_inv_contract_beneficiary">
+      <column name="application_id"/><column name="beneficiary_revision"/>
+    </createIndex>
+    <addForeignKeyConstraint baseTableName="m_investment_contract_version" baseColumnNames="application_id,beneficiary_revision"
+        referencedTableName="m_investment_beneficiary_revision" referencedColumnNames="application_id,revision"
+        constraintName="fk_inv_contract_beneficiary"/>
+    <insert tableName="m_permission">
+      <column name="grouping" value="portfolio"/>
+      <column name="code" value="READ_INVESTMENT_BENEFICIARY"/>
+      <column name="entity_name" value="INVESTMENT_BENEFICIARY"/>
+      <column name="action_name" value="READ"/>
+      <column name="can_maker_checker" valueBoolean="false"/>
+    </insert>
+    <insert tableName="m_permission">
+      <column name="grouping" value="portfolio"/>
+      <column name="code" value="MANAGE_INVESTMENT_BENEFICIARY"/>
+      <column name="entity_name" value="INVESTMENT_BENEFICIARY"/>
+      <column name="action_name" value="MANAGE"/>
+      <column name="can_maker_checker" valueBoolean="false"/>
+    </insert>
+    <insert tableName="m_permission">
+      <column name="grouping" value="portfolio"/>
+      <column name="code" value="READ_INVESTMENT_BENEFICIARY_AUDIT"/>
+      <column name="entity_name" value="INVESTMENT_BENEFICIARY_AUDIT"/>
+      <column name="action_name" value="READ"/>
+      <column name="can_maker_checker" valueBoolean="false"/>
+    </insert>
+    <insert tableName="m_permission">
+      <column name="grouping" value="portfolio"/>
+      <column name="code" value="READ_INVESTMENT_CONTRACT"/>
+      <column name="entity_name" value="INVESTMENT_CONTRACT"/>
+      <column name="action_name" value="READ"/>
+      <column name="can_maker_checker" valueBoolean="false"/>
+    </insert>
+    <insert tableName="m_permission">
+      <column name="grouping" value="portfolio"/>
+      <column name="code" value="PREPARE_INVESTMENT_CONTRACT"/>
+      <column name="entity_name" value="INVESTMENT_CONTRACT"/>
+      <column name="action_name" value="PREPARE"/>
+      <column name="can_maker_checker" valueBoolean="false"/>
+    </insert>
+    <insert tableName="m_permission">
+      <column name="grouping" value="portfolio"/>
+      <column name="code" value="READ_INVESTMENT_CONTRACT_AUDIT"/>
+      <column name="entity_name" value="INVESTMENT_CONTRACT_AUDIT"/>
+      <column name="action_name" value="READ"/>
+      <column name="can_maker_checker" valueBoolean="false"/>
+    </insert>
+  </changeSet>
+</databaseChangeLog>

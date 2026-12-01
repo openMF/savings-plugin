@@ -1,0 +1,88 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
+package org.apache.fineract.investment;
+
+import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.ws.rs.*;
+import jakarta.ws.rs.core.HttpHeaders;
+import jakarta.ws.rs.core.MediaType;
+import jakarta.ws.rs.core.Response;
+import java.util.Map;
+import java.util.function.Supplier;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Component;
+
+@Component
+@Path("/v1/investment-applications")
+@Consumes(MediaType.APPLICATION_JSON)
+@Produces(MediaType.APPLICATION_JSON)
+@Tag(
+    name = "Investment Applications",
+    description = "Draft preparation and readiness for fixed-deposit investments")
+@RequiredArgsConstructor
+public class InvestmentApplicationApiResource {
+  private final InvestmentApplicationService service;
+
+  @GET
+  @Path("/template")
+  public Response template() {
+    return respond(service::template);
+  }
+
+  @POST
+  public Response create(String json) {
+    return respond(() -> service.create(json));
+  }
+
+  @GET
+  @Path("/{id}")
+  public Response get(@PathParam("id") String id) {
+    return respond(() -> service.get(id));
+  }
+
+  @PUT
+  @Path("/{id}")
+  public Response replace(
+      @PathParam("id") String id, @QueryParam("expectedRevision") long expected, String json) {
+    return respond(() -> service.replace(id, expected, json));
+  }
+
+  @GET
+  @Path("/{id}/readiness")
+  public Response readiness(@PathParam("id") String id) {
+    return respond(() -> service.readiness(id));
+  }
+
+  @POST
+  @Path("/{id}/validate")
+  public Response validate(@PathParam("id") String id) {
+    return respond(() -> service.validate(id));
+  }
+
+  @GET
+  @Path("/{id}/audit")
+  public Response audit(
+      @PathParam("id") String id,
+      @QueryParam("after") long after,
+      @QueryParam("limit") @DefaultValue("50") int limit) {
+    return respond(() -> service.audit(id, after, limit));
+  }
+
+  static Response respond(Supplier<?> action) {
+    try {
+      return Response.ok(
+              InvestmentProductJson.JSON.toJson(action.get()), MediaType.APPLICATION_JSON)
+          .header(HttpHeaders.CACHE_CONTROL, "no-store")
+          .build();
+    } catch (InvestmentApplicationData.Conflict e) {
+      return Response.status(409)
+          .type(MediaType.APPLICATION_JSON)
+          .header(HttpHeaders.CACHE_CONTROL, "no-store")
+          .entity(InvestmentProductJson.JSON.toJson(Map.of("code", e.getMessage())))
+          .build();
+    }
+  }
+}

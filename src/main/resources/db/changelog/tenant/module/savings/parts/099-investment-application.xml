@@ -1,0 +1,78 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.9.xsd">
+  <changeSet id="WEB-1349-099-investment-application" author="mifos">
+    <createTable tableName="m_investment_application">
+      <column name="id" type="VARCHAR(36)"><constraints nullable="false" primaryKey="true"/></column>
+      <column name="tenant_identifier" type="VARCHAR(100)"><constraints nullable="false"/></column>
+      <column name="client_id" type="BIGINT"><constraints nullable="false"/></column>
+      <column name="product_id" type="BIGINT"><constraints nullable="false"/></column>
+      <column name="funding_account_id" type="BIGINT"><constraints nullable="false"/></column>
+      <column name="request_key_hash" type="VARCHAR(64)"/>
+      <column name="request_fingerprint" type="VARCHAR(64)"><constraints nullable="false"/></column>
+      <column name="request_json" type="CLOB"><constraints nullable="false"/></column>
+      <column name="native_product_json" type="CLOB"><constraints nullable="false"/></column>
+      <column name="investment_type" type="VARCHAR(24)"><constraints nullable="false"/></column>
+      <column name="currency_code" type="VARCHAR(3)"><constraints nullable="false"/></column>
+      <column name="revision" type="BIGINT"><constraints nullable="false"/></column>
+      <column name="policy_revision" type="BIGINT"><constraints nullable="false"/></column>
+      <column name="rate_version" type="BIGINT"/>
+      <column name="created_by" type="BIGINT"><constraints nullable="false"/></column>
+      <column name="created_at_utc" type="VARCHAR(40)"><constraints nullable="false"/></column>
+      <column name="updated_at_utc" type="VARCHAR(40)"><constraints nullable="false"/></column>
+    </createTable>
+    <createIndex tableName="m_investment_application" indexName="ix_inv_app_client"><column name="client_id"/></createIndex>
+    <addForeignKeyConstraint baseTableName="m_investment_application" baseColumnNames="client_id" referencedTableName="m_client" referencedColumnNames="id" constraintName="fk_inv_app_client"/>
+    <createIndex tableName="m_investment_application" indexName="ix_inv_app_product"><column name="product_id"/></createIndex>
+    <addForeignKeyConstraint baseTableName="m_investment_application" baseColumnNames="product_id" referencedTableName="m_savings_product" referencedColumnNames="id" constraintName="fk_inv_app_product"/>
+    <createIndex tableName="m_investment_application" indexName="ix_inv_app_funding"><column name="funding_account_id"/></createIndex>
+    <addForeignKeyConstraint baseTableName="m_investment_application" baseColumnNames="funding_account_id" referencedTableName="m_savings_account" referencedColumnNames="id" constraintName="fk_inv_app_funding"/>
+    <addUniqueConstraint tableName="m_investment_application" columnNames="tenant_identifier,client_id,created_by,request_key_hash" constraintName="uq_inv_app_request"/>
+    <createTable tableName="m_investment_application_audit">
+      <column name="id" type="BIGINT" autoIncrement="true"><constraints nullable="false" primaryKey="true"/></column>
+      <column name="application_id" type="VARCHAR(36)"><constraints nullable="false"/></column>
+      <column name="actor_id" type="BIGINT"><constraints nullable="false"/></column>
+      <column name="tenant_identifier" type="VARCHAR(100)"><constraints nullable="false"/></column>
+      <column name="event" type="VARCHAR(45)"><constraints nullable="false"/></column>
+      <column name="recorded_at_utc" type="VARCHAR(40)"><constraints nullable="false"/></column>
+      <column name="business_date" type="VARCHAR(10)"/>
+      <column name="application_revision" type="BIGINT"><constraints nullable="false"/></column>
+      <column name="policy_revision" type="BIGINT"><constraints nullable="false"/></column>
+      <column name="rate_version" type="BIGINT"/>
+      <column name="blockers_json" type="CLOB"><constraints nullable="false"/></column>
+      <column name="request_snapshot" type="CLOB"><constraints nullable="false"/></column>
+      <column name="native_product_snapshot" type="CLOB"><constraints nullable="false"/></column>
+    </createTable>
+    <createIndex tableName="m_investment_application_audit" indexName="ix_inv_app_audit_cursor"><column name="application_id"/><column name="id"/></createIndex>
+    <addForeignKeyConstraint baseTableName="m_investment_application_audit" baseColumnNames="application_id" referencedTableName="m_investment_application" referencedColumnNames="id" constraintName="fk_inv_app_audit"/>
+    <insert tableName="m_permission">
+      <column name="grouping" value="portfolio"/>
+      <column name="code" value="READ_INVESTMENT_APPLICATION"/>
+      <column name="entity_name" value="INVESTMENT_APPLICATION"/>
+      <column name="action_name" value="READ"/>
+      <column name="can_maker_checker" valueBoolean="false"/>
+    </insert>
+    <insert tableName="m_permission">
+      <column name="grouping" value="portfolio"/>
+      <column name="code" value="CREATE_INVESTMENT_APPLICATION"/>
+      <column name="entity_name" value="INVESTMENT_APPLICATION"/>
+      <column name="action_name" value="CREATE"/>
+      <column name="can_maker_checker" valueBoolean="false"/>
+    </insert>
+    <insert tableName="m_permission">
+      <column name="grouping" value="portfolio"/>
+      <column name="code" value="UPDATE_INVESTMENT_APPLICATION"/>
+      <column name="entity_name" value="INVESTMENT_APPLICATION"/>
+      <column name="action_name" value="UPDATE"/>
+      <column name="can_maker_checker" valueBoolean="false"/>
+    </insert>
+    <insert tableName="m_permission">
+      <column name="grouping" value="portfolio"/>
+      <column name="code" value="READ_INVESTMENT_APPLICATION_AUDIT"/>
+      <column name="entity_name" value="INVESTMENT_APPLICATION_AUDIT"/>
+      <column name="action_name" value="READ"/>
+      <column name="can_maker_checker" valueBoolean="false"/>
+    </insert>
+  </changeSet>
+</databaseChangeLog>
