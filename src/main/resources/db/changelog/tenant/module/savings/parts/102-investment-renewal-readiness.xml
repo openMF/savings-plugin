@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.9.xsd">
+  <changeSet id="WEB-1349-102-investment-renewal-readiness" author="mifos">
+    <insert tableName="m_permission">
+      <column name="grouping" value="portfolio"/>
+      <column name="code" value="READ_INVESTMENT_RENEWAL"/>
+      <column name="entity_name" value="INVESTMENT_RENEWAL"/>
+      <column name="action_name" value="READ"/>
+      <column name="can_maker_checker" valueBoolean="false"/>
+    </insert>
+    <insert tableName="m_permission">
+      <column name="grouping" value="portfolio"/>
+      <column name="code" value="MANAGE_INVESTMENT_RENEWAL"/>
+      <column name="entity_name" value="INVESTMENT_RENEWAL"/>
+      <column name="action_name" value="MANAGE"/>
+      <column name="can_maker_checker" valueBoolean="false"/>
+    </insert>
+    <insert tableName="m_permission">
+      <column name="grouping" value="portfolio"/>
+      <column name="code" value="READ_INVESTMENT_RENEWAL_AUDIT"/>
+      <column name="entity_name" value="INVESTMENT_RENEWAL_AUDIT"/>
+      <column name="action_name" value="READ"/>
+      <column name="can_maker_checker" valueBoolean="false"/>
+    </insert>
+  </changeSet>
+</databaseChangeLog>
