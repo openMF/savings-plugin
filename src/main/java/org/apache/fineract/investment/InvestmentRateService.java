@@ -385,7 +385,8 @@ public class InvestmentRateService {
     return ids.isEmpty() ? null : published(product, ids.getFirst(), time.now());
   }
 
-  private Configuration published(long product, long version, Instant now) {
+  // Servicing callers must authorize application access before reading its published rate snapshot.
+  Configuration published(long product, long version, Instant now) {
     var rows =
         jdbc.query(
             "SELECT r.*,p.effective_micros,p.effective_date,p.checker_id,p.approved_at_utc,p.previous_version FROM m_investment_rate_revision r JOIN m_investment_rate_publication p ON p.product_id=r.product_id AND p.version=r.revision WHERE r.product_id=? AND r.revision=?",

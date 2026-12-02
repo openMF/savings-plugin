@@ -110,4 +110,5 @@
   <include file="parts/098-service-payment-catalog-registration.xml" relativeToChangelogFile="true"/>
   <include file="parts/099-investment-application.xml" relativeToChangelogFile="true"/>
   <include file="parts/100-investment-contracting.xml" relativeToChangelogFile="true"/>
+  <include file="parts/101-investment-interest-servicing.xml" relativeToChangelogFile="true"/>
 </databaseChangeLog>
