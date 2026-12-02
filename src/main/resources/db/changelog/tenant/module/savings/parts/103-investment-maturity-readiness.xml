@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.9.xsd">
+  <changeSet id="WEB-1349-103-investment-maturity-readiness" author="mifos">
+    <insert tableName="m_permission">
+      <column name="grouping" value="portfolio"/>
+      <column name="code" value="READ_INVESTMENT_MATURITY"/>
+      <column name="entity_name" value="INVESTMENT_MATURITY"/>
+      <column name="action_name" value="READ"/>
+      <column name="can_maker_checker" valueBoolean="false"/>
+    </insert>
+    <insert tableName="m_permission">
+      <column name="grouping" value="portfolio"/>
+      <column name="code" value="RECONCILE_INVESTMENT_SERVICING"/>
+      <column name="entity_name" value="INVESTMENT_SERVICING"/>
+      <column name="action_name" value="RECONCILE"/>
+      <column name="can_maker_checker" valueBoolean="false"/>
+    </insert>
+    <insert tableName="m_permission">
+      <column name="grouping" value="portfolio"/>
+      <column name="code" value="READ_INVESTMENT_SETTLEMENT_AUDIT"/>
+      <column name="entity_name" value="INVESTMENT_SETTLEMENT_AUDIT"/>
+      <column name="action_name" value="READ"/>
+      <column name="can_maker_checker" valueBoolean="false"/>
+    </insert>
+    <insert tableName="m_permission">
+      <column name="grouping" value="portfolio"/>
+      <column name="code" value="RUN_INVESTMENT_SERVICING_DIAGNOSTIC"/>
+      <column name="entity_name" value="INVESTMENT_SERVICING_DIAGNOSTIC"/>
+      <column name="action_name" value="RUN"/>
+      <column name="can_maker_checker" valueBoolean="false"/>
+    </insert>
+    <insert tableName="job">
+      <column name="name" value="Investment servicing diagnostic"/>
+      <column name="display_name" value="Investment servicing diagnostic"/>
+      <column name="short_name" value="IN_SERV"/>
+      <column name="cron_expression" value="0 0 4 * * ?"/>
+      <column name="node_id" valueNumeric="1"/>
+      <column name="create_time" valueComputed="CURRENT_TIMESTAMP"/>
+      <column name="is_active" valueBoolean="false"/>
+      <column name="currently_running" valueBoolean="false"/>
+      <column name="updates_allowed" valueBoolean="true"/>
+      <column name="is_misfired" valueBoolean="false"/>
+      <column name="is_mismatched_job" valueBoolean="true"/>
+    </insert>
+  </changeSet>
+</databaseChangeLog>
