@@ -1,0 +1,92 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.9.xsd">
+  <changeSet id="WEB-1349-104-investment-cancellation" author="mifos">
+    <createTable tableName="m_investment_cancellation_policy">
+      <column name="tenant_identifier" type="VARCHAR(100)"><constraints nullable="false"/></column>
+      <column name="product_id" type="BIGINT"><constraints nullable="false"/></column>
+      <column name="policy_code" type="VARCHAR(100)"><constraints nullable="false"/></column>
+      <column name="revision" type="BIGINT"><constraints nullable="false"/></column>
+      <column name="effective_from" type="DATE"><constraints nullable="false"/></column>
+      <column name="effective_through" type="DATE"><constraints nullable="false"/></column>
+      <column name="definition" type="CLOB"><constraints nullable="false"/></column>
+      <column name="author_id" type="BIGINT"><constraints nullable="false"/></column>
+      <column name="created_at" type="VARCHAR(40)"><constraints nullable="false"/></column>
+    </createTable>
+    <addPrimaryKey tableName="m_investment_cancellation_policy"
+        columnNames="tenant_identifier,product_id,policy_code,revision"
+        constraintName="pk_inv_cancellation_policy"/>
+    <addForeignKeyConstraint baseTableName="m_investment_cancellation_policy" baseColumnNames="product_id"
+        referencedTableName="m_savings_product" referencedColumnNames="id"
+        constraintName="fk_inv_cancellation_product"/>
+    <createTable tableName="m_investment_cancellation_approval">
+      <column name="tenant_identifier" type="VARCHAR(100)"><constraints nullable="false"/></column>
+      <column name="product_id" type="BIGINT"><constraints nullable="false"/></column>
+      <column name="policy_code" type="VARCHAR(100)"><constraints nullable="false"/></column>
+      <column name="revision" type="BIGINT"><constraints nullable="false"/></column>
+      <column name="approver_id" type="BIGINT"><constraints nullable="false"/></column>
+      <column name="approved_at" type="VARCHAR(40)"><constraints nullable="false"/></column>
+    </createTable>
+    <addPrimaryKey tableName="m_investment_cancellation_approval"
+        columnNames="tenant_identifier,product_id,policy_code,revision"
+        constraintName="pk_inv_cancel_approval"/>
+    <addForeignKeyConstraint baseTableName="m_investment_cancellation_approval"
+        baseColumnNames="tenant_identifier,product_id,policy_code,revision"
+        referencedTableName="m_investment_cancellation_policy"
+        referencedColumnNames="tenant_identifier,product_id,policy_code,revision"
+        constraintName="fk_inv_cancel_approval_revision"/>
+    <insert tableName="m_permission">
+      <column name="grouping" value="portfolio"/>
+      <column name="code" value="READ_INVESTMENT_CANCELLATION"/>
+      <column name="entity_name" value="INVESTMENT_CANCELLATION"/>
+      <column name="action_name" value="READ"/>
+      <column name="can_maker_checker" valueBoolean="false"/>
+    </insert>
+    <insert tableName="m_permission">
+      <column name="grouping" value="portfolio"/>
+      <column name="code" value="REQUEST_INVESTMENT_CANCELLATION"/>
+      <column name="entity_name" value="INVESTMENT_CANCELLATION"/>
+      <column name="action_name" value="REQUEST"/>
+      <column name="can_maker_checker" valueBoolean="false"/>
+    </insert>
+    <insert tableName="m_permission">
+      <column name="grouping" value="portfolio"/>
+      <column name="code" value="APPROVE_INVESTMENT_CANCELLATION"/>
+      <column name="entity_name" value="INVESTMENT_CANCELLATION"/>
+      <column name="action_name" value="APPROVE"/>
+      <column name="can_maker_checker" valueBoolean="false"/>
+    </insert>
+    <insert tableName="m_permission">
+      <column name="grouping" value="portfolio"/>
+      <column name="code" value="READ_INVESTMENT_CANCELLATION_AUDIT"/>
+      <column name="entity_name" value="INVESTMENT_CANCELLATION_AUDIT"/>
+      <column name="action_name" value="READ"/>
+      <column name="can_maker_checker" valueBoolean="false"/>
+    </insert>
+    <insert tableName="m_permission">
+      <column name="grouping" value="portfolio"/>
+      <column name="code" value="MANAGE_INVESTMENT_CANCELLATION_POLICY"/>
+      <column name="entity_name" value="INVESTMENT_CANCELLATION_POLICY"/>
+      <column name="action_name" value="MANAGE"/>
+      <column name="can_maker_checker" valueBoolean="false"/>
+    </insert>
+    <insert tableName="m_permission">
+      <column name="grouping" value="portfolio"/>
+      <column name="code" value="APPROVE_INVESTMENT_CANCELLATION_POLICY"/>
+      <column name="entity_name" value="INVESTMENT_CANCELLATION_POLICY"/>
+      <column name="action_name" value="APPROVE"/>
+      <column name="can_maker_checker" valueBoolean="false"/>
+    </insert>
+  </changeSet>
+  <changeSet id="WEB-1349-104-immutable-pg" author="mifos" dbms="postgresql">
+    <sql>CREATE TRIGGER trg_inv_cancel_policy_immutable BEFORE UPDATE OR DELETE ON m_investment_cancellation_policy FOR EACH ROW EXECUTE FUNCTION investment_servicing_audit_immutable();</sql>
+    <sql>CREATE TRIGGER trg_inv_cancel_approval_immutable BEFORE UPDATE OR DELETE ON m_investment_cancellation_approval FOR EACH ROW EXECUTE FUNCTION investment_servicing_audit_immutable();</sql>
+  </changeSet>
+  <changeSet id="WEB-1349-104-immutable-mysql" author="mifos" dbms="mysql,mariadb">
+    <sql splitStatements="false">CREATE TRIGGER trg_inv_cancel_policy_no_update BEFORE UPDATE ON m_investment_cancellation_policy FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Investment penalty policy history is append-only'</sql>
+    <sql splitStatements="false">CREATE TRIGGER trg_inv_cancel_policy_no_delete BEFORE DELETE ON m_investment_cancellation_policy FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Investment penalty policy history is append-only'</sql>
+    <sql splitStatements="false">CREATE TRIGGER trg_inv_cancel_approval_no_update BEFORE UPDATE ON m_investment_cancellation_approval FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Investment penalty approval history is append-only'</sql>
+    <sql splitStatements="false">CREATE TRIGGER trg_inv_cancel_approval_no_delete BEFORE DELETE ON m_investment_cancellation_approval FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Investment penalty approval history is append-only'</sql>
+  </changeSet>
+</databaseChangeLog>

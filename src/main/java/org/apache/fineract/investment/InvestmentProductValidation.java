@@ -235,11 +235,11 @@ public class InvestmentProductValidation {
           || ref.revision() < 1)
         throw invalid(
             "cancellationPolicyReference",
-            "A stable policy code and positive revision are required; reference remains unresolved until PR 13.");
+            "A stable policy code and positive revision are required.");
     } else if (p.cancellationPolicyReference() != null)
       throw invalid(
           "cancellationPolicyReference",
-          "Only VERSIONED_REFERENCE accepts a future penalty reference.");
+          "Only VERSIONED_REFERENCE accepts a penalty policy reference.");
   }
 
   /**
