@@ -24,6 +24,7 @@ public final class CashCustodyPosting {
   public static Long nativeMovement(
       TellerWritePlatformService tellers,
       FromJsonHelper jsonHelper,
+      Long tellerId,
       Long cashierId,
       boolean outgoing,
       BigDecimal amount,
@@ -31,8 +32,8 @@ public final class CashCustodyPosting {
       LocalDate date,
       String note) {
     String json = GSON.toJson(body(amount, currency, date, note));
-    JsonCommand command =
-        JsonCommand.fromJsonElement(cashierId, jsonHelper.parse(json), jsonHelper);
+    // In the native command the teller is the parent and the cashier is the movement target.
+    JsonCommand command = JsonCommand.fromJsonElement(tellerId, jsonHelper.parse(json), jsonHelper);
     CommandProcessingResult result =
         outgoing
             ? tellers.settleCashFromCashier(cashierId, command)

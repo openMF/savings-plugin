@@ -166,16 +166,9 @@ public class CashTransferPlatformService {
             d.denominationValue(),
             d.quantity(),
             d.amount());
-      Long out =
-          movement(
-              prepared.source().cashierId(), true, currency, prepared.businessDate(), reference);
+      Long out = movement(prepared.source(), true, currency, prepared.businessDate(), reference);
       Long in =
-          movement(
-              prepared.destination().cashierId(),
-              false,
-              currency,
-              prepared.businessDate(),
-              reference);
+          movement(prepared.destination(), false, currency, prepared.businessDate(), reference);
       // Confirm both authoritative native movements before completing custody.
       verifyMovement(out, prepared.source().cashierId(), 102, currency, prepared.businessDate());
       verifyMovement(
@@ -456,11 +449,12 @@ public class CashTransferPlatformService {
   }
 
   private Long movement(
-      Long cashier, boolean outgoing, Currency currency, String date, String reference) {
+      Cashier cashier, boolean outgoing, Currency currency, String date, String reference) {
     return CashCustodyPosting.nativeMovement(
         tellers,
         jsonHelper,
-        cashier,
+        cashier.tellerId(),
+        cashier.cashierId(),
         outgoing,
         currency.total(),
         currency.currencyCode(),

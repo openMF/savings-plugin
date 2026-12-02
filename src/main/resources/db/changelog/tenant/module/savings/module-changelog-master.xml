@@ -114,4 +114,5 @@
   <include file="parts/102-investment-renewal-readiness.xml" relativeToChangelogFile="true"/>
   <include file="parts/103-investment-maturity-readiness.xml" relativeToChangelogFile="true"/>
   <include file="parts/104-investment-cancellation.xml" relativeToChangelogFile="true"/>
+  <include file="parts/105-investment-financial-evidence.xml" relativeToChangelogFile="true"/>
 </databaseChangeLog>

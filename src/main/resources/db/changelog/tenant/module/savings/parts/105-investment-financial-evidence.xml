@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.9.xsd">
+  <changeSet id="WEB-1349-105-investment-financial-evidence" author="mifos">
+    <insert tableName="m_permission">
+      <column name="grouping" value="portfolio"/>
+      <column name="code" value="READ_INVESTMENT_TAX"/>
+      <column name="entity_name" value="INVESTMENT_TAX"/>
+      <column name="action_name" value="READ"/>
+      <column name="can_maker_checker" valueBoolean="false"/>
+    </insert>
+    <insert tableName="m_permission">
+      <column name="grouping" value="portfolio"/>
+      <column name="code" value="AUDIT_INVESTMENT_TAX"/>
+      <column name="entity_name" value="INVESTMENT_TAX"/>
+      <column name="action_name" value="AUDIT"/>
+      <column name="can_maker_checker" valueBoolean="false"/>
+    </insert>
+    <insert tableName="m_permission">
+      <column name="grouping" value="portfolio"/>
+      <column name="code" value="READ_INVESTMENT_ACCOUNTING"/>
+      <column name="entity_name" value="INVESTMENT_ACCOUNTING"/>
+      <column name="action_name" value="READ"/>
+      <column name="can_maker_checker" valueBoolean="false"/>
+    </insert>
+    <insert tableName="m_permission">
+      <column name="grouping" value="portfolio"/>
+      <column name="code" value="READ_INVESTMENT_FINANCIAL_RECONCILIATION"/>
+      <column name="entity_name" value="INVESTMENT_FINANCIAL_RECONCILIATION"/>
+      <column name="action_name" value="READ"/>
+      <column name="can_maker_checker" valueBoolean="false"/>
+    </insert>
+    <insert tableName="m_permission">
+      <column name="grouping" value="portfolio"/>
+      <column name="code" value="RECORD_INVESTMENT_FINANCIAL_RECONCILIATION"/>
+      <column name="entity_name" value="INVESTMENT_FINANCIAL_RECONCILIATION"/>
+      <column name="action_name" value="RECORD"/>
+      <column name="can_maker_checker" valueBoolean="false"/>
+    </insert>
+  </changeSet>
+</databaseChangeLog>
