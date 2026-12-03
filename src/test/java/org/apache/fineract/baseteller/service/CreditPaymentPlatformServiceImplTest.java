@@ -16,6 +16,7 @@ import static org.mockito.Mockito.when;
 
 import java.math.BigDecimal;
 import java.util.List;
+import org.apache.fineract.baseteller.aml.TellerAmlTransactionGuard;
 import org.apache.fineract.baseteller.data.BaseTellerDenominationData;
 import org.apache.fineract.baseteller.data.CreditPaymentMethod;
 import org.apache.fineract.baseteller.data.CreditPaymentRequest;
@@ -44,6 +45,7 @@ class CreditPaymentPlatformServiceImplTest {
   @Mock PaymentTypeReadService paymentTypes;
   @Mock CreditPaymentCashierResolver resolver;
   @Mock PortfolioCommandSourceWritePlatformService commands;
+  @Mock TellerAmlTransactionGuard aml;
   private CreditPaymentPlatformServiceImpl service;
 
   @BeforeEach
@@ -58,7 +60,8 @@ class CreditPaymentPlatformServiceImplTest {
             loans,
             paymentTypes,
             resolver,
-            commands);
+            commands,
+            aml);
   }
 
   @Test

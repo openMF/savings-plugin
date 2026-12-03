@@ -17,6 +17,8 @@ import java.util.List;
 import java.util.Locale;
 import lombok.RequiredArgsConstructor;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.fineract.baseteller.aml.TellerAmlData;
+import org.apache.fineract.baseteller.aml.TellerAmlTransactionGuard;
 import org.apache.fineract.baseteller.data.BaseTellerCustomerData;
 import org.apache.fineract.baseteller.data.BaseTellerDenominationData;
 import org.apache.fineract.baseteller.data.CreditPaymentBankData;
@@ -74,6 +76,7 @@ public class CreditPaymentPlatformServiceImpl
   private final PaymentTypeReadService paymentTypeReadService;
   private final CreditPaymentCashierResolver cashierResolver;
   private final PortfolioCommandSourceWritePlatformService commandService;
+  private final TellerAmlTransactionGuard aml;
 
   @Override
   public CreditPaymentContextData context() {
@@ -182,6 +185,7 @@ public class CreditPaymentPlatformServiceImpl
       user.validateHasPermissionTo(CLEAR_PERMISSION);
     }
     final Prepared prepared = prepare(request, user);
+    requireAml(request, user, fingerprint);
     final String receiptNumber =
         "CP-" + DateUtils.getBusinessLocalDate() + "-" + shortHash(request.idempotencyKey());
     final CreditPaymentStatus initialStatus =
@@ -258,6 +262,7 @@ public class CreditPaymentPlatformServiceImpl
             request.idempotencyKey(), check.clientId(), check.loanId(), CreditPaymentMethod.CHECK,
             check.amount(), check.currency(), check.paymentTypeId(), request.transactionDate(),
             request.dateFormat(), request.locale(), null, List.of(), check.request());
+    requireAml(repayment, user, hash(fingerprint + ":" + checkId));
     final Long transactionId = postNativeRepayment(repayment, loan);
     final NativeAllocation allocation = nativeAllocation(transactionId);
     jdbcTemplate.update(
@@ -312,6 +317,24 @@ public class CreditPaymentPlatformServiceImpl
         check.currency(), check.officeId(), check.tellerId(), check.cashierId(), DateUtils.getBusinessLocalDate(),
         request.reason(), "RETURNED", check.paymentId(), check.id(), check.loanId());
     return receiptByPaymentId(check.paymentId(), user);
+  }
+
+  private void requireAml(CreditPaymentRequest request, AppUser user, String fingerprint) {
+    if (aml.isHolding()) {
+      aml.beforePosting(
+          new TellerAmlData.Transaction(
+              TellerAmlData.Operation.CREDIT_PAYMENT,
+              request.clientId(),
+              request.loanId(),
+              TellerAmlData.Method.valueOf(request.paymentMethod().name()),
+              request.paymentTypeId(),
+              request.amount(),
+              request.currencyCode(),
+              DateUtils.getBusinessLocalDate()),
+          request.idempotencyKey(),
+          user,
+          fingerprint);
+    }
   }
 
   private Prepared prepare(final CreditPaymentRequest request, final AppUser user) {
