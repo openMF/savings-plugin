@@ -254,6 +254,30 @@ class InvestmentServicingAccess {
         limit);
   }
 
+  String tenant() {
+    return ThreadLocalContextUtil.getTenant().getTenantIdentifier();
+  }
+
+  InvestmentServicingData.Observation latest(Context context, String subject) {
+    if (context.cycle() == null) return null;
+    var rows =
+        jdbc.query(
+            """
+        SELECT * FROM m_investment_servicing_audit
+        WHERE tenant_identifier=? AND application_id=? AND subject=? AND cycle_number=?
+          AND application_revision=? AND native_account_id=?
+        ORDER BY id DESC LIMIT 1
+        """,
+            this::observation,
+            tenant(),
+            context.application().applicationId(),
+            subject,
+            context.cycle().number(),
+            context.application().revision(),
+            context.cycle().nativeAccountId());
+    return rows.isEmpty() ? null : rows.getFirst();
+  }
+
   private InvestmentServicingData.Observation observation(ResultSet rs, int row)
       throws SQLException {
     var cycle = number(rs, "cycle_number");

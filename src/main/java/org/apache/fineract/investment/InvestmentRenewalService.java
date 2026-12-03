@@ -100,6 +100,12 @@ public class InvestmentRenewalService {
     Integer completed = verifiedCycle(context, blockers);
     Integer remaining =
         maximum == null || completed == null ? null : Math.max(0, maximum - completed);
+    var optOut = access.latest(context, InvestmentCancellationService.NON_RENEWAL);
+    if (optOut != null && optOut.action().startsWith("APPROVE_")) {
+      mode = Mode.NONE;
+      remaining = 0;
+      blockers.add("RENEWAL_OPT_OUT_APPROVED");
+    }
     if (terms == null) blockers.add("ORIGINAL_POLICY_REVISION_UNAVAILABLE");
     if (mode == Mode.UNVERIFIED) blockers.add("RENEWAL_POLICY_UNVERIFIED");
     if (mode == Mode.PRINCIPAL_AND_INTEREST) blockers.add("NET_CAPITALIZATION_UNVERIFIED");

@@ -101,7 +101,7 @@ public class InvestmentMaturityService {
         destination(context));
   }
 
-  private String destination(InvestmentServicingAccess.Context context) {
+  String destination(InvestmentServicingAccess.Context context) {
     var cycle = context.cycle();
     if (cycle == null) return "APPROVED_MAIN_ACCOUNT_UNAVAILABLE";
     var a = context.application();

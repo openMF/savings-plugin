@@ -17,6 +17,7 @@ import org.apache.fineract.infrastructure.core.exception.AbstractPlatformResourc
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
@@ -44,6 +45,16 @@ public class ConsolidatedIsrService {
   public Preview preview(long client, Period period) {
     access.authorize(ConsolidatedIsrAccess.PREVIEW);
     return observe(client, period);
+  }
+
+  /** Captures the source population in a consistent snapshot inside an audit write workflow. */
+  @Transactional(
+      transactionManager = "jdbcTransactionManager",
+      readOnly = true,
+      isolation = Isolation.REPEATABLE_READ,
+      propagation = Propagation.REQUIRES_NEW)
+  public Preview previewSnapshot(long client, Period period) {
+    return preview(client, period);
   }
 
   @Transactional(

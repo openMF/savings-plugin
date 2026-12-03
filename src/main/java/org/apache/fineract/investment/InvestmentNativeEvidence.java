@@ -115,6 +115,44 @@ class InvestmentNativeEvidence {
         limit);
   }
 
+  InvestmentProductData.NativePenalty penalty(long account) {
+    var rows =
+        jdbc.query(
+            """
+        SELECT pre_closure_penal_applicable,pre_closure_penal_interest,pre_closure_penal_interest_on_enum
+        FROM m_deposit_account_term_and_preclosure WHERE savings_account_id=?
+        """,
+            (rs, row) ->
+                new InvestmentProductData.NativePenalty(
+                    rs.getBoolean(1), rs.getBigDecimal(2), rs.getObject(3, Integer.class)),
+            account);
+    return rows.size() == 1 ? rows.getFirst() : null;
+  }
+
+  List<InvestmentServicingData.Transaction> closureWithdrawals(
+      long account, LocalDate day, int limit) {
+    return jdbc.query(
+        """
+        SELECT id,transaction_type_enum,transaction_date,amount,is_reversed,is_reversal,original_transaction_id
+        FROM m_savings_account_transaction
+        WHERE savings_account_id=? AND transaction_date=? AND transaction_type_enum=?
+        ORDER BY id LIMIT ?
+        """,
+        (rs, index) ->
+            new InvestmentServicingData.Transaction(
+                rs.getLong("id"),
+                WITHDRAWAL.name(),
+                rs.getString("transaction_date"),
+                rs.getBigDecimal("amount"),
+                rs.getBoolean("is_reversed"),
+                rs.getBoolean("is_reversal"),
+                number(rs, "original_transaction_id")),
+        account,
+        Date.valueOf(day),
+        WITHDRAWAL.getValue(),
+        limit);
+  }
+
   boolean transferClearingAccountPresent() {
     // Native savings-to-savings journal creation uses financial activity 200.
     return Boolean.TRUE.equals(
