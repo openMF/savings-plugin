@@ -1,0 +1,168 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.9.xsd">
+  <changeSet id="WEB-1421-106-teller-aml-tables" author="mifos" dbms="postgresql">
+    <sql splitStatements="true"><![CDATA[
+      CREATE TABLE m_teller_aml_policy (
+        version varchar(64) PRIMARY KEY,
+        effective_from date NOT NULL,
+        effective_to date,
+        approved_by bigint REFERENCES m_appuser(id),
+        approved_at timestamptz,
+        individual_threshold numeric(24,6) NOT NULL DEFAULT 300000.00 CHECK (individual_threshold > 0),
+        entity_threshold numeric(24,6) NOT NULL DEFAULT 500000.00 CHECK (entity_threshold > 0),
+        max_age_seconds integer NOT NULL CHECK (max_age_seconds BETWEEN 1 AND 86400),
+        allow_alerts boolean NOT NULL DEFAULT false,
+        institution varchar(180) NOT NULL,
+        form_version varchar(64) NOT NULL,
+        form_wording varchar(2000) NOT NULL,
+        CHECK (effective_to IS NULL OR effective_to > effective_from),
+        CHECK ((approved_by IS NULL) = (approved_at IS NULL))
+      );
+      CREATE TABLE m_teller_aml_policy_source (
+        policy_version varchar(64) NOT NULL REFERENCES m_teller_aml_policy(version),
+        source_code varchar(64) NOT NULL,
+        confirmed_decision varchar(20) NOT NULL CHECK (confirmed_decision IN ('BLOCK','ALERT','REVIEW_REQUIRED')),
+        PRIMARY KEY (policy_version,source_code),
+        CHECK (source_code <> 'MX_BLOCKED_PERSONS' OR confirmed_decision = 'BLOCK')
+      );
+      CREATE TABLE m_teller_aml_policy_check (
+        policy_version varchar(64) NOT NULL REFERENCES m_teller_aml_policy(version),
+        payment_type_id bigint NOT NULL REFERENCES m_payment_type(id),
+        PRIMARY KEY (policy_version,payment_type_id)
+      );
+      CREATE TABLE m_teller_aml_sync (
+        id varchar(36) PRIMARY KEY,
+        source_code varchar(64) NOT NULL,
+        attempted_at timestamptz NOT NULL,
+        success_at timestamptz,
+        list_version varchar(128),
+        expires_at timestamptz,
+        failure varchar(64),
+        CHECK ((failure IS NULL AND success_at IS NOT NULL AND list_version IS NOT NULL AND expires_at > success_at)
+          OR (failure IS NOT NULL AND success_at IS NULL AND list_version IS NULL AND expires_at IS NULL))
+      );
+      CREATE INDEX ix_teller_aml_sync_source ON m_teller_aml_sync(source_code,attempted_at DESC);
+      CREATE TABLE m_teller_aml_intent (
+        binding varchar(64) PRIMARY KEY,
+        last_decision varchar(20),
+        latest_id varchar(36)
+      );
+      CREATE TABLE m_teller_aml_decision (
+        id varchar(36) PRIMARY KEY,
+        binding varchar(64) NOT NULL REFERENCES m_teller_aml_intent(binding),
+        tenant_id varchar(128) NOT NULL,
+        operator_id bigint NOT NULL,
+        office_id bigint NOT NULL,
+        teller_id bigint NOT NULL,
+        cashier_id bigint NOT NULL,
+        operation varchar(20) NOT NULL,
+        client_id bigint NOT NULL,
+        account_id bigint NOT NULL,
+        method varchar(8) NOT NULL,
+        payment_type_id bigint NOT NULL,
+        amount numeric(24,6) NOT NULL CHECK (amount > 0),
+        currency_code varchar(3) NOT NULL,
+        transaction_date date NOT NULL,
+        customer_type varchar(16) NOT NULL,
+        decision varchar(20) NOT NULL CHECK (decision IN ('ALLOW','ALERT','BLOCK','REVIEW_REQUIRED','UNAVAILABLE')),
+        reason varchar(64) NOT NULL,
+        policy_version varchar(64) REFERENCES m_teller_aml_policy(version),
+        provider_ref varchar(128),
+        screened_at timestamptz,
+        expires_at timestamptz,
+        threshold_amount numeric(24,6),
+        created_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP
+      );
+      CREATE INDEX ix_teller_aml_decision_binding ON m_teller_aml_decision(binding);
+      CREATE TABLE m_teller_aml_subject (
+        decision_id varchar(36) NOT NULL REFERENCES m_teller_aml_decision(id),
+        client_id bigint NOT NULL,
+        party_role varchar(24) NOT NULL,
+        PRIMARY KEY (decision_id,client_id,party_role)
+      );
+      CREATE TABLE m_teller_aml_evidence (
+        decision_id varchar(36) NOT NULL,
+        client_id bigint NOT NULL,
+        party_role varchar(24) NOT NULL,
+        source_code varchar(64) NOT NULL,
+        list_version varchar(128) NOT NULL,
+        match_class varchar(10) NOT NULL,
+        PRIMARY KEY (decision_id,client_id,party_role,source_code,match_class),
+        FOREIGN KEY (decision_id,client_id,party_role) REFERENCES m_teller_aml_subject(decision_id,client_id,party_role)
+      );
+      CREATE TABLE m_teller_aml_escalation (
+        id varchar(36) PRIMARY KEY,
+        binding varchar(64) NOT NULL REFERENCES m_teller_aml_intent(binding),
+        policy_version varchar(64) NOT NULL REFERENCES m_teller_aml_policy(version),
+        decision_id varchar(36) NOT NULL REFERENCES m_teller_aml_decision(id),
+        threshold_amount numeric(24,6) NOT NULL,
+        institution varchar(180) NOT NULL,
+        form_version varchar(64) NOT NULL,
+        form_wording varchar(2000) NOT NULL,
+        authorized_signer_id bigint,
+        document_sha256 varchar(64),
+        document_pdf bytea,
+        signature_ref varchar(128) UNIQUE,
+        verified_by bigint,
+        signed_at timestamptz,
+        verified_at timestamptz,
+        created_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE (binding,policy_version)
+      );
+      CREATE TABLE m_teller_aml_outbox (
+        id varchar(36) PRIMARY KEY,
+        decision_id varchar(36) NOT NULL REFERENCES m_teller_aml_decision(id),
+        event_type varchar(48) NOT NULL,
+        native_transaction_id bigint,
+        attempts integer NOT NULL DEFAULT 0,
+        next_attempt_at timestamptz NOT NULL,
+        lease_token varchar(36),
+        delivered_at timestamptz,
+        failure varchar(64),
+        UNIQUE (decision_id,event_type)
+      );
+      CREATE INDEX ix_teller_aml_outbox_due ON m_teller_aml_outbox(next_attempt_at) WHERE delivered_at IS NULL;
+      CREATE TABLE m_teller_aml_audit (
+        id varchar(36) PRIMARY KEY,
+        decision_id varchar(36) NOT NULL REFERENCES m_teller_aml_decision(id),
+        event_type varchar(48) NOT NULL,
+        actor_id bigint NOT NULL,
+        occurred_at timestamptz NOT NULL,
+        event_ref varchar(128)
+      );
+      CREATE INDEX ix_teller_aml_audit_decision ON m_teller_aml_audit(decision_id,occurred_at);
+    ]]></sql>
+    <rollback>
+      <sql splitStatements="true">
+        DROP TABLE m_teller_aml_audit;
+        DROP TABLE m_teller_aml_outbox;
+        DROP TABLE m_teller_aml_escalation;
+        DROP TABLE m_teller_aml_evidence;
+        DROP TABLE m_teller_aml_subject;
+        DROP TABLE m_teller_aml_decision;
+        DROP TABLE m_teller_aml_intent;
+        DROP TABLE m_teller_aml_sync;
+        DROP TABLE m_teller_aml_policy_check;
+        DROP TABLE m_teller_aml_policy_source;
+        DROP TABLE m_teller_aml_policy;
+      </sql>
+    </rollback>
+  </changeSet>
+  <changeSet id="WEB-1421-106-teller-aml-permissions" author="mifos" dbms="postgresql">
+    <sql>
+      INSERT INTO m_permission ("grouping",code,entity_name,action_name,can_maker_checker) VALUES
+        ('portfolio','CREATE_BASE_TELLER_AML','BASE_TELLER_AML','CREATE',false),
+        ('portfolio','READ_BASE_TELLER_AML','BASE_TELLER_AML','READ',false),
+        ('portfolio','AUDIT_BASE_TELLER_AML','BASE_TELLER_AML','AUDIT',false),
+        ('portfolio','REVIEW_BASE_TELLER_AML','BASE_TELLER_AML','REVIEW',false),
+        ('portfolio','SYNCHRONIZE_BASE_TELLER_AML','BASE_TELLER_AML','SYNCHRONIZE',false),
+        ('portfolio','NOTIFICATIONS_BASE_TELLER_AML','BASE_TELLER_AML','NOTIFICATIONS',false),
+        ('portfolio','VERIFY_SIGNATURE_BASE_TELLER_AML','BASE_TELLER_AML','VERIFY_SIGNATURE',false);
+    </sql>
+    <rollback>
+      <sql>DELETE FROM m_permission WHERE entity_name='BASE_TELLER_AML';</sql>
+    </rollback>
+  </changeSet>
+</databaseChangeLog>
