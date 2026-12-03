@@ -13,6 +13,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
+import org.apache.fineract.baseteller.aml.TellerAmlData;
+import org.apache.fineract.baseteller.aml.TellerAmlTransactionGuard;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.fineract.baseteller.data.BaseTellerCheckClearingStatus;
 import org.apache.fineract.baseteller.data.BaseTellerDenominationData;
@@ -79,6 +81,7 @@ public class BaseTellerWritePlatformServiceImpl implements BaseTellerWritePlatfo
   private final PaymentTypeReadService paymentTypeReadService;
   private final TellerManagementReadPlatformService tellerManagementReadPlatformService;
   private final PortfolioCommandSourceWritePlatformService commandsSourceWritePlatformService;
+  private final TellerAmlTransactionGuard aml;
 
   @Override
   @Transactional
@@ -100,6 +103,7 @@ public class BaseTellerWritePlatformServiceImpl implements BaseTellerWritePlatfo
       return readPlatformService.retrieveOpeningReceipt(existing.receiptNumber());
     }
 
+    aml.beforeOpeningOrCashSettlement();
     clientRepository.findOneWithNotFoundDetection(request.clientId());
     validatePaymentType(request.initialFunding());
     final CashierData cashier = resolveCashier(user);
@@ -169,6 +173,22 @@ public class BaseTellerWritePlatformServiceImpl implements BaseTellerWritePlatfo
     validateDepositAccount(request, account);
     validatePaymentType(request.funding());
     final CashierData cashier = resolveCashier(user);
+    if (aml.isHolding()) {
+      aml.beforePosting(
+          new TellerAmlData.Transaction(
+              TellerAmlData.Operation.DEPOSIT,
+              request.clientId(),
+              account.getId(),
+              TellerAmlData.Method.valueOf(request.funding().type().name()),
+              request.funding().paymentTypeId(),
+              request.funding().amount(),
+              account.getCurrency().getCode(),
+              TellerAmlTransactionGuard.transactionDate(
+                  transactionDate(request), request.dateFormat(), request.locale())),
+          request.idempotencyKey(),
+          user,
+          fingerprint);
+    }
     final String receiptNumber = depositReceiptNumber(request.idempotencyKey());
 
     try {
@@ -225,6 +245,7 @@ public class BaseTellerWritePlatformServiceImpl implements BaseTellerWritePlatfo
       return readPlatformService.retrieveReturnedCheckReceipt(existing.receiptNumber());
     }
 
+    aml.beforeOpeningOrCashSettlement();
     final ReturnedCheckForSettlement returnedCheck = lockReturnedCheck(returnedCheckId, user);
     if (returnedCheck.status() != BaseTellerReturnedCheckStatus.RETURNED) {
       throw new GeneralPlatformDomainRuleException(

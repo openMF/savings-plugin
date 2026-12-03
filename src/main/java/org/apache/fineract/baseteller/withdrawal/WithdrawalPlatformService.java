@@ -15,6 +15,8 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
+import org.apache.fineract.baseteller.aml.TellerAmlData;
+import org.apache.fineract.baseteller.aml.TellerAmlTransactionGuard;
 import org.apache.fineract.baseteller.data.EndOfDayClosingData.Cashier;
 import org.apache.fineract.baseteller.service.CashExchangeInventory;
 import org.apache.fineract.baseteller.withdrawal.WithdrawalData.*;
@@ -63,6 +65,7 @@ public class WithdrawalPlatformService {
   private final PortfolioCommandSourceWritePlatformService commands;
   private final ConfigurationDomainService configuration;
   private final CashExchangeInventory inventory;
+  private final TellerAmlTransactionGuard aml;
 
   public Context context() {
     AppUser actor = user("READ");
@@ -199,6 +202,21 @@ public class WithdrawalPlatformService {
     }
     lockInventory();
     WithdrawalData prepared = prepare(request, actor, true);
+    if (aml.isHolding()) {
+      aml.beforePosting(
+          new TellerAmlData.Transaction(
+              TellerAmlData.Operation.WITHDRAWAL,
+              prepared.customer().clientId(),
+              request.accountId(),
+              TellerAmlData.Method.CASH,
+              request.paymentTypeId(),
+              prepared.amount(),
+              prepared.currencyCode(),
+              LocalDate.parse(prepared.businessDate())),
+          request.idempotencyKey(),
+          actor,
+          fingerprint);
+    }
     String reference = "WD-" + UUID.randomUUID();
     Long id =
         jdbc.queryForObject(
