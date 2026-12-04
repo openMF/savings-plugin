@@ -21,6 +21,7 @@ import org.junit.jupiter.api.Test;
 class AccountTransfersApiHttpIntegrationTest extends AccountTransferNativeTestSupport {
   private static final Gson GSON = new Gson();
   private static final String ROOT = "/v2/base-teller/account-transfers";
+  private static final String HISTORY = "/v2/base-teller/transaction-history";
   private static final String API = SavingsTestUtils.CONTEXT_PATH + "/api";
   private static String date, currency, suffix;
   private static long clientA, clientB, product, payment;
@@ -652,5 +653,138 @@ class AccountTransfersApiHttpIntegrationTest extends AccountTransferNativeTestSu
             .get(API + ROOT + "/accounts/lookup")
             .statusCode();
     assertTrue(lookupStatus >= 400 && lookupStatus < 500);
+  }
+
+  @Test
+  void historyReceiptReprintsTheStoredThirdPartyReceiptWithoutFinancialEffects() {
+    var r = request(TransferOperation.TO_THIRD_PARTY, third, "100", UUID.randomUUID().toString());
+    long id = ok("POST", ROOT, r).jsonPath().getLong("transferId");
+    String historyId = "ACCOUNT_TRANSFER:" + id;
+    // Reference search is a substring match, so other transfers may also be returned.
+    List<String> found =
+        ok("GET", HISTORY + "?reference=" + id + "&operation=ACCOUNT_TRANSFER", null)
+            .jsonPath()
+            .getList("items.historyId");
+    assertTrue(found.contains(historyId), found::toString);
+    var detail = ok("GET", HISTORY + "/" + historyId, null).jsonPath();
+    assertEquals(String.valueOf(id), detail.getString("reference"));
+    assertEquals("TO_THIRD_PARTY", detail.getString("concept"));
+    assertEquals(clientA, detail.getLong("client.id"));
+    assertEquals(0, new BigDecimal(detail.getString("total")).compareTo(new BigDecimal("100")));
+    assertTrue(detail.getBoolean("receiptSupported"));
+
+    String ledger = ledger();
+    BigDecimal sourceBalance = balance(source), thirdBalance = balance(third);
+    Map<String, Object> original =
+        ok("GET", ROOT + "/" + id + "/receipt", null).jsonPath().getMap("");
+    for (int reprint = 0; reprint < 2; reprint++) {
+      var receipt = ok("GET", HISTORY + "/" + historyId + "/receipt", null).jsonPath();
+      assertEquals(historyId, receipt.getString("historyId"));
+      assertEquals("ACCOUNT_TRANSFER", receipt.getString("sourceType"));
+      assertEquals(id, receipt.getLong("sourceId"));
+      assertEquals(original, receipt.getMap("receipt"));
+      assertEquals(id, receipt.getLong("receipt.transferId"));
+      assertEquals(String.valueOf(id), receipt.getString("receipt.reference"));
+      assertEquals(date, receipt.getString("receipt.businessDate"));
+      assertEquals("COMPLETED", receipt.getString("receipt.status"));
+      assertEquals("TO_THIRD_PARTY", receipt.getString("receipt.operationType"));
+      assertEquals(
+          0, new BigDecimal(receipt.getString("receipt.amount")).compareTo(new BigDecimal("100")));
+      assertEquals(currency, receipt.getString("receipt.currencyCode"));
+      assertEquals(clientA, receipt.getLong("receipt.orderingClient.clientId"));
+      assertEquals(clientB, receipt.getLong("receipt.beneficiaryClient.clientId"));
+      assertEquals(source, receipt.getLong("receipt.source.accountId"));
+      assertEquals(third, receipt.getLong("receipt.destination.accountId"));
+      assertNull(receipt.get("receipt.source.withdrawableBalance"));
+      assertNull(receipt.get("receipt.destination.withdrawableBalance"));
+      assertNotNull(receipt.get("receipt.sourceTransactionId"));
+      assertNotNull(receipt.get("receipt.destinationTransactionId"));
+    }
+    assertEquals(ledger, ledger());
+    assertEquals(0, balance(source).compareTo(sourceBalance));
+    assertEquals(0, balance(third).compareTo(thirdBalance));
+  }
+
+  @Test
+  void historyReceiptRejectsMalformedUnknownUnauthorizedAndOutOfScopeIds() {
+    var r = request(TransferOperation.TO_THIRD_PARTY, third, "10", UUID.randomUUID().toString());
+    String receipt =
+        HISTORY + "/ACCOUNT_TRANSFER:" + ok("POST", ROOT, r).jsonPath().getLong("transferId");
+    long historyOnly =
+        resource("/v1/roles", Map.of("name", "WEB1499 " + suffix, "description", "x"));
+    ok(
+        "PUT",
+        "/v1/roles/" + historyOnly + "/permissions",
+        Map.of("permissions", Map.of("READ_BASE_TELLER_TRANSACTION_HISTORY", true)));
+    var reader = user(1, historyOnly);
+    long office =
+        resource(
+            "/v1/offices",
+            Map.of(
+                "name",
+                "WEB1499 scope " + suffix,
+                "parentId",
+                1,
+                "openingDate",
+                date,
+                "dateFormat",
+                "yyyy-MM-dd",
+                "locale",
+                "en"));
+    long superUser =
+        Long.parseLong(
+            querySingleValueInDefaultTenant("SELECT id FROM m_role WHERE name='Super user'"));
+    var outsider = user(office, superUser);
+
+    String ledger = ledger();
+    rejected(call("GET", HISTORY + "/ACCOUNT_TRANSFER:x/receipt", null), "history.id.invalid");
+    rejected(call("GET", HISTORY + "/ACCOUNT_TRANSFER:999999999/receipt", null), "not.found");
+    // History permission alone shows the row but never bypasses the source receipt permission.
+    assertEquals(200, given(reader).get(API + receipt).statusCode());
+    assertEquals(403, given(reader).get(API + receipt + "/receipt").statusCode());
+    // A user outside the office hierarchy cannot reach the receipt by crafting the history ID.
+    rejected(given(outsider).get(API + receipt + "/receipt"), "not.found");
+    assertEquals(ledger, ledger());
+  }
+
+  private static io.restassured.specification.RequestSpecification user(long office, long role) {
+    String username = "web1499-" + UUID.randomUUID().toString().substring(0, 8),
+        password = UUID.randomUUID().toString().replaceAll("(.)\\1+", "$1") + "Aa1!";
+    resource(
+        "/v1/users",
+        Map.ofEntries(
+            Map.entry("username", username),
+            Map.entry("firstname", "History"),
+            Map.entry("lastname", "Receipt"),
+            Map.entry("officeId", office),
+            Map.entry("roles", List.of(role)),
+            Map.entry("password", password),
+            Map.entry("repeatPassword", password),
+            Map.entry("sendPasswordToEmail", false),
+            Map.entry("email", username + "@example.invalid")));
+    return SavingsTestUtils.requestSpecWithAuth(getFineractPort(), username, password);
+  }
+
+  private static void rejected(Response response, String code) {
+    assertEquals(403, response.statusCode(), response::asString);
+    var json = response.jsonPath();
+    List<String> codes =
+        new ArrayList<>(
+            java.util.Objects.requireNonNullElse(
+                json.getList("errors.userMessageGlobalisationCode", String.class), List.of()));
+    codes.add(json.getString("userMessageGlobalisationCode"));
+    assertTrue(
+        codes.contains("error.msg.base.teller.transaction.history." + code), response::asString);
+  }
+
+  /** Native and plugin financial records that a receipt reprint must never create or change. */
+  private static String ledger() {
+    return querySingleValueInDefaultTenant(
+        "SELECT concat_ws(',',(SELECT count(*) FROM m_account_transfer_transaction),"
+            + "(SELECT count(*) FROM m_base_teller_account_transfer),"
+            + "(SELECT count(*) FROM m_savings_account_transaction),"
+            + "(SELECT count(*) FROM acc_gl_journal_entry),"
+            + "(SELECT count(*) FROM m_portfolio_command_source),"
+            + "(SELECT sum(account_balance_derived) FROM m_savings_account))");
   }
 }
