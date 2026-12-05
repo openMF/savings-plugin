@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.3.xsd">
+
+    <!--
+      WEB-1511: administrative registration and activation for the existing WEB-1236
+      m_service_payment_denomination catalog. No rows are seeded: every tenant registers only the
+      denominations its administrator approves. Audit columns stay nullable because rows configured
+      before this change have no recorded actor.
+    -->
+    <changeSet author="fineract" id="ss-107-denomination-catalog-audit">
+        <addColumn tableName="m_service_payment_denomination">
+            <column name="created_by" type="bigint"/>
+            <column name="created_on_utc" type="TIMESTAMP"/>
+            <column name="activated_by" type="bigint"/>
+            <column name="activated_on_utc" type="TIMESTAMP"/>
+        </addColumn>
+        <addForeignKeyConstraint baseTableName="m_service_payment_denomination" baseColumnNames="created_by"
+                                 referencedTableName="m_appuser" referencedColumnNames="id"
+                                 constraintName="fk_service_payment_denom_created_by"/>
+        <addForeignKeyConstraint baseTableName="m_service_payment_denomination" baseColumnNames="activated_by"
+                                 referencedTableName="m_appuser" referencedColumnNames="id"
+                                 constraintName="fk_service_payment_denom_activated_by"/>
+    </changeSet>
+
+    <!--
+      Catalog administration is separate from the operational permissions that read active
+      denominations (READ_BASE_TELLER_CASH_ALLOCATION, READ_BASE_TELLER_CASH_INVENTORY and the other
+      teller workflows), so tellers who can allocate cash are not granted it implicitly.
+    -->
+    <changeSet author="fineract" id="ss-107-denomination-catalog-permissions">
+        <sql>
+            INSERT INTO m_permission (grouping,code,entity_name,action_name,can_maker_checker)
+            SELECT 'portfolio','READ_BASE_TELLER_DENOMINATION_CATALOG','BASE_TELLER_DENOMINATION_CATALOG','READ',false
+            WHERE NOT EXISTS (SELECT 1 FROM m_permission WHERE code='READ_BASE_TELLER_DENOMINATION_CATALOG');
+            INSERT INTO m_permission (grouping,code,entity_name,action_name,can_maker_checker)
+            SELECT 'portfolio','CREATE_BASE_TELLER_DENOMINATION_CATALOG','BASE_TELLER_DENOMINATION_CATALOG','CREATE',false
+            WHERE NOT EXISTS (SELECT 1 FROM m_permission WHERE code='CREATE_BASE_TELLER_DENOMINATION_CATALOG');
+            INSERT INTO m_permission (grouping,code,entity_name,action_name,can_maker_checker)
+            SELECT 'portfolio','ACTIVATE_BASE_TELLER_DENOMINATION_CATALOG','BASE_TELLER_DENOMINATION_CATALOG','ACTIVATE',false
+            WHERE NOT EXISTS (SELECT 1 FROM m_permission WHERE code='ACTIVATE_BASE_TELLER_DENOMINATION_CATALOG');
+            INSERT INTO m_role_permission (role_id,permission_id)
+            SELECT r.id,p.id FROM m_role r,m_permission p
+            WHERE r.name='Super user'
+              AND p.code IN ('READ_BASE_TELLER_DENOMINATION_CATALOG',
+                             'CREATE_BASE_TELLER_DENOMINATION_CATALOG',
+                             'ACTIVATE_BASE_TELLER_DENOMINATION_CATALOG')
+              AND NOT EXISTS (SELECT 1 FROM m_role_permission rp
+                              WHERE rp.role_id=r.id AND rp.permission_id=p.id);
+        </sql>
+    </changeSet>
+</databaseChangeLog>
