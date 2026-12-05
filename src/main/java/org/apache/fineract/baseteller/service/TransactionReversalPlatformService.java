@@ -30,6 +30,14 @@ public class TransactionReversalPlatformService {
   public static final String AUTHORIZE = "AUTHORIZE_BASE_TELLER_TRANSACTION_REVERSAL";
   private static final Gson GSON = new Gson();
   private static final SecureRandom RANDOM = new SecureRandom();
+  private static final String ACTIVE_ASSIGNMENT =
+      """
+      s.is_active AND t.state=300
+        AND (c.start_date IS NULL OR c.start_date<=:businessDate)
+        AND (c.end_date IS NULL OR c.end_date>=:businessDate)
+        AND (t.valid_from IS NULL OR t.valid_from<=:businessDate)
+        AND (t.valid_to IS NULL OR t.valid_to>=:businessDate)
+      """;
   private final JdbcTemplate jdbc;
   private final NamedParameterJdbcTemplate named;
   private final PlatformSecurityContext security;
@@ -301,25 +309,35 @@ public class TransactionReversalPlatformService {
       throw invalid("source.ineligible", "The transaction is not eligible for authorization.");
     if (cashierUserId == null || supervisor.getId().equals(cashierUserId))
       throw invalid("authorization.self", "A different supervisor must authorize reversal.");
-    var rows =
-        jdbc.queryForList(
+    boolean eligibleCashier =
+        Boolean.TRUE.equals(
+            named.queryForObject(
+                """
+            SELECT EXISTS(
+              SELECT 1 FROM m_appuser u JOIN m_staff s ON s.id=u.staff_id
+              JOIN m_cashiers c ON c.staff_id=s.id JOIN m_tellers t ON t.id=c.teller_id
+              JOIN m_office o ON o.id=t.office_id JOIN m_office cashier_office ON cashier_office.id=u.office_id
+              WHERE u.id=:userId AND c.id=:cashierId AND t.office_id=:officeId
+                AND u.staff_id<>:supervisorStaffId
+                AND u.enabled AND u.nonlocked AND u.nonexpired AND u.nonexpired_credentials AND NOT u.is_deleted
+                AND o.hierarchy LIKE :supervisorHierarchy
+                AND o.hierarchy LIKE CONCAT(cashier_office.hierarchy,'%')
+                AND EXISTS(SELECT 1 FROM m_appuser_role ur JOIN m_role active_role ON active_role.id=ur.role_id AND NOT active_role.is_disabled JOIN m_role_permission rp ON rp.role_id=ur.role_id JOIN m_permission p ON p.id=rp.permission_id
+                  WHERE ur.appuser_id=u.id AND p.code IN (:permission, 'ALL_FUNCTIONS'))
+                AND
             """
-            SELECT u.id FROM m_appuser u JOIN m_cashiers c ON c.staff_id=u.staff_id JOIN m_tellers t ON t.id=c.teller_id JOIN m_office o ON o.id=t.office_id
-            WHERE u.id=? AND c.id=? AND t.office_id=? AND u.staff_id<>COALESCE(?, -1) AND u.enabled AND u.nonlocked AND u.nonexpired AND u.nonexpired_credentials AND NOT u.is_deleted
-              AND o.hierarchy LIKE ? AND t.state=300 AND (c.start_date IS NULL OR c.start_date<=?) AND (c.end_date IS NULL OR c.end_date>=?)
-              AND EXISTS(SELECT 1 FROM m_appuser_role ur JOIN m_role active_role ON active_role.id=ur.role_id AND NOT active_role.is_disabled JOIN m_role_permission rp ON rp.role_id=ur.role_id JOIN m_permission p ON p.id=rp.permission_id
-                WHERE ur.appuser_id=u.id AND p.code IN (?, 'ALL_FUNCTIONS'))
-            """,
-            Long.class,
-            cashierUserId,
-            source.cashierId(),
-            source.officeId(),
-            supervisor.getStaffId(),
-            supervisor.getOffice().getHierarchy() + "%",
-            source.businessDate(),
-            source.businessDate(),
-            CREATE);
-    if (rows.isEmpty() || closed(source))
+                    + ACTIVE_ASSIGNMENT
+                    + ")",
+                Map.of(
+                    "userId", cashierUserId,
+                    "cashierId", source.cashierId(),
+                    "officeId", source.officeId(),
+                    "supervisorStaffId", Objects.requireNonNullElse(supervisor.getStaffId(), -1L),
+                    "supervisorHierarchy", supervisor.getOffice().getHierarchy() + "%",
+                    "businessDate", source.businessDate(),
+                    "permission", CREATE),
+                Boolean.class));
+    if (!eligibleCashier || closed(source))
       throw invalid(
           "authorization.scope", "The requested cashier is not eligible for this authorization.");
     byte[] random = new byte[32];
@@ -598,21 +616,20 @@ public class TransactionReversalPlatformService {
 
   private List<Cashier> cashiers(AppUser actor) {
     if (actor.getStaffId() == null || actor.getOffice() == null) return List.of();
-    return jdbc.query(
+    return named.query(
         """
         SELECT c.id,c.teller_id,t.office_id,c.staff_id,s.display_name FROM m_cashiers c JOIN m_tellers t ON t.id=c.teller_id JOIN m_office o ON o.id=t.office_id JOIN m_staff s ON s.id=c.staff_id
-        WHERE c.staff_id=? AND s.is_active AND o.hierarchy LIKE ? AND t.state=300 AND (c.start_date IS NULL OR c.start_date<=?) AND (c.end_date IS NULL OR c.end_date>=?)
-        AND (t.valid_from IS NULL OR t.valid_from<=?) AND (t.valid_to IS NULL OR t.valid_to>=?) ORDER BY c.id
-        """,
+        WHERE c.staff_id=:staffId AND o.hierarchy LIKE :hierarchy AND
+        """
+            + ACTIVE_ASSIGNMENT
+            + " ORDER BY c.id",
+        Map.of(
+            "staffId", actor.getStaffId(),
+            "hierarchy", actor.getOffice().getHierarchy() + "%",
+            "businessDate", DateUtils.getBusinessLocalDate()),
         (rs, row) ->
             new Cashier(
-                rs.getLong(1), rs.getLong(2), rs.getLong(3), rs.getLong(4), rs.getString(5)),
-        actor.getStaffId(),
-        actor.getOffice().getHierarchy() + "%",
-        DateUtils.getBusinessLocalDate(),
-        DateUtils.getBusinessLocalDate(),
-        DateUtils.getBusinessLocalDate(),
-        DateUtils.getBusinessLocalDate());
+                rs.getLong(1), rs.getLong(2), rs.getLong(3), rs.getLong(4), rs.getString(5)));
   }
 
   private List<Denomination> catalog(String currency) {
