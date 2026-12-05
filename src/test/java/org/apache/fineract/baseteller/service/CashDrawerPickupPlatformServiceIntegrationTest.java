@@ -16,7 +16,10 @@ import liquibase.Liquibase;
 import liquibase.database.DatabaseFactory;
 import liquibase.database.jvm.JdbcConnection;
 import liquibase.resource.ClassLoaderResourceAccessor;
+import org.apache.fineract.baseteller.data.CashDrawerPickupData;
 import org.apache.fineract.baseteller.data.CashDrawerPickupRequest;
+import org.apache.fineract.baseteller.data.EndOfDayClosingData;
+import org.apache.fineract.infrastructure.core.exception.GeneralPlatformDomainRuleException;
 import org.apache.fineract.commands.service.PortfolioCommandSourceWritePlatformService;
 import org.apache.fineract.infrastructure.businessdate.domain.BusinessDateType;
 import org.apache.fineract.infrastructure.core.data.CommandProcessingResult;
@@ -49,6 +52,8 @@ class CashDrawerPickupPlatformServiceIntegrationTest {
   private CashExchangeInventory inventory;
   private PortfolioCommandSourceWritePlatformService commands;
   private AuthenticationProvider authentication;
+  private AppUser actor;
+  private Office office;
 
   @BeforeEach
   void setup() throws Exception {
@@ -58,7 +63,7 @@ class CashDrawerPickupPlatformServiceIntegrationTest {
     jdbc.execute("CREATE SCHEMA public");
     ThreadLocalContextUtil.setBusinessDates(new HashMap<>(Map.of(BusinessDateType.BUSINESS_DATE, date)));
     jdbc.execute("CREATE TABLE m_office(id bigint PRIMARY KEY,name varchar(100),hierarchy varchar(100))");
-    jdbc.execute("CREATE TABLE m_staff(id bigint PRIMARY KEY,display_name varchar(100))");
+    jdbc.execute("CREATE TABLE m_staff(id bigint PRIMARY KEY,display_name varchar(100),is_active boolean NOT NULL DEFAULT true)");
     jdbc.execute("CREATE TABLE m_tellers(id bigint PRIMARY KEY,office_id bigint,name varchar(100),state int,valid_from date,valid_to date)");
     jdbc.execute("CREATE TABLE m_cashiers(id bigint PRIMARY KEY,teller_id bigint,staff_id bigint,start_date date,end_date date)");
     jdbc.execute("CREATE TABLE m_appuser(id bigint PRIMARY KEY)");
@@ -99,9 +104,9 @@ class CashDrawerPickupPlatformServiceIntegrationTest {
     jdbc.update("INSERT INTO m_base_teller_deposit VALUES(1,1,1,1,'AAA','PENDING_COLLECTION',?)",java.sql.Timestamp.valueOf(date.atStartOfDay()));
     jdbc.update("INSERT INTO m_base_teller_deposit_check_detail VALUES(1,1,'Bank','Ref',20,'SUBJECT_TO_COLLECTION')");
 
-    var office = mock(Office.class);
+    office = mock(Office.class);
     when(office.getHierarchy()).thenReturn(".1.");
-    var actor = mock(AppUser.class);
+    actor = mock(AppUser.class);
     when(actor.getId()).thenReturn(1L);
     when(actor.getStaffId()).thenReturn(10L);
     when(actor.getOffice()).thenReturn(office);
@@ -216,6 +221,181 @@ class CashDrawerPickupPlatformServiceIntegrationTest {
     when(authentication.authenticate(any())).thenThrow(new org.springframework.security.authentication.BadCredentialsException("invalid"));
     assertThrows(RuntimeException.class,() -> tx.execute(x -> service.create(request("invalid",2,true),"head","wrong")));
     assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM m_cash_drawer_pickup",Integer.class));
+    verifyNoInteractions(commands);
+  }
+
+  // WEB-1502: eligibility of the drawers offered by the context and accepted by preview/create.
+
+  private static String rejection(Runnable action) {
+    return assertThrows(GeneralPlatformDomainRuleException.class, action::run).getGlobalisationMessageCode();
+  }
+
+  private static List<Long> ids(List<EndOfDayClosingData.Cashier> cashiers) {
+    return cashiers.stream().map(EndOfDayClosingData.Cashier::cashierId).toList();
+  }
+
+  private void assertNoPickup() {
+    assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM m_cash_drawer_pickup",Integer.class));
+    assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM m_cash_drawer_pickup_check",Integer.class));
+  }
+
+  private CashDrawerPickupRequest checkOnly(String key) {
+    return new CashDrawerPickupRequest(1L,2L,key,List.of(new CashDrawerPickupRequest.Currency("AAA",List.of(),
+        List.of(new CashDrawerPickupRequest.Check("DEPOSIT",1L)))));
+  }
+
+  @Test
+  void contextListsOwnActiveDrawerAndCurrentDayFundedHeadCashier() {
+    var context = service.context();
+    assertEquals(date.toString(),context.businessDate());
+    assertEquals(List.of(1L),ids(context.sourceCashiers()));
+    assertEquals(List.of(2L),ids(context.destinations()));
+    assertEquals(1L,context.destinations().get(0).officeId());
+    assertEquals(List.of("AAA"),context.currencies().stream().map(EndOfDayClosingData.Currency::currencyCode).toList());
+    var inventory = context.sourceInventory().get(0);
+    assertEquals(1L,inventory.cashierId());
+    assertEquals(4L,inventory.denominations().get(0).availableQuantity());
+    assertEquals(List.of(1L),service.checks(1L).stream().map(CashDrawerPickupData.Check::id).toList());
+  }
+
+  @Test
+  void userWithoutStaffLinkSeesNoDrawersEvenWithActiveTellersAndFunding() {
+    when(actor.getStaffId()).thenReturn(null);
+    var context = service.context();
+    assertEquals(List.of(),context.sourceCashiers());
+    assertEquals(List.of(),context.destinations(),"Destinations are only offered for an eligible source.");
+    assertEquals(List.of(),context.sourceInventory());
+    assertEquals(1,context.currencies().size(),"Enabled currencies are listed independently of drawers.");
+    assertEquals("error.msg.base.teller.pickup.source.forbidden",rejection(() -> service.checks(1L)));
+  }
+
+  @Test
+  void activeTellerWithoutCashierAssignmentForTheUserIsNotASource() {
+    jdbc.update("INSERT INTO m_staff VALUES(30,'Unassigned')");
+    jdbc.update("INSERT INTO m_tellers VALUES(3,1,'Window',300,NULL,NULL)");
+    when(actor.getStaffId()).thenReturn(30L);
+    var context = service.context();
+    assertEquals(List.of(),context.sourceCashiers());
+    assertEquals(List.of(),context.destinations());
+  }
+
+  @Test
+  void expiredFutureOrOutOfTermAssignmentsAreNotSources() {
+    jdbc.update("UPDATE m_cashiers SET start_date=?,end_date=? WHERE id=1",date.minusDays(10),date.minusDays(1));
+    assertEquals(List.of(),service.context().sourceCashiers(),"expired assignment");
+    jdbc.update("UPDATE m_cashiers SET start_date=?,end_date=? WHERE id=1",date.plusDays(1),date.plusDays(10));
+    assertEquals(List.of(),service.context().sourceCashiers(),"future assignment");
+    jdbc.update("UPDATE m_cashiers SET start_date=?,end_date=? WHERE id=1",date,date);
+    assertEquals(List.of(1L),ids(service.context().sourceCashiers()),"assignment covering only the business date");
+    // A teller created with a start date after the tenant business date is not yet open.
+    jdbc.update("UPDATE m_tellers SET valid_from=? WHERE id=1",date.plusDays(1));
+    assertEquals(List.of(),service.context().sourceCashiers(),"teller starting after the business date");
+    jdbc.update("UPDATE m_tellers SET valid_from=NULL,state=400 WHERE id=1");
+    assertEquals(List.of(),service.context().sourceCashiers(),"inactive teller");
+    assertEquals("error.msg.base.teller.pickup.source.forbidden",rejection(() -> service.preview(request(null,1,false))));
+  }
+
+  @Test
+  void closedSourceDrawerIsNotOffered() {
+    jdbc.update("INSERT INTO m_cashier_reconciliation VALUES(1,1,?)",date);
+    assertEquals(List.of(),service.context().sourceCashiers());
+    assertEquals("error.msg.base.teller.pickup.source.forbidden",rejection(() -> service.checks(1L)));
+    assertEquals("error.msg.base.teller.pickup.source.forbidden",rejection(() -> tx.execute(x -> service.create(checkOnly("closed-source"),"head","secret"))));
+    assertNoPickup();
+  }
+
+  @Test
+  void anotherCashiersDrawerOrBranchIsNotASource() {
+    assertEquals("error.msg.base.teller.pickup.source.forbidden",
+        rejection(() -> service.preview(new CashDrawerPickupRequest(2L,1L,null,request(null,1,false).currencies()))));
+    when(office.getHierarchy()).thenReturn(".9.");
+    assertEquals(List.of(),service.context().sourceCashiers());
+  }
+
+  @Test
+  void inactiveStaffIsNeitherSourceNorDestination() {
+    jdbc.update("UPDATE m_staff SET is_active=false WHERE id=20");
+    assertEquals("error.msg.base.teller.pickup.destination.invalid",rejection(() -> tx.execute(x -> service.create(checkOnly("inactive-head"),"head","secret"))));
+    assertEquals(List.of(),service.context().destinations());
+    jdbc.update("UPDATE m_staff SET is_active=true WHERE id=20");
+    jdbc.update("UPDATE m_staff SET is_active=false WHERE id=10");
+    assertEquals(List.of(),service.context().sourceCashiers());
+    assertNoPickup();
+  }
+
+  @Test
+  void headCashierClosedForTheBusinessDateIsNotADestination() {
+    jdbc.update("INSERT INTO m_cashier_reconciliation VALUES(1,2,?)",date);
+    // A check-only pickup reads no cash inventory, so only eligibility can keep custody out of a closed drawer.
+    assertEquals("error.msg.base.teller.pickup.destination.invalid",rejection(() -> tx.execute(x -> service.create(checkOnly("closed-head"),"head","secret"))));
+    assertEquals(List.of(1L),ids(service.context().sourceCashiers()));
+    assertEquals(List.of(),service.context().destinations());
+    assertNoPickup();
+    verifyNoInteractions(commands);
+  }
+
+  @Test
+  void headCashierWithoutCurrentDayFundingIsNotADestination() {
+    jdbc.update("UPDATE m_cash_allocation SET business_date=? WHERE id=1",date.minusDays(1));
+    assertEquals(List.of(),service.context().destinations(),"previous-day funding");
+    assertEquals("error.msg.base.teller.pickup.destination.invalid",rejection(() -> service.preview(request(null,1,false))));
+    jdbc.update("UPDATE m_cash_allocation SET business_date=?,status='FAILED' WHERE id=1",date);
+    assertEquals(List.of(),service.context().destinations(),"incomplete funding");
+    jdbc.update("DELETE FROM m_cash_allocation");
+    assertEquals(List.of(),service.context().destinations(),"active head teller never funded");
+    assertEquals(List.of(1L),ids(service.context().sourceCashiers()));
+  }
+
+  @Test
+  void headCashierFundedInAnotherBranchIsRejected() {
+    jdbc.update("INSERT INTO m_office VALUES(2,'Other','.1.2.')");
+    jdbc.update("INSERT INTO m_staff VALUES(30,'Other head')");
+    jdbc.update("INSERT INTO m_tellers VALUES(3,2,'Other head',300,NULL,NULL)");
+    jdbc.update("INSERT INTO m_cashiers VALUES(3,3,30,NULL,NULL)");
+    jdbc.update("INSERT INTO m_cash_allocation VALUES(2,'HEAD_CASHIER_ALLOCATION','COMPLETED',?,2,3,'AAA')",date);
+    assertEquals(List.of(2L),ids(service.context().destinations()));
+    assertEquals("error.msg.base.teller.pickup.destination.invalid",
+        rejection(() -> service.preview(new CashDrawerPickupRequest(1L,3L,null,request(null,1,false).currencies()))));
+  }
+
+  @Test
+  void destinationMustBeFundedForEachRequestedCurrency() {
+    jdbc.update("INSERT INTO m_organisation_currency VALUES('BBB',2)");
+    jdbc.update("INSERT INTO m_service_payment_denomination VALUES(2,'coin','COIN',1,'BBB',true)");
+    when(inventory.quantities(1L,"BBB",date)).thenReturn(Map.of("coin",5L));
+    assertEquals(List.of(2L),ids(service.context().destinations()));
+    var bbb = new CashDrawerPickupRequest(1L,2L,null,List.of(new CashDrawerPickupRequest.Currency("BBB",
+        List.of(new CashDrawerPickupRequest.Quantity("coin",BigDecimal.ONE)),List.of())));
+    assertEquals("error.msg.base.teller.pickup.destination.invalid",rejection(() -> service.preview(bbb)));
+    assertEquals(new BigDecimal("100.000000"),service.preview(request(null,1,false)).currencies().get(0).cash());
+  }
+
+  @Test
+  void currencyWithoutDenominationsOffersNoCashLines() {
+    jdbc.update("INSERT INTO m_organisation_currency VALUES('CCC',2)");
+    // Isolates the catalog check: funding alone never makes an unconfigured denomination usable.
+    jdbc.update("INSERT INTO m_cash_allocation VALUES(2,'HEAD_CASHIER_ALLOCATION','COMPLETED',?,1,2,'CCC')",date);
+    var context = service.context();
+    var ccc = context.currencies().stream().filter(c -> c.currencyCode().equals("CCC")).findFirst().orElseThrow();
+    assertEquals(List.of(),ccc.denominations());
+    assertEquals(List.of(),context.sourceInventory().stream().filter(s -> s.currencyCode().equals("CCC")).findFirst().orElseThrow().denominations());
+    var request = new CashDrawerPickupRequest(1L,2L,null,List.of(new CashDrawerPickupRequest.Currency("CCC",
+        List.of(new CashDrawerPickupRequest.Quantity("bill",BigDecimal.ONE)),List.of())));
+    assertEquals("error.msg.base.teller.pickup.denomination.invalid",rejection(() -> service.preview(request)));
+  }
+
+  @Test
+  void authorizerMustBeASeparatePermittedUser() {
+    when(actor.hasAnyPermission("AUTHORIZE_BASE_TELLER_CASH_DRAWER_PICKUP")).thenReturn(true);
+    when(authentication.authenticate(any())).thenReturn(UsernamePasswordAuthenticationToken.authenticated(actor,null,List.of()));
+    assertEquals("error.msg.base.teller.pickup.authorization.invalid",rejection(() -> tx.execute(x -> service.create(request("self",1,false),"self","secret"))));
+    var unpermitted = mock(AppUser.class);
+    when(unpermitted.getId()).thenReturn(2L);
+    when(unpermitted.getStaffId()).thenReturn(20L);
+    when(unpermitted.getOffice()).thenReturn(office);
+    when(authentication.authenticate(any())).thenReturn(UsernamePasswordAuthenticationToken.authenticated(unpermitted,null,List.of()));
+    assertEquals("error.msg.base.teller.pickup.authorization.invalid",rejection(() -> tx.execute(x -> service.create(request("unpermitted",1,false),"head","secret"))));
+    assertNoPickup();
     verifyNoInteractions(commands);
   }
 }
