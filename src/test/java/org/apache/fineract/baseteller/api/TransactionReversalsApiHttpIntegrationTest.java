@@ -9,6 +9,10 @@ import com.google.gson.JsonParser;
 import io.restassured.http.ContentType;
 import io.restassured.response.Response;
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.time.OffsetDateTime;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -23,10 +27,13 @@ class TransactionReversalsApiHttpIntegrationTest extends SavingsIntegrationTestB
   private static final String API = SavingsTestUtils.CONTEXT_PATH + "/api";
   private static final String ROOT = "/v2/base-teller/transaction-reversals";
   private static final String ACTOR = "web1259-cashier";
+  private static final String SUPERVISOR = "web1259-supervisor";
   private static String currency, date, note, small, privateHistory;
   private static long officeId,
       cashier,
       actorId,
+      supervisorId,
+      supervisorRole,
       serviceId,
       cashType,
       checkType,
@@ -149,6 +156,19 @@ class TransactionReversalsApiHttpIntegrationTest extends SavingsIntegrationTestB
                     + ",\"roles\":["
                     + role
                     + "],\"password\":\"WEB1259-Test-A1!\",\"repeatPassword\":\"WEB1259-Test-A1!\",\"sendPasswordToEmail\":false}"));
+    supervisorRole =
+        resource(
+            postAdmin(
+                "/roles",
+                "{\"name\":\"WEB1259 Supervisor\",\"description\":\"Review and authorize teller reversals\"}"));
+    ok(
+        "mifos",
+        "PUT",
+        "/v1/roles/" + supervisorRole + "/permissions",
+        "{\"permissions\":{\"READ_BASE_TELLER_TRANSACTION_REVERSAL\":true,"
+            + "\"AUTHORIZE_BASE_TELLER_TRANSACTION_REVERSAL\":true,"
+            + "\"READ_BASE_TELLER_TRANSACTION_HISTORY\":true,\"READ_USER\":true}}");
+    supervisorId = createSupervisor(SUPERVISOR, 1);
     cashType =
         resource(
             ok(
@@ -366,12 +386,29 @@ class TransactionReversalsApiHttpIntegrationTest extends SavingsIntegrationTestB
         .getLong("transactionId");
   }
 
+  private static long createSupervisor(String username, long office) {
+    return resource(
+        postAdmin(
+            "/users",
+            "{\"username\":\""
+                + username
+                + "\",\"firstname\":\"WEB1259\",\"lastname\":\"Supervisor\","
+                + "\"email\":\""
+                + username
+                + "@example.test\",\"officeId\":"
+                + office
+                + ",\"roles\":["
+                + supervisorRole
+                + "],\"password\":\"WEB1259-Test-A1!\","
+                + "\"repeatPassword\":\"WEB1259-Test-A1!\",\"sendPasswordToEmail\":false}"));
+  }
+
+  private static String issueBody(String historyId, long cashierUserId) {
+    return "{\"historyId\":\"" + historyId + "\",\"cashierUserId\":" + cashierUserId + "}";
+  }
+
   private static String authorization(String historyId) {
-    return ok(
-            "mifos",
-            "POST",
-            ROOT + "/authorizations",
-            "{\"historyId\":\"" + historyId + "\",\"cashierUserId\":" + actorId + "}")
+    return ok(SUPERVISOR, "POST", ROOT + "/authorizations", issueBody(historyId, actorId))
         .jsonPath()
         .getString("authorizationNumber");
   }
@@ -394,6 +431,13 @@ class TransactionReversalsApiHttpIntegrationTest extends SavingsIntegrationTestB
     assertTrue(
         response.statusCode() >= 400 && response.statusCode() < 500,
         "Expected business validation response");
+  }
+
+  private static void reversalError(Response response, String suffix) {
+    assertEquals(403, response.statusCode());
+    assertEquals(
+        "error.msg.base.teller.transaction.reversal." + suffix,
+        response.jsonPath().getString("errors[0].userMessageGlobalisationCode"));
   }
 
   private static BigDecimal cashBalance() {
@@ -435,17 +479,21 @@ class TransactionReversalsApiHttpIntegrationTest extends SavingsIntegrationTestB
 
   @Test
   @Order(1)
-  void searchPreviewAuthorizationAndNativeJournalReversalAreAtomicAndIdempotent() {
+  void searchPreviewAuthorizationAndNativeJournalReversalAreAtomicAndIdempotent() throws Exception {
     long id = service("web1259-service-success");
     String history = "SERVICE_PAYMENT:" + id;
-    String code = authorization(history),
-        request = body(history, "web1259-reversal-success", code, 10);
     ok(ACTOR, "GET", ROOT + "/context", null);
+    String searchPath = ROOT + "/transactions?transactionDate=" + date;
+    var supervisorContext = ok(SUPERVISOR, "GET", ROOT + "/context", null).jsonPath();
+    assertTrue(supervisorContext.getBoolean("canAuthorize"));
+    assertFalse(supervisorContext.getBoolean("canCreate"));
+    assertTrue(supervisorContext.getList("cashiers").isEmpty());
+    reversalError(call(SUPERVISOR, "GET", searchPath, null), "cashier.required");
     assertTrue(
-        ok(ACTOR, "GET", ROOT + "/transactions?transactionDate=" + date + "&limit=1&offset=0", null)
-                .jsonPath()
-                .getLong("totalFilteredRecords")
-            > 0);
+        ok(ACTOR, "GET", searchPath, null)
+            .jsonPath()
+            .getList("items.original.historyId", String.class)
+            .contains(history));
     assertEquals(
         0,
         ok(ACTOR, "GET", ROOT + "/transactions?transactionDate=2000-01-01", null)
@@ -455,6 +503,76 @@ class TransactionReversalsApiHttpIntegrationTest extends SavingsIntegrationTestB
         ok(ACTOR, "GET", ROOT + "/" + history, null)
             .jsonPath()
             .getBoolean("eligibility.reversible"));
+    var original =
+        ok(SUPERVISOR, "GET", "/v2/base-teller/transaction-history/" + history, null).jsonPath();
+    assertEquals(history, original.getString("historyId"));
+    assertEquals(cashier, original.getLong("teller.id"));
+    assertEquals(officeId, original.getLong("teller.officeId"));
+    assertEquals(
+        ACTOR,
+        ok(SUPERVISOR, "GET", "/v1/users/" + actorId, null).jsonPath().getString("username"));
+    rejected(
+        call(SUPERVISOR, "POST", ROOT + "/preview", body(history, "supervisor-preview", "", 10)));
+    reversalError(
+        call(SUPERVISOR, "POST", ROOT + "/authorizations", issueBody(history, supervisorId)),
+        "authorization.self");
+    reversalError(
+        call(SUPERVISOR, "POST", ROOT + "/authorizations", issueBody(history, Long.MAX_VALUE)),
+        "authorization.scope");
+
+    long authorizationsBefore = authorizationCount(history);
+    executeSqlInDefaultTenant(
+        "UPDATE m_staff SET is_active=false WHERE id=(SELECT staff_id FROM m_cashiers WHERE id=%s);",
+        cashier);
+    try {
+      reversalError(call(ACTOR, "GET", searchPath, null), "cashier.required");
+      reversalError(
+          call(SUPERVISOR, "POST", ROOT + "/authorizations", issueBody(history, actorId)),
+          "authorization.scope");
+    } finally {
+      executeSqlInDefaultTenant(
+          "UPDATE m_staff SET is_active=true WHERE id=(SELECT staff_id FROM m_cashiers WHERE id=%s);",
+          cashier);
+    }
+    executeSqlInDefaultTenant(
+        "UPDATE m_tellers SET valid_to=valid_from WHERE id=(SELECT teller_id FROM m_cashiers WHERE id=%s);",
+        cashier);
+    try {
+      reversalError(call(ACTOR, "GET", searchPath, null), "cashier.required");
+      reversalError(
+          call(SUPERVISOR, "POST", ROOT + "/authorizations", issueBody(history, actorId)),
+          "authorization.scope");
+    } finally {
+      executeSqlInDefaultTenant(
+          "UPDATE m_tellers SET valid_to=NULL WHERE id=(SELECT teller_id FROM m_cashiers WHERE id=%s);",
+          cashier);
+    }
+    assertEquals(authorizationsBefore, authorizationCount(history));
+    String beforeIssuance = snapshot();
+    BigDecimal cashBeforeIssuance = cashBalance();
+    var approval =
+        ok(SUPERVISOR, "POST", ROOT + "/authorizations", issueBody(history, actorId)).jsonPath();
+    String code = approval.getString("authorizationNumber");
+    long authorizationId = approval.getLong("id");
+    OffsetDateTime expiresAt = OffsetDateTime.parse(approval.getString("expiresAt"));
+    assertTrue(expiresAt.isAfter(OffsetDateTime.now()));
+    assertTrue(expiresAt.isBefore(OffsetDateTime.now().plusMinutes(16)));
+    assertTrue(code.matches("[A-Za-z0-9_-]{43}"));
+    String expectedHash =
+        HexFormat.of()
+            .formatHex(
+                MessageDigest.getInstance("SHA-256").digest(code.getBytes(StandardCharsets.UTF_8)));
+    assertEquals(
+        "t",
+        querySingleValueInDefaultTenant(
+            "SELECT token_hash="
+                + sqlLiteral(expectedHash)
+                + " AND consumed_at IS NULL"
+                + " FROM m_transaction_reversal_authorization WHERE id="
+                + authorizationId));
+    assertEquals(beforeIssuance, snapshot());
+    assertEquals(cashBeforeIssuance, cashBalance());
+    String request = body(history, "web1259-reversal-success", code, 10);
     String before = snapshot();
     rejected(call(ACTOR, "POST", ROOT, body(history, "bad-auth", "invalid", 10)));
     rejected(call(ACTOR, "POST", ROOT, body(history, "bad-cash", code, 9)));
@@ -471,6 +589,7 @@ class TransactionReversalsApiHttpIntegrationTest extends SavingsIntegrationTestB
     long priorQuantity = quantity(note);
     Response reversed = ok(ACTOR, "POST", ROOT, request);
     long reversalId = reversed.jsonPath().getLong("id");
+    assertFalse(reversed.asString().contains(code));
     assertEquals(prior.subtract(new BigDecimal("1000")), cashBalance());
     assertEquals(priorQuantity - 10, quantity(note));
     assertEquals(
@@ -479,8 +598,13 @@ class TransactionReversalsApiHttpIntegrationTest extends SavingsIntegrationTestB
             "SELECT BOOL_AND(j.reversed) FROM acc_gl_journal_entry j JOIN m_service_payment p ON"
                 + " p.accounting_transaction_id=j.transaction_id WHERE p.id="
                 + id));
+    String posted = snapshot();
     assertEquals(reversalId, ok(ACTOR, "POST", ROOT, request).jsonPath().getLong("id"));
+    reversalError(
+        call(ACTOR, "POST", ROOT, body(history, "web1259-reversal-success", code, 9)),
+        "idempotency.conflict");
     rejected(call(ACTOR, "POST", ROOT, body(history, "different-key", code, 10)));
+    assertEquals(posted, snapshot());
     assertEquals(
         "REVERSED",
         ok(ACTOR, "GET", "/v2/base-teller/transaction-history/" + history, null)
@@ -497,6 +621,13 @@ class TransactionReversalsApiHttpIntegrationTest extends SavingsIntegrationTestB
             querySingleValueInDefaultTenant(
                 "SELECT COUNT(*) FROM m_transaction_reversal WHERE original_history_id="
                     + sqlLiteral(history))));
+  }
+
+  private static long authorizationCount(String historyId) {
+    return Long.parseLong(
+        querySingleValueInDefaultTenant(
+            "SELECT COUNT(*) FROM m_transaction_reversal_authorization WHERE history_id="
+                + sqlLiteral(historyId)));
   }
 
   @Test
@@ -556,20 +687,29 @@ class TransactionReversalsApiHttpIntegrationTest extends SavingsIntegrationTestB
   void authorizationCannotBeForgedExpiredTransferredOrSelfApproved() {
     String history = "SERVICE_PAYMENT:" + service("web1259-service-auth");
     String code = authorization(history);
-    rejected(
-        call(
-            ACTOR,
-            "POST",
-            ROOT + "/authorizations",
-            "{\"historyId\":\"" + history + "\",\"cashierUserId\":" + actorId + "}"));
+    reversalError(
+        call(ACTOR, "POST", ROOT + "/authorizations", issueBody(history, actorId)),
+        "authorization.self");
     rejected(call(ACTOR, "POST", ROOT, body(history, "missing", "", 10)));
     executeSqlInDefaultTenant(
-        "UPDATE m_transaction_reversal_authorization SET expires_at=CURRENT_TIMESTAMP-INTERVAL '1"
+        "UPDATE m_transaction_reversal_authorization SET expires_at=authorized_at-INTERVAL '1"
             + " minute' WHERE history_id=%s;",
         history);
-    rejected(call(ACTOR, "POST", ROOT + "/preview", body(history, "expired", code, 10)));
+    reversalError(
+        call(ACTOR, "POST", ROOT + "/preview", body(history, "expired", code, 10)),
+        "authorization.invalid");
+    String consumed = authorization(history);
+    executeSqlInDefaultTenant(
+        "UPDATE m_transaction_reversal_authorization SET consumed_at=authorized_at"
+            + " WHERE history_id=%s AND consumed_at IS NULL;",
+        history);
+    reversalError(
+        call(ACTOR, "POST", ROOT + "/preview", body(history, "consumed", consumed, 10)),
+        "authorization.invalid");
     String other = "SERVICE_PAYMENT:" + service("web1259-service-auth-other");
-    rejected(call(ACTOR, "POST", ROOT, body(other, "transferred", authorization(history), 10)));
+    reversalError(
+        call(ACTOR, "POST", ROOT, body(other, "transferred", authorization(history), 10)),
+        "authorization.invalid");
     ok(ACTOR, "POST", ROOT, body(other, "other-valid", authorization(other), 10));
     ok(ACTOR, "POST", ROOT, body(history, "auth-valid", authorization(history), 10));
   }
@@ -1018,6 +1158,15 @@ class TransactionReversalsApiHttpIntegrationTest extends SavingsIntegrationTestB
             "POST",
             ROOT + "/authorizations",
             "{\"historyId\":\"" + privateHistory + "\",\"cashierUserId\":" + actorId + "}"));
+    String outsideSupervisor = "web1259-outside-supervisor";
+    createSupervisor(outsideSupervisor, office);
+    reversalError(
+        call(
+            outsideSupervisor,
+            "POST",
+            ROOT + "/authorizations",
+            issueBody(privateHistory, actorId)),
+        "not.found");
   }
 
   @Test
