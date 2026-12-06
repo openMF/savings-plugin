@@ -244,7 +244,7 @@ public class CashDrawerPickupPlatformService {
     return jdbc.query("""
         SELECT c.id,c.staff_id,s.display_name,t.id,t.name,o.id,o.name FROM m_cashiers c
         JOIN m_tellers t ON t.id=c.teller_id JOIN m_staff s ON s.id=c.staff_id JOIN m_office o ON o.id=t.office_id
-        WHERE c.staff_id=? AND o.hierarchy LIKE ? AND t.state=300
+        WHERE c.staff_id=? AND o.hierarchy LIKE ? AND s.is_active=true AND t.state=300
         AND (t.valid_from IS NULL OR t.valid_from<=?) AND (t.valid_to IS NULL OR t.valid_to>=?)
         AND (c.start_date IS NULL OR c.start_date<=?) AND (c.end_date IS NULL OR c.end_date>=?)
         AND NOT EXISTS(SELECT 1 FROM m_cashier_reconciliation r WHERE r.cashier_id=c.id AND r.business_date=?)
@@ -258,18 +258,21 @@ public class CashDrawerPickupPlatformService {
         .orElseThrow(() -> invalid("source.forbidden", "Source cashier is not an active assigned drawer."));
   }
 
+  // Same drawer rules as the source and as cash allocation: a reconciled drawer accepts no custody,
+  // and a check-only pickup never reaches the inventory read that would otherwise reject it.
   private List<EndOfDayClosingData.Cashier> destinations(EndOfDayClosingData.Cashier source, LocalDate date) {
     return jdbc.query("""
         SELECT DISTINCT c.id,c.staff_id,s.display_name,t.id,t.name,o.id,o.name FROM m_cash_allocation a
         JOIN m_cashiers c ON c.id=a.destination_cashier_id JOIN m_tellers t ON t.id=c.teller_id
         JOIN m_staff s ON s.id=c.staff_id JOIN m_office o ON o.id=t.office_id
         WHERE a.operation_type='HEAD_CASHIER_ALLOCATION' AND a.status='COMPLETED'
-        AND a.business_date=? AND a.office_id=? AND c.id<>? AND t.state=300
+        AND a.business_date=? AND a.office_id=? AND c.id<>? AND s.is_active=true AND t.state=300
         AND (t.valid_from IS NULL OR t.valid_from<=?) AND (t.valid_to IS NULL OR t.valid_to>=?)
         AND (c.start_date IS NULL OR c.start_date<=?) AND (c.end_date IS NULL OR c.end_date>=?)
+        AND NOT EXISTS(SELECT 1 FROM m_cashier_reconciliation r WHERE r.cashier_id=c.id AND r.business_date=?)
         ORDER BY c.id
         """, (rs, i) -> new EndOfDayClosingData.Cashier(rs.getLong(1), rs.getLong(2), rs.getString(3), rs.getLong(4), rs.getString(5), rs.getLong(6), rs.getString(7)),
-        date, source.officeId(), source.cashierId(), date, date, date, date);
+        date, source.officeId(), source.cashierId(), date, date, date, date, date);
   }
 
   private EndOfDayClosingData.Cashier destination(Long id, EndOfDayClosingData.Cashier source, LocalDate date) {
