@@ -214,6 +214,95 @@ class AccountTransferPlatformServiceTest {
     assertTrue(service.sources(1L).isEmpty());
   }
 
+  private void enabledCurrencies(String... codes) {
+    when(jdbc.queryForList(contains("m_organisation_currency ORDER BY code"), eq(String.class)))
+        .thenReturn(List.of(codes));
+    when(jdbc.queryForList(contains("code,decimal_places FROM m_organisation_currency")))
+        .thenReturn(
+            java.util.Arrays.stream(codes)
+                .map(c -> Map.<String, Object>of("code", c, "decimal_places", (short) 2))
+                .toList());
+  }
+
+  @Test
+  void contextReportsEnabledTenantCurrenciesWithoutChangingTransferSemantics() {
+    enabledCurrencies("MXN", "USD");
+    var enabled = service.context();
+    assertEquals(List.of("MXN", "USD"), enabled.currencies());
+    assertTrue(enabled.sameCurrencyOnly());
+    assertFalse(enabled.physicalCashMovement());
+
+    enabledCurrencies("MXN");
+    assertEquals(List.of("MXN"), service.context().currencies());
+  }
+
+  @Test
+  void confirmationItemizesLocalAndUsdTotalsWithoutConversion() {
+    // WEB-1507: the confirmation summary lists every enabled currency, so USD shows as 0.00
+    // on a peso transfer instead of disappearing, and vice versa.
+    enabledCurrencies("MXN", "USD");
+    account(10, 1, "MXN");
+    account(11, 1, "MXN");
+    var peso =
+        service.preview(
+            TransferValidationTest.request(
+                TransferOperation.BETWEEN_MY_ACCOUNTS, TransferAccountType.SAVINGS, 11L, "98"));
+    assertEquals(List.of("MXN", "USD"), List.copyOf(peso.outflowsByCurrency().keySet()));
+    assertEquals("98.00", peso.outflowsByCurrency().get("MXN").toPlainString());
+    assertEquals("0.00", peso.outflowsByCurrency().get("USD").toPlainString());
+    assertEquals(peso.outflowsByCurrency(), peso.inflowsByCurrency());
+    assertEquals(0, peso.amount().compareTo(new BigDecimal("98")));
+
+    account(10, 1, "USD");
+    account(11, 1, "USD");
+    var dollar =
+        service.preview(
+            TransferValidationTest.request(
+                TransferOperation.BETWEEN_MY_ACCOUNTS, TransferAccountType.SAVINGS, 11L, "12.5"));
+    assertEquals("0.00", dollar.outflowsByCurrency().get("MXN").toPlainString());
+    assertEquals("12.50", dollar.outflowsByCurrency().get("USD").toPlainString());
+    assertEquals(dollar.outflowsByCurrency(), dollar.inflowsByCurrency());
+    assertEquals("USD", dollar.source().currencyCode());
+    assertEquals("USD", dollar.destination().currencyCode());
+    assertTrue(dollar.balanced());
+    verifyNoInteractions(commands);
+  }
+
+  @Test
+  void usdSourcesFollowTheSameEligibilityAsLocalCurrency() {
+    account(10, 1, "USD");
+    var empty = account(11, 1, "USD");
+    var blocked = account(12, 1, "USD");
+    account(13, 1, "MXN");
+    when(empty.getWithdrawableBalance()).thenReturn(BigDecimal.ZERO);
+    doThrow(new SavingsAccountDebitsBlockedException(12L)).when(blocked).validateForDebitBlock();
+    when(jdbc.queryForList(contains("FROM m_savings_account WHERE"), eq(Long.class), eq(1L)))
+        .thenReturn(List.of(10L, 11L, 12L, 13L));
+    assertEquals(
+        List.of(10L, 13L),
+        service.sources(1L).stream().map(TransferData.Account::accountId).toList());
+  }
+
+  @Test
+  void usdAndLocalCurrencyDestinationsNeverCross() {
+    account(10, 1, "USD");
+    account(11, 1, "USD");
+    account(12, 1, "MXN");
+    account(13, 1, "MXN");
+    when(jdbc.queryForList(contains("FROM m_savings_account WHERE"), eq(Long.class), eq(1L)))
+        .thenReturn(List.of(10L, 11L, 12L, 13L));
+    assertEquals(
+        List.of(11L),
+        service.destinations(1L, 10L, TransferOperation.BETWEEN_MY_ACCOUNTS, null).stream()
+            .map(TransferData.Account::accountId)
+            .toList());
+    assertEquals(
+        List.of(13L),
+        service.destinations(1L, 12L, TransferOperation.BETWEEN_MY_ACCOUNTS, null).stream()
+            .map(TransferData.Account::accountId)
+            .toList());
+  }
+
   @Test
   void permissionFailureStopsDiscoveryAndPosting() {
     doThrow(new SecurityException("denied"))

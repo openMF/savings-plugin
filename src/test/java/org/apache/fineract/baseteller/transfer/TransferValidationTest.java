@@ -3,6 +3,7 @@ package org.apache.fineract.baseteller.transfer;
 import static org.junit.jupiter.api.Assertions.*;
 
 import java.math.BigDecimal;
+import org.apache.fineract.infrastructure.core.exception.GeneralPlatformDomainRuleException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.NullSource;
@@ -134,6 +135,33 @@ class TransferValidationTest {
         () ->
             TransferValidation.relationship(
                 fractional, account(10, 1, "AAA", true, true), account(11, 1, "AAA", true, true)));
+  }
+
+  @Test
+  void usdTransfersAreSameCurrencyOnlyAndKeepCentPrecision() {
+    var r =
+        request(TransferOperation.BETWEEN_MY_ACCOUNTS, TransferAccountType.SAVINGS, 11L, "10.25");
+    assertDoesNotThrow(
+        () ->
+            TransferValidation.relationship(
+                r, account(10, 1, "USD", true, true), account(11, 1, "USD", true, true)));
+    for (String[] pair : new String[][] {{"MXN", "USD"}, {"USD", "MXN"}}) {
+      var error =
+          assertThrows(
+              GeneralPlatformDomainRuleException.class,
+              () ->
+                  TransferValidation.relationship(
+                      r, account(10, 1, pair[0], true, true), account(11, 1, pair[1], true, true)));
+      assertEquals(
+          "error.msg.base.teller.account.transfer.currency", error.getGlobalisationMessageCode());
+    }
+    var subCent =
+        request(TransferOperation.BETWEEN_MY_ACCOUNTS, TransferAccountType.SAVINGS, 11L, "10.255");
+    assertThrows(
+        RuntimeException.class,
+        () ->
+            TransferValidation.relationship(
+                subCent, account(10, 1, "USD", true, true), account(11, 1, "USD", true, true)));
   }
 
   @Test

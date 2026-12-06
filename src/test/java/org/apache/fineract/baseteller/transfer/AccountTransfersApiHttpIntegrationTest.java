@@ -95,6 +95,10 @@ class AccountTransfersApiHttpIntegrationTest extends AccountTransferNativeTestSu
   }
 
   private static long account(long owner) {
+    return account(owner, product);
+  }
+
+  private static long account(long owner, long productId) {
     long id =
         resource(
             "/v1/savingsaccounts",
@@ -102,7 +106,7 @@ class AccountTransfersApiHttpIntegrationTest extends AccountTransferNativeTestSu
                 "clientId",
                 owner,
                 "productId",
-                product,
+                productId,
                 "submittedOnDate",
                 date,
                 "dateFormat",
@@ -577,6 +581,230 @@ class AccountTransfersApiHttpIntegrationTest extends AccountTransferNativeTestSu
     assertTrue(response.statusCode() >= 400 && response.statusCode() < 500, response.asString());
     assertEquals(0, balance(source).compareTo(new BigDecimal("1000")));
     assertEquals(0, balance(target).signum());
+  }
+
+  /** Enables the given codes in addition to the tenant's current selection. */
+  private static void enableCurrencies(String... codes) {
+    List<String> selected =
+        new ArrayList<>(
+            ok("GET", "/v1/currencies", null)
+                .jsonPath()
+                .getList("selectedCurrencyOptions.code", String.class));
+    boolean changed = false;
+    for (String code : codes) if (!selected.contains(code)) changed = selected.add(code);
+    if (changed) ok("PUT", "/v1/currencies", Map.of("currencies", selected));
+  }
+
+  private static long savingsProduct(String currencyCode) {
+    String id = UUID.randomUUID().toString();
+    return resource(
+        "/v1/savingsproducts",
+        Map.ofEntries(
+            Map.entry("name", "WEB1507 " + currencyCode + " " + id),
+            Map.entry("shortName", id.substring(0, 4)),
+            Map.entry("description", "WEB-1507 " + currencyCode + " transfer"),
+            Map.entry("currencyCode", currencyCode),
+            Map.entry("digitsAfterDecimal", 2),
+            Map.entry("nominalAnnualInterestRate", 0),
+            Map.entry("interestCompoundingPeriodType", 1),
+            Map.entry("interestPostingPeriodType", 4),
+            Map.entry("interestCalculationType", 1),
+            Map.entry("interestCalculationDaysInYearType", 365),
+            Map.entry("accountingRule", 1),
+            Map.entry("locale", "en")));
+  }
+
+  private static void deposit(long account, String amount) {
+    ok(
+        "POST",
+        "/v1/savingsaccounts/" + account + "/transactions?command=deposit",
+        Map.of(
+            "transactionDate",
+            date,
+            "transactionAmount",
+            new BigDecimal(amount),
+            "paymentTypeId",
+            payment,
+            "dateFormat",
+            "yyyy-MM-dd",
+            "locale",
+            "en"));
+  }
+
+  private static List<Long> ids(Response response) {
+    return response.jsonPath().getList("accountId", Long.class);
+  }
+
+  private static BigDecimal decimal(io.restassured.path.json.JsonPath json, String path) {
+    return new BigDecimal(json.getString(path));
+  }
+
+  private static TransferRequest transfer(
+      TransferOperation operation, long from, long to, String amount) {
+    return new TransferRequest(
+        operation,
+        clientA,
+        from,
+        TransferAccountType.SAVINGS,
+        to,
+        new BigDecimal(amount),
+        UUID.randomUUID().toString());
+  }
+
+  /**
+   * WEB-1507: explicit MXN and USD setup (not currencies[0]). USD accounts are discovered, posted
+   * and receipted like local-currency ones, and the confirmation itemizes both currencies.
+   */
+  @Test
+  void usdTransfersWorkBesideLocalCurrencyAndConfirmationItemizesBoth() {
+    enableCurrencies("MXN", "USD");
+    var context = ok("GET", ROOT + "/context", null).jsonPath();
+    assertTrue(
+        context.getList("currencies", String.class).containsAll(List.of("MXN", "USD")),
+        context::prettify);
+    assertTrue(context.getBoolean("sameCurrencyOnly"));
+    assertFalse(context.getBoolean("physicalCashMovement"));
+    // No physical USD catalog: account transfers must not depend on denominations.
+    assertEquals(
+        "0",
+        querySingleValueInDefaultTenant(
+            "SELECT count(*) FROM m_service_payment_denomination WHERE currency_code='USD'"));
+
+    long usd = savingsProduct("USD"), mxn = savingsProduct("MXN");
+    long usdSource = account(clientA, usd), usdOwn = account(clientA, usd);
+    long usdThird = account(clientB, usd);
+    long mxnSource = account(clientA, mxn), mxnOwn = account(clientA, mxn);
+    deposit(usdSource, "500");
+    deposit(mxnSource, "500");
+
+    // Source discovery: funded USD is eligible; unfunded USD is not, exactly like MXN.
+    var sources = ok("GET", ROOT + "/clients/" + clientA + "/source-accounts", null);
+    assertTrue(ids(sources).containsAll(List.of(usdSource, mxnSource)), sources::asString);
+    assertFalse(ids(sources).contains(usdOwn));
+    assertFalse(ids(sources).contains(mxnOwn));
+    int usdIndex = ids(sources).indexOf(usdSource);
+    assertEquals("USD", sources.jsonPath().getString("[" + usdIndex + "].currencyCode"));
+    assertEquals(
+        0,
+        decimal(sources.jsonPath(), "[" + usdIndex + "].withdrawableBalance")
+            .compareTo(new BigDecimal("500")));
+
+    // Destination discovery stays same-currency in both directions.
+    String own = "&operationType=BETWEEN_MY_ACCOUNTS";
+    var usdTargets =
+        ids(
+            ok(
+                "GET",
+                ROOT
+                    + "/clients/"
+                    + clientA
+                    + "/destination-accounts?sourceAccountId="
+                    + usdSource
+                    + own,
+                null));
+    assertTrue(usdTargets.contains(usdOwn), usdTargets::toString);
+    assertFalse(usdTargets.contains(usdSource));
+    assertFalse(usdTargets.contains(mxnOwn));
+    assertFalse(usdTargets.contains(mxnSource));
+    var mxnTargets =
+        ids(
+            ok(
+                "GET",
+                ROOT
+                    + "/clients/"
+                    + clientA
+                    + "/destination-accounts?sourceAccountId="
+                    + mxnSource
+                    + own,
+                null));
+    assertTrue(mxnTargets.contains(mxnOwn), mxnTargets::toString);
+    assertFalse(mxnTargets.contains(usdOwn));
+    assertFalse(mxnTargets.contains(usdSource));
+
+    // Third-party USD beneficiary: by customer selection and by exact account number.
+    var beneficiaryTargets =
+        ids(
+            ok(
+                "GET",
+                ROOT
+                    + "/clients/"
+                    + clientA
+                    + "/destination-accounts?sourceAccountId="
+                    + usdSource
+                    + "&operationType=TO_THIRD_PARTY&beneficiaryClientId="
+                    + clientB,
+                null));
+    assertTrue(beneficiaryTargets.contains(usdThird), beneficiaryTargets::toString);
+    String usdThirdNo =
+        ok("GET", "/v1/savingsaccounts/" + usdThird, null).jsonPath().getString("accountNo");
+    String lookup =
+        ROOT
+            + "/accounts/lookup?accountNumber="
+            + usdThirdNo
+            + "&orderingClientId="
+            + clientA
+            + "&operationType=TO_THIRD_PARTY&sourceAccountId=";
+    var found = ok("GET", lookup + usdSource, null).jsonPath();
+    assertEquals(usdThird, found.getLong("accountId"));
+    assertEquals("USD", found.getString("currencyCode"));
+    int crossLookup = call("GET", lookup + mxnSource, null).statusCode();
+    assertTrue(crossLookup >= 400 && crossLookup < 500);
+
+    // Regression: a peso confirmation still lists USD (0.00), as the WEB-1261 story requires.
+    var peso =
+        ok(
+                "POST",
+                ROOT + "/preview",
+                transfer(TransferOperation.BETWEEN_MY_ACCOUNTS, mxnSource, mxnOwn, "98"))
+            .jsonPath();
+    assertEquals(0, decimal(peso, "outflowsByCurrency.MXN").compareTo(new BigDecimal("98")));
+    assertEquals(0, decimal(peso, "outflowsByCurrency.USD").signum());
+    assertEquals(peso.getMap("outflowsByCurrency"), peso.getMap("inflowsByCurrency"));
+
+    var dollar = transfer(TransferOperation.TO_THIRD_PARTY, usdSource, usdThird, "120.50");
+    var preview = ok("POST", ROOT + "/preview", dollar).jsonPath();
+    assertEquals("USD", preview.getString("source.currencyCode"));
+    assertEquals("USD", preview.getString("destination.currencyCode"));
+    assertEquals(0, decimal(preview, "outflowsByCurrency.USD").compareTo(new BigDecimal("120.50")));
+    assertEquals(0, decimal(preview, "outflowsByCurrency.MXN").signum());
+    assertEquals(preview.getMap("outflowsByCurrency"), preview.getMap("inflowsByCurrency"));
+    assertEquals(0, decimal(preview, "withdrawalFee").signum());
+    assertTrue(preview.getBoolean("balanced"));
+
+    // Cross-currency remains rejected in both directions and moves nothing.
+    for (var crossed :
+        List.of(
+            transfer(TransferOperation.BETWEEN_MY_ACCOUNTS, usdSource, mxnOwn, "10"),
+            transfer(TransferOperation.BETWEEN_MY_ACCOUNTS, mxnSource, usdOwn, "10"))) {
+      for (String path : List.of(ROOT + "/preview", ROOT)) {
+        int status = call("POST", path, crossed).statusCode();
+        assertTrue(status >= 400 && status < 500, path + " " + status);
+      }
+    }
+    assertEquals(0, balance(usdSource).compareTo(new BigDecimal("500")));
+    assertEquals(0, balance(mxnSource).compareTo(new BigDecimal("500")));
+    assertEquals(0, balance(usdOwn).signum());
+    assertEquals(0, balance(mxnOwn).signum());
+
+    // Native posting, receipt and history all carry USD.
+    var receipt = ok("POST", ROOT, dollar).jsonPath();
+    long id = receipt.getLong("transferId");
+    assertEquals("USD", receipt.getString("currencyCode"));
+    assertEquals("USD", receipt.getString("source.currencyCode"));
+    assertEquals("USD", receipt.getString("destination.currencyCode"));
+    assertEquals(0, decimal(receipt, "amount").compareTo(new BigDecimal("120.50")));
+    assertEquals(0, balance(usdSource).compareTo(new BigDecimal("379.50")));
+    assertEquals(0, balance(usdThird).compareTo(new BigDecimal("120.50")));
+    assertEquals(0, balance(mxnSource).compareTo(new BigDecimal("500")));
+    assertEquals(
+        "USD", ok("GET", ROOT + "/" + id + "/receipt", null).jsonPath().getString("currencyCode"));
+    var history = ok("GET", HISTORY + "/ACCOUNT_TRANSFER:" + id, null).jsonPath();
+    assertEquals("USD", history.getString("currencyCode"));
+    assertEquals(0, decimal(history, "total").compareTo(new BigDecimal("120.50")));
+    assertEquals(
+        "USD",
+        querySingleValueInDefaultTenant(
+            "SELECT currency_code FROM m_account_transfer_transaction WHERE id=" + id));
   }
 
   @Test

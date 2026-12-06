@@ -11,8 +11,10 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HexFormat;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -383,7 +385,7 @@ public class AccountTransferPlatformService {
       if (request.amount().remainder(multiple).signum() != 0)
         throw invalid("amount.multiple", "Amount must match the currency increment.");
     }
-    Map<String, BigDecimal> flow = Map.of(source.currencyCode(), request.amount());
+    Map<String, BigDecimal> flow = flows(source, request.amount());
     return new TransferData.Preview(
         request.operationType(),
         DateUtils.getBusinessLocalDate().toString(),
@@ -399,6 +401,24 @@ public class AccountTransferPlatformService {
         fee.signum() > 0
             ? List.of("Native withdrawal fee is charged separately to the source account.")
             : List.of());
+  }
+
+  /**
+   * Itemizes the confirmation totals for every enabled tenant currency (for example local currency
+   * and USD), with zero where this same-currency transfer moves nothing. No conversion occurs.
+   */
+  private Map<String, BigDecimal> flows(TransferData.Account source, BigDecimal amount) {
+    Map<String, BigDecimal> flow = new LinkedHashMap<>();
+    for (Map<String, Object> row :
+        jdbc.queryForList(
+            "SELECT code,decimal_places FROM m_organisation_currency ORDER BY code")) {
+      flow.put(
+          (String) row.get("code"),
+          BigDecimal.ZERO.setScale(((Number) row.get("decimal_places")).intValue()));
+    }
+    // Scale is already validated against the source currency, so this never rounds.
+    flow.put(source.currencyCode(), amount.setScale(source.decimalPlaces()));
+    return Collections.unmodifiableMap(flow);
   }
 
   private TransferData.Account savingsAccount(Long id, boolean refresh) {
