@@ -75,7 +75,8 @@ final class VaultPreviewTestRuntime implements AutoCloseable {
                       Map.entry("TZ", "UTC"),
                       Map.entry("JAVA_TOOL_OPTIONS", "-Xmx2G")))
               .withCopyFileToContainer(
-                  MountableFile.forHostPath(Path.of("target/savings-plugin-1.16.0-SNAPSHOT.jar")),
+                  MountableFile.forHostPath(
+                      Path.of("target/savings-plugin-1.16.0-SNAPSHOT.jar"), 0644),
                   "/app/plugins/savings-plugin.jar")
               .withCreateContainerCmdModifier(
                   cmd -> {

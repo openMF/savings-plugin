@@ -83,7 +83,7 @@ class RatePropagationApiHttpIntegrationTest {
             .withEnv("TZ", "UTC")
             .withEnv("JAVA_TOOL_OPTIONS", "-Xmx2G")
             .withCopyFileToContainer(
-                MountableFile.forHostPath(jar), "/app/plugins/savings-plugin.jar")
+                MountableFile.forHostPath(jar, 0644), "/app/plugins/savings-plugin.jar")
             .withCreateContainerCmdModifier(
                 cmd -> {
                   cmd.withEntrypoint(
