@@ -31,13 +31,8 @@
         <sql>
             INSERT INTO m_code_value (code_id, code_value, code_description, order_position, is_active)
                 VALUES
-                    ((SELECT id FROM m_code WHERE code_name = 'Gender'), 'FEMALE', 'Female', 1, true),
-                    ((SELECT id FROM m_code WHERE code_name = 'Gender'), 'MALE', 'Male', 2, true),
-                    ((SELECT id FROM m_code WHERE code_name = 'Gender'), 'TRANSGENDER', 'Transgender', 3, true),
-                    ((SELECT id FROM m_code WHERE code_name = 'Gender'), 'NON_BINARY', 'Non-binary', 4, true),
-                    ((SELECT id FROM m_code WHERE code_name = 'Gender'), 'OTHER', 'Other', 5, true),
-                    ((SELECT id FROM m_code WHERE code_name = 'Gender'), 'PREFER_NOT_TO_SAY', 'Prefer not to say', 6, true),
-                    ((SELECT id FROM m_code WHERE code_name = 'Gender'), 'NOT_SPECIFIED', 'Not Specified', 7, true);
+                    ((SELECT id FROM m_code WHERE code_name = 'Gender'), 'MASCULINO', 'MALE', 1, true),
+                    ((SELECT id FROM m_code WHERE code_name = 'Gender'), 'FEMENINO', 'FEMALE', 2, true);
         </sql>
     </changeSet>
 

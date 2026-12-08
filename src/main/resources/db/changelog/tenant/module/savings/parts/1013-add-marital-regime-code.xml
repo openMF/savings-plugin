@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.3.xsd">
+
+    <!-- CAMBIAR EL ID PARA CADA ARCHIVO (Ej: ss-040-1, ss-041-1) -->
+    <changeSet author="fineract" id="ss-052-1">
+        
+        <!-- 1. CREAMOS EL CATÁLOGO EN M_CODE SI NO EXISTE -->
+        <preConditions onFail="MARK_RAN">
+            <sqlCheck expectedResult="0">
+                SELECT COUNT(*) FROM m_code WHERE code_name = 'REGIMEN CONYUGAL';
+            </sqlCheck>
+        </preConditions>
+        <sql>
+            INSERT INTO m_code (code_name, is_system_defined) VALUES ('REGIMEN CONYUGAL', false);
+        </sql>
+    </changeSet>
+
+    <changeSet author="fineract" id="ss-052-2">
+        <preConditions onFail="MARK_RAN">
+            <sqlCheck expectedResult="1">
+                SELECT COUNT(*) FROM m_code WHERE code_name = 'REGIMEN CONYUGAL';
+            </sqlCheck>
+        </preConditions>
+        
+        <!-- 2. INSERTAMOS LOS VALORES DEL CATÁLOGO -->
+        <sql>
+            INSERT INTO m_code_value (code_id, code_value, code_description, order_position, is_active)
+            VALUES
+                ((SELECT id FROM m_code WHERE code_name = 'REGIMEN CONYUGAL'), 'No Aplica', 'No Aplica', 1, true),
+                ((SELECT id FROM m_code WHERE code_name = 'REGIMEN CONYUGAL'), 'Mancomunados', 'Mancomunados', 2, true),
+                ((SELECT id FROM m_code WHERE code_name = 'REGIMEN CONYUGAL'), 'Bienes Separados', 'Bienes Separados', 3, true);
+        </sql>
+    </changeSet>
+</databaseChangeLog>

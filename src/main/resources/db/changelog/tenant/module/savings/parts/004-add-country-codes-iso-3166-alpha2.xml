@@ -31,7 +31,7 @@
         <sql>
             INSERT INTO m_code_value (code_id, code_value, code_description, order_position, is_active)
                 VALUES
-                    ((SELECT id FROM m_code WHERE code_name = 'COUNTRY'), 'AF', 'Afghanistan', 1, true),
+                    <!-- ((SELECT id FROM m_code WHERE code_name = 'COUNTRY'), 'AF', 'Afghanistan', 1, true),
                     ((SELECT id FROM m_code WHERE code_name = 'COUNTRY'), 'AL', 'Albania', 2, true),
                     ((SELECT id FROM m_code WHERE code_name = 'COUNTRY'), 'DZ', 'Algeria', 3, true),
                     ((SELECT id FROM m_code WHERE code_name = 'COUNTRY'), 'AS', 'American Samoa', 4, true),
@@ -170,9 +170,9 @@
                     ((SELECT id FROM m_code WHERE code_name = 'COUNTRY'), 'MQ', 'Martinique', 137, true),
                     ((SELECT id FROM m_code WHERE code_name = 'COUNTRY'), 'MR', 'Mauritania', 138, true),
                     ((SELECT id FROM m_code WHERE code_name = 'COUNTRY'), 'MU', 'Mauritius', 139, true),
-                    ((SELECT id FROM m_code WHERE code_name = 'COUNTRY'), 'YT', 'Mayotte', 140, true),
-                    ((SELECT id FROM m_code WHERE code_name = 'COUNTRY'), 'MX', 'Mexico', 141, true),
-                    ((SELECT id FROM m_code WHERE code_name = 'COUNTRY'), 'FM', 'Micronesia, Federated States of', 142, true),
+                    ((SELECT id FROM m_code WHERE code_name = 'COUNTRY'), 'YT', 'Mayotte', 140, true), -->
+                    ((SELECT id FROM m_code WHERE code_name = 'COUNTRY'), 'México', 'MX', 141, true);
+                    <!-- ((SELECT id FROM m_code WHERE code_name = 'COUNTRY'), 'FM', 'Micronesia, Federated States of', 142, true),
                     ((SELECT id FROM m_code WHERE code_name = 'COUNTRY'), 'MD', 'Moldova, Republic of', 143, true),
                     ((SELECT id FROM m_code WHERE code_name = 'COUNTRY'), 'MC', 'Monaco', 144, true),
                     ((SELECT id FROM m_code WHERE code_name = 'COUNTRY'), 'MN', 'Mongolia', 145, true),
@@ -276,7 +276,7 @@
                     ((SELECT id FROM m_code WHERE code_name = 'COUNTRY'), 'EH', 'Western Sahara', 243, true),
                     ((SELECT id FROM m_code WHERE code_name = 'COUNTRY'), 'YE', 'Yemen', 244, true),
                     ((SELECT id FROM m_code WHERE code_name = 'COUNTRY'), 'ZM', 'Zambia', 245, true),
-                    ((SELECT id FROM m_code WHERE code_name = 'COUNTRY'), 'ZW', 'Zimbabwe', 246, true);            
+                    ((SELECT id FROM m_code WHERE code_name = 'COUNTRY'), 'ZW', 'Zimbabwe', 246, true); -->            
         </sql>
     </changeSet>
 

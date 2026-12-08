@@ -31,24 +31,28 @@
         <sql>
             INSERT INTO m_code_value (code_id, code_value, code_description, order_position, is_active)
                 VALUES
-                    ((SELECT id FROM m_code WHERE code_name = 'RELATIONSHIP'), 'FATHER', 'Father', 1, true),
-                    ((SELECT id FROM m_code WHERE code_name = 'RELATIONSHIP'), 'MOTHER', 'Mother', 2, true),
-                    ((SELECT id FROM m_code WHERE code_name = 'RELATIONSHIP'), 'SPOUSE', 'Spouse', 3, true),
-                    ((SELECT id FROM m_code WHERE code_name = 'RELATIONSHIP'), 'SON', 'Son', 4, true),
-                    ((SELECT id FROM m_code WHERE code_name = 'RELATIONSHIP'), 'DAUGHTER', 'Daughter', 5, true),
-                    ((SELECT id FROM m_code WHERE code_name = 'RELATIONSHIP'), 'BROTHER', 'Brother', 6, true),
-                    ((SELECT id FROM m_code WHERE code_name = 'RELATIONSHIP'), 'SISTER', 'Sister', 7, true),
-                    ((SELECT id FROM m_code WHERE code_name = 'RELATIONSHIP'), 'GRANDFATHER', 'Grandfather', 8, true),
-                    ((SELECT id FROM m_code WHERE code_name = 'RELATIONSHIP'), 'GRANDMOTHER', 'Grandmother', 9, true),
-                    ((SELECT id FROM m_code WHERE code_name = 'RELATIONSHIP'), 'UNCLE', 'Uncle', 10, true),
-                    ((SELECT id FROM m_code WHERE code_name = 'RELATIONSHIP'), 'AUNT', 'Aunt', 11, true),
-                    ((SELECT id FROM m_code WHERE code_name = 'RELATIONSHIP'), 'NEPHEW', 'Nephew', 12, true),
-                    ((SELECT id FROM m_code WHERE code_name = 'RELATIONSHIP'), 'NIECE', 'Niece', 13, true),
-                    ((SELECT id FROM m_code WHERE code_name = 'RELATIONSHIP'), 'COUSIN', 'Cousin', 14, true),
-                    ((SELECT id FROM m_code WHERE code_name = 'RELATIONSHIP'), 'GUARDIAN', 'Guardian', 15, true),
-                    ((SELECT id FROM m_code WHERE code_name = 'RELATIONSHIP'), 'FRIEND', 'Friend', 16, true),
-                    ((SELECT id FROM m_code WHERE code_name = 'RELATIONSHIP'), 'PARTNER', 'Partner', 17, true),
-                    ((SELECT id FROM m_code WHERE code_name = 'RELATIONSHIP'), 'OTHER', 'Other', 18, true);
+                    ((SELECT id FROM m_code WHERE code_name = 'RELATIONSHIP'), 'CONYUGE', 'CONYUGE', 1, true),
+                    ((SELECT id FROM m_code WHERE code_name = 'RELATIONSHIP'), 'HIJO', 'HIJO', 2, true),
+                    ((SELECT id FROM m_code WHERE code_name = 'RELATIONSHIP'), 'HIJA', 'HIJA', 3, true),
+                    ((SELECT id FROM m_code WHERE code_name = 'RELATIONSHIP'), 'PADRE', 'PADRE', 4, true),
+                    ((SELECT id FROM m_code WHERE code_name = 'RELATIONSHIP'), 'MADRE', 'MADRE', 5, true),
+                    ((SELECT id FROM m_code WHERE code_name = 'RELATIONSHIP'), 'HERMANO', 'HERMANO', 6, true),
+                    ((SELECT id FROM m_code WHERE code_name = 'RELATIONSHIP'), 'HERMANA', 'HERMANA', 7, true),
+                    ((SELECT id FROM m_code WHERE code_name = 'RELATIONSHIP'), 'ABUELO', 'ABUELO', 8, true),
+                    ((SELECT id FROM m_code WHERE code_name = 'RELATIONSHIP'), 'ABUELA', 'ABUELA', 9, true),
+                    ((SELECT id FROM m_code WHERE code_name = 'RELATIONSHIP'), 'CONCUBINA', 'CONCUBINA', 10, true),
+                    ((SELECT id FROM m_code WHERE code_name = 'RELATIONSHIP'), 'CONCUBINARIO', 'CONCUBINARIO', 11, true),
+                    ((SELECT id FROM m_code WHERE code_name = 'RELATIONSHIP'), 'TIO', 'TIO', 12, true),
+                    ((SELECT id FROM m_code WHERE code_name = 'RELATIONSHIP'), 'TÍA', 'TÍA', 13, true),
+                    ((SELECT id FROM m_code WHERE code_name = 'RELATIONSHIP'), 'SOBRINO', 'SOBRINO', 14, true),
+                    ((SELECT id FROM m_code WHERE code_name = 'RELATIONSHIP'), 'SOBRINA', 'SOBRINA', 15, true),
+                    ((SELECT id FROM m_code WHERE code_name = 'RELATIONSHIP'), 'PRIMO', 'PRIMO', 16, true),
+                    ((SELECT id FROM m_code WHERE code_name = 'RELATIONSHIP'), 'PRIMA', 'PRIMA', 17, true),
+                    ((SELECT id FROM m_code WHERE code_name = 'RELATIONSHIP'), 'COMPADRE', 'COMPADRE', 18, true),
+                    ((SELECT id FROM m_code WHERE code_name = 'RELATIONSHIP'), 'COMADRE', 'COMADRE', 19, true),
+                    ((SELECT id FROM m_code WHERE code_name = 'RELATIONSHIP'), 'AMIGO', 'AMIGO', 20, true),
+                    ((SELECT id FROM m_code WHERE code_name = 'RELATIONSHIP'), 'AMIGA', 'AMIGA', 21, true),
+                    ((SELECT id FROM m_code WHERE code_name = 'RELATIONSHIP'), 'SUEGRO', 'SUEGRO', 22, true);
         </sql>
     </changeSet>
 

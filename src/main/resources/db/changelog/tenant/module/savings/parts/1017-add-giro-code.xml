@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.3.xsd">
+
+    <!-- 1. CREAMOS EL CATÁLOGO EN M_CODE SI NO EXISTE -->
+    <changeSet author="fineract" id="ss-giro-mercantil-1">
+        <preConditions onFail="MARK_RAN">
+            <sqlCheck expectedResult="0">
+                SELECT COUNT(*) FROM m_code WHERE code_name = 'GIRO MERCANTIL';
+            </sqlCheck>
+        </preConditions>
+        <sql>
+            INSERT INTO m_code (code_name, is_system_defined) VALUES ('GIRO MERCANTIL', false);
+        </sql>
+    </changeSet>
+
+    <!-- 2. INSERTAMOS LOS VALORES DEL CATÁLOGO GIRO MERCANTIL -->
+    <changeSet author="fineract" id="ss-giro-mercantil-2">
+        <preConditions onFail="MARK_RAN">
+            <sqlCheck expectedResult="1">
+                SELECT COUNT(*) FROM m_code WHERE code_name = 'GIRO MERCANTIL';
+            </sqlCheck>
+        </preConditions>
+        <sql>
+            INSERT INTO m_code_value (code_id, code_value, code_description, order_position, is_active)
+            VALUES
+                ((SELECT id FROM m_code WHERE code_name = 'GIRO MERCANTIL'), 'GASTOS MEDICOS HOSPITALARIOS', 'GASTOS MEDICOS HOSPITALARIOS', 1, true),
+                ((SELECT id FROM m_code WHERE code_name = 'GIRO MERCANTIL'), 'COMPRA DE MEDICINAS', 'COMPRA DE MEDICINAS', 2, true),
+                ((SELECT id FROM m_code WHERE code_name = 'GIRO MERCANTIL'), 'GASTOS DE DEFUNCIÓN FAMILIARES', 'GASTOS DE DEFUNCIÓN FAMILIARES', 3, true),
+                ((SELECT id FROM m_code WHERE code_name = 'GIRO MERCANTIL'), 'PAGO DE HONORARIOS', 'PAGO DE HONORARIOS', 4, true),
+                ((SELECT id FROM m_code WHERE code_name = 'GIRO MERCANTIL'), 'COMPRA DE BIENES MUEBLES', 'COMPRA DE BIENES MUEBLES', 5, true),
+                ((SELECT id FROM m_code WHERE code_name = 'GIRO MERCANTIL'), 'GASTOS DE VIAJE', 'GASTOS DE VIAJE', 6, true),
+                ((SELECT id FROM m_code WHERE code_name = 'GIRO MERCANTIL'), 'COMPRA/REPARAR CARRO PERSONAL', 'COMPRA/REPARAR CARRO PERSONAL', 7, true),
+                ((SELECT id FROM m_code WHERE code_name = 'GIRO MERCANTIL'), 'PAGO DE SERVICIOS', 'PAGO DE SERVICIOS', 8, true),
+                ((SELECT id FROM m_code WHERE code_name = 'GIRO MERCANTIL'), 'GASTOS DE ALIMENTACION', 'GASTOS DE ALIMENTACION', 9, true),
+                ((SELECT id FROM m_code WHERE code_name = 'GIRO MERCANTIL'), 'COMPRA DE ARTICULOS PERSONALES', 'COMPRA DE ARTICULOS PERSONALES', 10, true),
+                ((SELECT id FROM m_code WHERE code_name = 'GIRO MERCANTIL'), 'PAGO DE IMPUESTOS', 'PAGO DE IMPUESTOS', 11, true),
+                ((SELECT id FROM m_code WHERE code_name = 'GIRO MERCANTIL'), 'GASTOS POR EVENTOS SOCIALES', 'GASTOS POR EVENTOS SOCIALES', 12, true),
+                ((SELECT id FROM m_code WHERE code_name = 'GIRO MERCANTIL'), 'PAGO DE DEUDAS', 'PAGO DE DEUDAS', 13, true),
+                ((SELECT id FROM m_code WHERE code_name = 'GIRO MERCANTIL'), 'HONORARIOS PROFECIONALES', 'HONORARIOS PROFECIONALES', 14, true),
+                ((SELECT id FROM m_code WHERE code_name = 'GIRO MERCANTIL'), 'SEGUROS Y FIANZAS', 'SEGUROS Y FIANZAS', 15, true),
+                ((SELECT id FROM m_code WHERE code_name = 'GIRO MERCANTIL'), 'COMPRA DE VIVIENDA.', 'COMPRA DE VIVIENDA.', 16, true),
+                ((SELECT id FROM m_code WHERE code_name = 'GIRO MERCANTIL'), 'MEJORAS A LA VIVIENDA', 'MEJORAS A LA VIVIENDA', 17, true),
+                ((SELECT id FROM m_code WHERE code_name = 'GIRO MERCANTIL'), 'MANTENIMIENTO DE LA VIVIENDA', 'MANTENIMIENTO DE LA VIVIENDA', 18, true),
+                ((SELECT id FROM m_code WHERE code_name = 'GIRO MERCANTIL'), 'PAGO DE HIPOTECAS', 'PAGO DE HIPOTECAS', 19, true),
+                ((SELECT id FROM m_code WHERE code_name = 'GIRO MERCANTIL'), 'CONTRUCCION DE VIVIENDA', 'CONTRUCCION DE VIVIENDA', 20, true),
+                ((SELECT id FROM m_code WHERE code_name = 'GIRO MERCANTIL'), 'HONORARIOS Y COSTAS ESCRITURAS', 'HONORARIOS Y COSTAS ESCRITURAS', 21, true),
+                ((SELECT id FROM m_code WHERE code_name = 'GIRO MERCANTIL'), 'COMPRA VENTA DE PREDIO O TERRENO', 'COMPRA VENTA DE PREDIO O TERRENO', 22, true),
+                ((SELECT id FROM m_code WHERE code_name = 'GIRO MERCANTIL'), 'CRED. A LA INDUSTRIA MEDIANA O PEQUE\A', 'CRED. A LA INDUSTRIA MEDIANA O PEQUE\A', 23, true),
+                ((SELECT id FROM m_code WHERE code_name = 'GIRO MERCANTIL'), 'CRED. A IND. CONEXAS A LA AGRIC.', 'CRED. A IND. CONEXAS A LA AGRIC.', 24, true),
+                ((SELECT id FROM m_code WHERE code_name = 'GIRO MERCANTIL'), 'CRED. A EJID. Y CAMP. DE BAJOS INGRESOS', 'CRED. A EJID. Y CAMP. DE BAJOS INGRESOS', 25, true),
+                ((SELECT id FROM m_code WHERE code_name = 'GIRO MERCANTIL'), 'AGRICULTURA', 'AGRICULTURA', 26, true),
+                ((SELECT id FROM m_code WHERE code_name = 'GIRO MERCANTIL'), 'GANADERIA', 'GANADERIA', 27, true),
+                ((SELECT id FROM m_code WHERE code_name = 'GIRO MERCANTIL'), 'AVICULTURA', 'AVICULTURA', 28, true),
+                ((SELECT id FROM m_code WHERE code_name = 'GIRO MERCANTIL'), 'APICULTURA', 'APICULTURA', 29, true),
+                ((SELECT id FROM m_code WHERE code_name = 'GIRO MERCANTIL'), 'PESCA', 'PESCA', 30, true),
+                ((SELECT id FROM m_code WHERE code_name = 'GIRO MERCANTIL'), 'CRED. PARA ACTV. DE FOMENTO', 'CRED. PARA ACTV. DE FOMENTO', 31, true),
+                ((SELECT id FROM m_code WHERE code_name = 'GIRO MERCANTIL'), 'SERVICIOS.', 'SERVICIOS.', 32, true),
+                ((SELECT id FROM m_code WHERE code_name = 'GIRO MERCANTIL'), 'CRED. DE CAPITAL DE TRABAJO A EMPRESAS', 'CRED. DE CAPITAL DE TRABAJO A EMPRESAS', 33, true);
+        </sql>
+    </changeSet>
+
+</databaseChangeLog>
