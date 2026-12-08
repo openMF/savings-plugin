@@ -48,7 +48,16 @@ class CreditPaymentsApiHttpIntegrationTest extends SavingsIntegrationTestBase {
         "{\"name\":\"WEB-1253 Cash\",\"description\":\"Cash credit payment\",\"isCashPayment\":true,\"position\":1}"));
     checkPaymentTypeId = resource(postAdmin("/paymenttypes",
         "{\"name\":\"WEB-1253 Check\",\"description\":\"Check credit payment\",\"isCashPayment\":false,\"position\":2}"));
-    businessDate = LocalDate.now().toString();
+    // Seed dates from Fineract's tenant clock so cashier windows match the API's business date.
+    businessDate =
+        given(SavingsTestUtils.requestSpecWithAuth(getFineractPort(), "mifos", "password"))
+            .when()
+            .get(
+                SavingsTestUtils.CONTEXT_PATH + "/api/v2/base-teller/cash-allocations/context?officeId=1")
+            .then()
+            .statusCode(200)
+            .extract()
+            .path("businessDate");
 
     executeSqlInDefaultTenant(
         """
@@ -459,7 +468,14 @@ class CreditPaymentsApiHttpIntegrationTest extends SavingsIntegrationTestBase {
         .body(containsString("payment.type.mismatch"));
     postAs(username, PATH, wrongType, 403).then().body(containsString("payment.type.mismatch"));
     // No check bank must not block cash, including execution.
-    contextSql("UPDATE m_base_teller_bank SET active=false WHERE id=%s", bankId);
+    final String activeBankIds =
+        querySingleValueInDefaultTenant(
+            """
+            WITH disabled AS (
+              UPDATE m_base_teller_bank SET active=false WHERE active RETURNING id
+            )
+            SELECT ARRAY(SELECT id FROM disabled)::text
+            """);
     final Response cash;
     try {
       given(SavingsTestUtils.requestSpecWithAuth(getFineractPort(), username, "password"))
@@ -495,7 +511,7 @@ class CreditPaymentsApiHttpIntegrationTest extends SavingsIntegrationTestBase {
           .then()
           .body(containsString("bank.invalid"));
     } finally {
-      contextSql("UPDATE m_base_teller_bank SET active=true WHERE id=%s", bankId);
+      contextSql("UPDATE m_base_teller_bank SET active=true WHERE id=ANY(%s::bigint[])", activeBankIds);
     }
     final Number pendingCheck;
     // Denominations are needed only for cash in the selected loan currency.

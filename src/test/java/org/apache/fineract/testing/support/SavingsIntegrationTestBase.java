@@ -65,10 +65,8 @@ public abstract class SavingsIntegrationTestBase {
 
     // 3. Fineract Container with Strict Env Variables
     //
-    // Image selection (first match wins): -Dfineract.it.image, then env FINERACT_IT_IMAGE, else
-    // apache/fineract:develop (Docker Hub — tracks Fineract develop, aligned with README and
-    // mifosx/docker-compose.yml). Use FINERACT_IT_IMAGE (-Dfineract.it.image) to pin a digest or a
-    // locally built image that matches pom fineract.version exactly.
+    // Maven supplies the pinned image. Direct test runs can supply an image using the
+    // system property or environment variable.
     final String fromEnv = System.getenv("FINERACT_IT_IMAGE");
     final String fromProperty = System.getProperty("fineract.it.image");
     final String defaultImage = "apache/fineract:develop";
@@ -113,7 +111,7 @@ public abstract class SavingsIntegrationTestBase {
 
             // Mount the compiled Plugin JAR into the auto-scanned /app/plugins directory
             .withCopyFileToContainer(
-                MountableFile.forHostPath(PLUGIN_JAR),
+                MountableFile.forHostPath(PLUGIN_JAR, 0644),
                 "/app/plugins/savings-plugin.jar")
 
             // Prepend the plugin JAR to the JIB container's classpath.
