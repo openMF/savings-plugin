@@ -55,7 +55,7 @@ abstract class WithdrawalNativeTestSupport {
             .withEnv("FINERACT_SERVER_SSL_ENABLED", "true")
             .withEnv("FINERACT_SERVER_PORT", "8443")
             .withCopyFileToContainer(
-                MountableFile.forHostPath(plugin), "/app/plugins/savings-plugin.jar")
+                MountableFile.forHostPath(plugin, 0644), "/app/plugins/savings-plugin.jar")
             .withCreateContainerCmdModifier(
                 cmd -> {
                   cmd.withEntrypoint(
