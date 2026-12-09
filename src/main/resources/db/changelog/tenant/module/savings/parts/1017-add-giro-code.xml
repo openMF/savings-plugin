@@ -1,9 +1,15 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!--
+ Copyright since 2026 Mifos Initiative
+
+ <p>This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy
+ of the MPL was not distributed with this file, You can obtain one at http://mozilla.org/MPL/2.0/.
+-->
 <databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
                    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
                    xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.3.xsd">
 
-    <!-- 1. CREAMOS EL CATÁLOGO EN M_CODE SI NO EXISTE -->
+    <!-- 1. Create BUSINESS GIRO catalog if it does not exist -->
     <changeSet author="fineract" id="ss-giro-mercantil-1">
         <preConditions onFail="MARK_RAN">
             <sqlCheck expectedResult="0">
@@ -15,7 +21,7 @@
         </sql>
     </changeSet>
 
-    <!-- 2. INSERTAMOS LOS VALORES DEL CATÁLOGO GIRO MERCANTIL -->
+    <!-- 2. Insert BUSINESS GIRO catalog values -->
     <changeSet author="fineract" id="ss-giro-mercantil-2">
         <preConditions onFail="MARK_RAN">
             <sqlCheck expectedResult="1">
@@ -47,7 +53,7 @@
                 ((SELECT id FROM m_code WHERE code_name = 'GIRO MERCANTIL'), 'CONTRUCCION DE VIVIENDA', 'CONTRUCCION DE VIVIENDA', 20, true),
                 ((SELECT id FROM m_code WHERE code_name = 'GIRO MERCANTIL'), 'HONORARIOS Y COSTAS ESCRITURAS', 'HONORARIOS Y COSTAS ESCRITURAS', 21, true),
                 ((SELECT id FROM m_code WHERE code_name = 'GIRO MERCANTIL'), 'COMPRA VENTA DE PREDIO O TERRENO', 'COMPRA VENTA DE PREDIO O TERRENO', 22, true),
-                ((SELECT id FROM m_code WHERE code_name = 'GIRO MERCANTIL'), 'CRED. A LA INDUSTRIA MEDIANA O PEQUE\A', 'CRED. A LA INDUSTRIA MEDIANA O PEQUE\A', 23, true),
+                ((SELECT id FROM m_code WHERE code_name = 'GIRO MERCANTIL'), 'CRED. A LA INDUSTRIA MEDIANA O PEQUE\\A', 'CRED. A LA INDUSTRIA MEDIANA O PEQUE\\A', 23, true),
                 ((SELECT id FROM m_code WHERE code_name = 'GIRO MERCANTIL'), 'CRED. A IND. CONEXAS A LA AGRIC.', 'CRED. A IND. CONEXAS A LA AGRIC.', 24, true),
                 ((SELECT id FROM m_code WHERE code_name = 'GIRO MERCANTIL'), 'CRED. A EJID. Y CAMP. DE BAJOS INGRESOS', 'CRED. A EJID. Y CAMP. DE BAJOS INGRESOS', 25, true),
                 ((SELECT id FROM m_code WHERE code_name = 'GIRO MERCANTIL'), 'AGRICULTURA', 'AGRICULTURA', 26, true),

@@ -1,25 +1,23 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
-
  Copyright since 2026 Mifos Initiative
- 
+
  <p>This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy
  of the MPL was not distributed with this file, You can obtain one at http://mozilla.org/MPL/2.0/.
-
 -->
 <databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
                    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
-                   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.3.xsd">       
-    <changeSet author="fineract" id="ss-005-1">        
-            
+                   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.3.xsd">
+    <changeSet author="fineract" id="ss-005-1">
+
         <!-- Precondition: Skip if STATE already has values -->
         <preConditions onFail="MARK_RAN">
             <and>
                 <!-- Check that STATE code exists but has no values yet -->
                 <sqlCheck expectedResult="0">
-                    SELECT COUNT(*) 
-                    FROM m_code_value cv 
-                    JOIN m_code c ON cv.code_id = c.id 
+                    SELECT COUNT(*)
+                    FROM m_code_value cv
+                    JOIN m_code c ON cv.code_id = c.id
                     WHERE c.code_name = 'STATE';
                 </sqlCheck>
                 <!-- Ensure the STATE code exists first -->
@@ -32,38 +30,38 @@
         <sql>
             INSERT INTO m_code_value (code_id, code_value, code_description, order_position, is_active)
                 VALUES
-                    ((SELECT id FROM m_code WHERE code_name = 'STATE'), 'AGU', 'Aguascalientes', 1, true),
-                    ((SELECT id FROM m_code WHERE code_name = 'STATE'), 'BCN', 'Baja California', 2, true),
-                    ((SELECT id FROM m_code WHERE code_name = 'STATE'), 'BCS', 'Baja California Sur', 3, true),
-                    ((SELECT id FROM m_code WHERE code_name = 'STATE'), 'CAM', 'Campeche', 4, true),
-                    ((SELECT id FROM m_code WHERE code_name = 'STATE'), 'CHP', 'Chiapas', 5, true),
-                    ((SELECT id FROM m_code WHERE code_name = 'STATE'), 'CHH', 'Chihuahua', 6, true),
-                    ((SELECT id FROM m_code WHERE code_name = 'STATE'), 'COA', 'Coahuila', 7, true),
-                    ((SELECT id FROM m_code WHERE code_name = 'STATE'), 'COL', 'Colima', 8, true),
-                    ((SELECT id FROM m_code WHERE code_name = 'STATE'), 'DUR', 'Durango', 9, true),
-                    ((SELECT id FROM m_code WHERE code_name = 'STATE'), 'GUA', 'Guanajuato', 10, true),
-                    ((SELECT id FROM m_code WHERE code_name = 'STATE'), 'GRO', 'Guerrero', 11, true),
-                    ((SELECT id FROM m_code WHERE code_name = 'STATE'), 'HID', 'Hidalgo', 12, true),
-                    ((SELECT id FROM m_code WHERE code_name = 'STATE'), 'JAL', 'Jalisco', 13, true),
-                    ((SELECT id FROM m_code WHERE code_name = 'STATE'), 'MEX', 'Estado de México', 14, true),
-                    ((SELECT id FROM m_code WHERE code_name = 'STATE'), 'MIC', 'Michoacán', 15, true),
-                    ((SELECT id FROM m_code WHERE code_name = 'STATE'), 'MOR', 'Morelos', 16, true),
-                    ((SELECT id FROM m_code WHERE code_name = 'STATE'), 'NAY', 'Nayarit', 17, true),
-                    ((SELECT id FROM m_code WHERE code_name = 'STATE'), 'NLE', 'Nuevo León', 18, true),
-                    ((SELECT id FROM m_code WHERE code_name = 'STATE'), 'OAX', 'Oaxaca', 19, true),
-                    ((SELECT id FROM m_code WHERE code_name = 'STATE'), 'PUE', 'Puebla', 20, true),
-                    ((SELECT id FROM m_code WHERE code_name = 'STATE'), 'QUE', 'Querétaro', 21, true),
-                    ((SELECT id FROM m_code WHERE code_name = 'STATE'), 'ROO', 'Quintana Roo', 22, true),
-                    ((SELECT id FROM m_code WHERE code_name = 'STATE'), 'SLP', 'San Luis Potosí', 23, true),
-                    ((SELECT id FROM m_code WHERE code_name = 'STATE'), 'SIN', 'Sinaloa', 24, true),
-                    ((SELECT id FROM m_code WHERE code_name = 'STATE'), 'SON', 'Sonora', 25, true),
-                    ((SELECT id FROM m_code WHERE code_name = 'STATE'), 'TAB', 'Tabasco', 26, true),
-                    ((SELECT id FROM m_code WHERE code_name = 'STATE'), 'TAM', 'Tamaulipas', 27, true),
-                    ((SELECT id FROM m_code WHERE code_name = 'STATE'), 'TLA', 'Tlaxcala', 28, true),
-                    ((SELECT id FROM m_code WHERE code_name = 'STATE'), 'VER', 'Veracruz', 29, true),
-                    ((SELECT id FROM m_code WHERE code_name = 'STATE'), 'YUC', 'Yucatán', 30, true),
-                    ((SELECT id FROM m_code WHERE code_name = 'STATE'), 'ZAC', 'Zacatecas', 31, true),
-                    ((SELECT id FROM m_code WHERE code_name = 'STATE'), 'CDMX', 'Ciudad de México', 32, true);
+                    ((SELECT id FROM m_code WHERE code_name = 'STATE'), 'AGU', 'AGUASCALIENTES', 1, true),
+                    ((SELECT id FROM m_code WHERE code_name = 'STATE'), 'BCN', 'BAJA CALIFORNIA', 2, true),
+                    ((SELECT id FROM m_code WHERE code_name = 'STATE'), 'BCS', 'BAJA CALIFORNIA SUR', 3, true),
+                    ((SELECT id FROM m_code WHERE code_name = 'STATE'), 'CAM', 'CAMPECHE', 4, true),
+                    ((SELECT id FROM m_code WHERE code_name = 'STATE'), 'CHP', 'CHIAPAS', 5, true),
+                    ((SELECT id FROM m_code WHERE code_name = 'STATE'), 'CHH', 'CHIHUAHUA', 6, true),
+                    ((SELECT id FROM m_code WHERE code_name = 'STATE'), 'COA', 'COAHUILA', 7, true),
+                    ((SELECT id FROM m_code WHERE code_name = 'STATE'), 'COL', 'COLIMA', 8, true),
+                    ((SELECT id FROM m_code WHERE code_name = 'STATE'), 'DUR', 'DURANGO', 9, true),
+                    ((SELECT id FROM m_code WHERE code_name = 'STATE'), 'GUA', 'GUANAJUATO', 10, true),
+                    ((SELECT id FROM m_code WHERE code_name = 'STATE'), 'GRO', 'GUERRERO', 11, true),
+                    ((SELECT id FROM m_code WHERE code_name = 'STATE'), 'HID', 'HIDALGO', 12, true),
+                    ((SELECT id FROM m_code WHERE code_name = 'STATE'), 'JAL', 'JALISCO', 13, true),
+                    ((SELECT id FROM m_code WHERE code_name = 'STATE'), 'MEX', 'ESTADO DE MEXICO', 14, true),
+                    ((SELECT id FROM m_code WHERE code_name = 'STATE'), 'MIC', 'MICHOACAN', 15, true),
+                    ((SELECT id FROM m_code WHERE code_name = 'STATE'), 'MOR', 'MORELOS', 16, true),
+                    ((SELECT id FROM m_code WHERE code_name = 'STATE'), 'NAY', 'NAYARIT', 17, true),
+                    ((SELECT id FROM m_code WHERE code_name = 'STATE'), 'NLE', 'NUEVO LEON', 18, true),
+                    ((SELECT id FROM m_code WHERE code_name = 'STATE'), 'OAX', 'OAXACA', 19, true),
+                    ((SELECT id FROM m_code WHERE code_name = 'STATE'), 'PUE', 'PUEBLA', 20, true),
+                    ((SELECT id FROM m_code WHERE code_name = 'STATE'), 'QUE', 'QUERETARO', 21, true),
+                    ((SELECT id FROM m_code WHERE code_name = 'STATE'), 'ROO', 'QUINTANA ROO', 22, true),
+                    ((SELECT id FROM m_code WHERE code_name = 'STATE'), 'SLP', 'SAN LUIS POTOSI', 23, true),
+                    ((SELECT id FROM m_code WHERE code_name = 'STATE'), 'SIN', 'SINALOA', 24, true),
+                    ((SELECT id FROM m_code WHERE code_name = 'STATE'), 'SON', 'SONORA', 25, true),
+                    ((SELECT id FROM m_code WHERE code_name = 'STATE'), 'TAB', 'TABASCO', 26, true),
+                    ((SELECT id FROM m_code WHERE code_name = 'STATE'), 'TAM', 'TAMAULIPAS', 27, true),
+                    ((SELECT id FROM m_code WHERE code_name = 'STATE'), 'TLA', 'TLAXCALA', 28, true),
+                    ((SELECT id FROM m_code WHERE code_name = 'STATE'), 'VER', 'VERACRUZ', 29, true),
+                    ((SELECT id FROM m_code WHERE code_name = 'STATE'), 'YUC', 'YUCATAN', 30, true),
+                    ((SELECT id FROM m_code WHERE code_name = 'STATE'), 'ZAC', 'ZACATECAS', 31, true),
+                    ((SELECT id FROM m_code WHERE code_name = 'STATE'), 'CDMX', 'CIUDAD DE MEXICO', 32, true);
         </sql>
     </changeSet>
 
