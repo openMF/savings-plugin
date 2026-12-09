@@ -1,59 +1,57 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
-
  Copyright since 2026 Mifos Initiative
- 
+
  <p>This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy
  of the MPL was not distributed with this file, You can obtain one at http://mozilla.org/MPL/2.0/.
-
 -->
 <databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.1.xsd">
   <include file="parts/001-add-office-address.xml" relativeToChangelogFile="true"/>
-  <include file="parts/002-add-external-kyc-verification.xml" relativeToChangelogFile="true"/>  
-  <include file="parts/003-add-feature-status.xml" relativeToChangelogFile="true"/>  
-  <include file="parts/004-add-country-codes-iso-3166-alpha2.xml" relativeToChangelogFile="true"/>    
+  <include file="parts/002-add-external-kyc-verification.xml" relativeToChangelogFile="true"/>
+  <include file="parts/003-add-feature-status.xml" relativeToChangelogFile="true"/>
+  <include file="parts/004-add-country-codes-iso-3166-alpha2.xml" relativeToChangelogFile="true"/>
   <include file="parts/005-add-mexican-states-codes-iso-3166-alpha2.xml" relativeToChangelogFile="true"/>
-  <include file="parts/006-add-costa-rican-states-codes-iso-3166-alpha2.xml" relativeToChangelogFile="true"/>  
-  <include file="parts/007-add-indian-states-codes-iso-3166-alpha2.xml" relativeToChangelogFile="true"/>    
+  <!-- <include file="parts/006-add-costa-rican-states-codes-iso-3166-alpha2.xml" relativeToChangelogFile="true"/>
+  <include file="parts/007-add-indian-states-codes-iso-3166-alpha2.xml" relativeToChangelogFile="true"/>
   <include file="parts/008-add-usa-states-codes-iso-3166-alpha2.xml" relativeToChangelogFile="true"/>
-  <include file="parts/009-add-brazilian-states-codes-iso-3166-alpha2.xml" relativeToChangelogFile="true"/>  
-  <include file="parts/010-add-address-type-code.xml" relativeToChangelogFile="true"/>    
-  <include file="parts/011-add-gender-code.xml" relativeToChangelogFile="true"/>      
+  <include file="parts/009-add-brazilian-states-codes-iso-3166-alpha2.xml" relativeToChangelogFile="true"/> -->
+  <include file="parts/010-add-address-type-code.xml" relativeToChangelogFile="true"/>
+  <include file="parts/011-add-gender-code.xml" relativeToChangelogFile="true"/>
   <include file="parts/012-add-relationship-code.xml" relativeToChangelogFile="true"/>
-  <include file="parts/013-add-marital-status-code.xml" relativeToChangelogFile="true"/>  
-  <include file="parts/014-add-profession-code.xml" relativeToChangelogFile="true"/>    
+  <include file="parts/013-add-marital-status-code.xml" relativeToChangelogFile="true"/>
+  <!-- <include file="parts/014-add-profession-code.xml" relativeToChangelogFile="true"/>
   <include file="parts/015-add-center-closure-reason-code.xml" relativeToChangelogFile="true"/>
-  <include file="parts/016-add-chargeoff-reason-code.xml" relativeToChangelogFile="true"/>  
-  <include file="parts/017-add-client-classification-code.xml" relativeToChangelogFile="true"/>    
-  <include file="parts/018-add-client-closure-reason-code.xml" relativeToChangelogFile="true"/>      
-  <include file="parts/019-add-client-reject-reason-code.xml" relativeToChangelogFile="true"/>      
-  <include file="parts/020-add-client-substatus-code.xml" relativeToChangelogFile="true"/>        
-  <include file="parts/021-add-client-type-code.xml" relativeToChangelogFile="true"/>          
-  <include file="parts/022-add-client-withdraw-reason-code.xml" relativeToChangelogFile="true"/>
+  <include file="parts/016-add-chargeoff-reason-code.xml" relativeToChangelogFile="true"/>
+  <include file="parts/017-add-client-classification-code.xml" relativeToChangelogFile="true"/>
+  <include file="parts/018-add-client-closure-reason-code.xml" relativeToChangelogFile="true"/>
+  <include file="parts/019-add-client-reject-reason-code.xml" relativeToChangelogFile="true"/>
+  <include file="parts/020-add-client-substatus-code.xml" relativeToChangelogFile="true"/>
+  <include file="parts/021-add-client-type-code.xml" relativeToChangelogFile="true"/>
+  <include file="parts/022-add-client-withdraw-reason-code.xml" relativeToChangelogFile="true"/> -->
   <include file="parts/023-add-constitution-code.xml" relativeToChangelogFile="true"/>
-  <include file="parts/024-add-credit-transaction-freeze-reasons-code.xml" relativeToChangelogFile="true"/>  
-  <include file="parts/025-add-customer-documents-code.xml" relativeToChangelogFile="true"/>
+  <!-- <include file="parts/024-add-credit-transaction-freeze-reasons-code.xml" relativeToChangelogFile="true"/>
+  <include file="parts/025-add-customer-documents-code.xml" relativeToChangelogFile="true"/> -->
   <include file="parts/026-add-customer-intentifier-code.xml" relativeToChangelogFile="true"/>
-  <include file="parts/027-add-debit-transaction-freeze-reason-code.xml" relativeToChangelogFile="true"/>
+  <!-- <include file="parts/027-add-debit-transaction-freeze-reason-code.xml" relativeToChangelogFile="true"/>
   <include file="parts/028-add-group-role-code.xml" relativeToChangelogFile="true"/>
-  <include file="parts/029-add-loan-collateral-code.xml" relativeToChangelogFile="true"/>  
-  <include file="parts/030-add-loan-purpose-code.xml" relativeToChangelogFile="true"/>  
-  <include file="parts/031-add-loan-reschedule-reason-code.xml" relativeToChangelogFile="true"/>    
-  <include file="parts/032-add-main-business-line-code.xml" relativeToChangelogFile="true"/>    
-  <include file="parts/033-add-payment-type-code.xml" relativeToChangelogFile="true"/>    
-  <include file="parts/034-add-reage-reason-code.xml" relativeToChangelogFile="true"/>    
-  <include file="parts/035-add-reamortization-reasons-code.xml" relativeToChangelogFile="true"/>    
-  <include file="parts/036-add-savings-account-block-reasons-code.xml" relativeToChangelogFile="true"/>    
-  <include file="parts/037-add-savings-transaction-freeze-reasons-code.xml" relativeToChangelogFile="true"/>    
+  <include file="parts/029-add-loan-collateral-code.xml" relativeToChangelogFile="true"/>
+  <include file="parts/030-add-loan-purpose-code.xml" relativeToChangelogFile="true"/>
+  <include file="parts/031-add-loan-reschedule-reason-code.xml" relativeToChangelogFile="true"/>
+  <include file="parts/032-add-main-business-line-code.xml" relativeToChangelogFile="true"/>
+  <include file="parts/033-add-payment-type-code.xml" relativeToChangelogFile="true"/>
+  <include file="parts/034-add-reage-reason-code.xml" relativeToChangelogFile="true"/>
+  <include file="parts/035-add-reamortization-reasons-code.xml" relativeToChangelogFile="true"/>
+  <include file="parts/036-add-savings-account-block-reasons-code.xml" relativeToChangelogFile="true"/>
+  <include file="parts/037-add-savings-transaction-freeze-reasons-code.xml" relativeToChangelogFile="true"/>
   <include file="parts/038-add-write-off-reasons-code.xml" relativeToChangelogFile="true"/>
-  <include file="parts/039-add-read-client-collateral-product-code.xml" relativeToChangelogFile="true"/>  
+  <include file="parts/039-add-read-client-collateral-product-code.xml" relativeToChangelogFile="true"/> -->
   <include file="parts/040-add-read-transfer-fees.xml" relativeToChangelogFile="true"/>
   <include file="parts/041-create-bccr-exchange-rates-table.xml" relativeToChangelogFile="true"/>
   <include file="parts/042-add-bccr-service-configuration.xml" relativeToChangelogFile="true"/>
   <include file="parts/043-add-bccr-permissions.xml" relativeToChangelogFile="true"/>
-  <include file="parts/044-create-initial-sinpe-audit-schema.xml" relativeToChangelogFile="true"/>  
+  <include file="parts/044-create-initial-sinpe-audit-schema.xml" relativeToChangelogFile="true"/>
   <include file="parts/045-create-office-services-table.xml" relativeToChangelogFile="true"/>
   <include file="parts/046-create-office-working-hours-table.xml" relativeToChangelogFile="true"/>
   <include file="parts/047-create-dynamic-exchange-rates.xml" relativeToChangelogFile="true"/>
@@ -61,7 +59,7 @@
   <include file="parts/049-create-sinpe-enrollment-schema.xml" relativeToChangelogFile="true"/>
   <include file="parts/050-add-payment-types.xml" relativeToChangelogFile="true"/>
   <include file="parts/051-extend-sinpe-enrollment-link-state.xml" relativeToChangelogFile="true"/>
-  <include file="parts/052-add-payment-types-sinpe-interno.xml" relativeToChangelogFile="true"/>  
+  <include file="parts/052-add-payment-types-sinpe-interno.xml" relativeToChangelogFile="true"/>
   <include file="parts/053-add-enrollment-status-permission.xml" relativeToChangelogFile="true"/>
   <include file="parts/054-create-prospect-registration-schema.xml" relativeToChangelogFile="true"/>
   <include file="parts/055-create-base-teller-deposit-schema.xml" relativeToChangelogFile="true"/>
@@ -71,20 +69,20 @@
   <include file="parts/059-create-cashier-reconciliation-schema.xml" relativeToChangelogFile="true"/>
   <include file="parts/060-create-service-payment-schema.xml" relativeToChangelogFile="true"/>
   <include file="parts/061-create-cash-allocation-schema.xml" relativeToChangelogFile="true"/>
-  <include file="parts/062-add-kyc-company-verification-support.xml" relativeToChangelogFile="true"/>  
+  <include file="parts/062-add-kyc-company-verification-support.xml" relativeToChangelogFile="true"/>
   <include file="parts/063-create-base-teller-credit-payment-schema.xml" relativeToChangelogFile="true"/>
   <include file="parts/064-create-base-teller-catalog-update-schema.xml" relativeToChangelogFile="true"/>
   <include file="parts/065-add-base-teller-cash-inventory-permission.xml" relativeToChangelogFile="true"/>
   <include file="parts/066-add-base-teller-transaction-history.xml" relativeToChangelogFile="true"/>
   <include file="parts/067-create-cash-exchange-schema.xml" relativeToChangelogFile="true"/>
   <include file="parts/068-create-end-of-day-closing-schema.xml" relativeToChangelogFile="true"/>
-    <include file="parts/069-separate-closing-settlement.xml" relativeToChangelogFile="true"/>
+  <include file="parts/069-separate-closing-settlement.xml" relativeToChangelogFile="true"/>
   <include file="parts/070-create-transaction-reversal-schema.xml" relativeToChangelogFile="true"/>
   <include file="parts/071-create-cash-drawer-pickup-schema.xml" relativeToChangelogFile="true"/>
   <include file="parts/072-grant-cash-drawer-pickup-superuser.xml" relativeToChangelogFile="true"/>
   <include file="parts/073-add-sinpe-participants.xml" relativeToChangelogFile="true"/>
   <include file="parts/074-create-base-teller-account-transfer-workflow.xml" relativeToChangelogFile="true"/>
-    <include file="parts/075-create-cash-teller-transfer-schema.xml" relativeToChangelogFile="true"/>
+  <include file="parts/075-create-cash-teller-transfer-schema.xml" relativeToChangelogFile="true"/>
   <include file="parts/076-create-base-teller-withdrawal-schema.xml" relativeToChangelogFile="true"/>
   <include file="parts/077-use-native-withdrawal-custody-projection.xml" relativeToChangelogFile="true"/>
   <include file="parts/078-create-foreign-currency-drafts.xml" relativeToChangelogFile="true"/>
@@ -117,5 +115,21 @@
   <include file="parts/105-investment-financial-evidence.xml" relativeToChangelogFile="true"/>
   <include file="parts/106-teller-aml.xml" relativeToChangelogFile="true"/>
   <include file="parts/107-base-teller-denomination-catalog.xml" relativeToChangelogFile="true"/>
+  <!-- Base Catalogs -->
+  <include file="parts/1001-add-nationality-code.xml" relativeToChangelogFile="true"/>
+  <!-- <include file="parts/1002-add-marital-status-mx-code.xml" relativeToChangelogFile="true"/> -->
+  <include file="parts/1003-add-customer-role-code.xml" relativeToChangelogFile="true"/>
+  <include file="parts/1007-add-occupation-code.xml" relativeToChangelogFile="true"/>
+  <include file="parts/1008-add-source-of-funds-code.xml" relativeToChangelogFile="true"/>
+  <include file="parts/1009-add-transaction-frequency-code.xml" relativeToChangelogFile="true"/>
+  <include file="parts/1010-add-transaction-amounts-code.xml" relativeToChangelogFile="true"/>
+  <include file="parts/1011-add-employee-position-code.xml" relativeToChangelogFile="true"/>
+  <include file="parts/1012-add-seniority-code.xml" relativeToChangelogFile="true"/>
+  <include file="parts/1013-add-marital-regime-code.xml" relativeToChangelogFile="true"/>
+  <include file="parts/1014-add-income-frequency-code.xml" relativeToChangelogFile="true"/>
+  <include file="parts/1015-add-immigration-status-code.xml" relativeToChangelogFile="true"/>
+  <include file="parts/1016-add-country-code.xml" relativeToChangelogFile="true"/>
+  <include file="parts/1017-add-giro-code.xml" relativeToChangelogFile="true"/>
   <include file="parts/108-geographic-catalog.xml" relativeToChangelogFile="true"/>
+
 </databaseChangeLog>

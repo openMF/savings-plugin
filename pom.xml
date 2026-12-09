@@ -23,7 +23,9 @@
 
     <properties>
       <java.version>25</java.version>
-      <fineract.version>0.0.1706-5309ee1</fineract.version>
+      <fineract.version>0.0.1853-424eb22</fineract.version>
+      <!-- Pin the runtime built from the same Fineract commit as the Maven dependencies. -->
+      <fineract.it.image>openmf/fineract@sha256:d5cb40797b82157628eff6616017484d2e62824a3c3e1d3b70cb1c67a6215fe5</fineract.it.image>
       <eclipselink.version>5.0.2</eclipselink.version>
       <truth.version>1.4.5</truth.version>
       <spotless.version>3.10.4</spotless.version>
@@ -570,6 +572,7 @@
             <systemPropertyVariables>
               <spring.profiles.active>integration-test</spring.profiles.active>
               <fineract.test.runtime.version>${fineract.version}</fineract.test.runtime.version>
+              <fineract.it.image>${fineract.it.image}</fineract.it.image>
             </systemPropertyVariables>
           </configuration>
           <executions>
@@ -729,4 +732,17 @@
       </repository>
     </distributionManagement>
 
+    <profiles>
+      <profile>
+        <id>fineract-it-image-override</id>
+        <activation>
+          <property>
+            <name>env.FINERACT_IT_IMAGE</name>
+          </property>
+        </activation>
+        <properties>
+          <fineract.it.image>${env.FINERACT_IT_IMAGE}</fineract.it.image>
+        </properties>
+      </profile>
+    </profiles>
 </project>

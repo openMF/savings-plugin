@@ -51,7 +51,8 @@ final class FxNativeTestSupport implements AutoCloseable {
               .withEnv("FINERACT_SERVER_SSL_ENABLED", "true")
               .withEnv("FINERACT_SERVER_PORT", "8443")
               .withCopyFileToContainer(
-                  MountableFile.forHostPath(Path.of("target/savings-plugin-1.16.0-SNAPSHOT.jar")),
+                  MountableFile.forHostPath(
+                      Path.of("target/savings-plugin-1.16.0-SNAPSHOT.jar"), 0644),
                   "/app/plugins/savings-plugin.jar")
               .withCreateContainerCmdModifier(
                   cmd -> {

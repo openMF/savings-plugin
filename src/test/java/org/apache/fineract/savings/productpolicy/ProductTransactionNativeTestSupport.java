@@ -40,7 +40,9 @@ abstract class ProductTransactionNativeTestSupport {
     var image =
         new ImageFromDockerfile()
             .withFileFromClasspath("Dockerfile", "be06/Dockerfile")
-            .withFileFromClasspath("jib-classpath-file", "be06/jib-classpath-file");
+            .withFileFromTransferable(
+                "jib-classpath-file",
+                MountableFile.forClasspathResource("be06/jib-classpath-file", 0644));
     var names = new HashSet<String>();
     for (String entry : classpath.split(Pattern.quote(File.pathSeparator))) {
       Path jar = Path.of(entry);
@@ -49,7 +51,7 @@ abstract class ProductTransactionNativeTestSupport {
         throw new IllegalStateException("Invalid BE-06 runtime dependency: " + jar);
       // Different Maven groups can publish the same filename (for example JAXB). Keep both.
       while (!names.add(name)) name = "dependency-" + name;
-      image.withFileFromPath("libs/" + name, jar);
+      image.withFileFromPath("libs/" + name, jar, 0644);
     }
     Path plugin = Path.of("target/savings-plugin-1.16.0-SNAPSHOT.jar");
     if (!Files.isRegularFile(plugin) || Files.size(plugin) == 0)
@@ -97,7 +99,7 @@ abstract class ProductTransactionNativeTestSupport {
             .withEnv("TZ", "UTC")
             .withEnv("JAVA_TOOL_OPTIONS", "-Xmx2G")
             .withCopyFileToContainer(
-                MountableFile.forHostPath(plugin), "/app/plugins/savings-plugin.jar")
+                MountableFile.forHostPath(plugin, 0644), "/app/plugins/savings-plugin.jar")
             .withCreateContainerCmdModifier(
                 cmd -> {
                   cmd.withEntrypoint(
