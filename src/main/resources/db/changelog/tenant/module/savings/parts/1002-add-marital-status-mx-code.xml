@@ -3,37 +3,32 @@
                    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
                    xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.3.xsd">
 
-    
-    <changeSet author="fineract" id="ss-041-1">
-        
-        <!-- 1. CREAMOS EL CATÁLOGO EN M_CODE SI NO EXISTE -->
+    <changeSet author="fineract" id="ss-1002-1">
+        <!-- Precondition: Skip if Marital Status already has values -->
         <preConditions onFail="MARK_RAN">
             <sqlCheck expectedResult="0">
-                SELECT COUNT(*) FROM m_code WHERE code_name = 'Marital Status';
+                SELECT COUNT(*)
+                FROM m_code_value cv
+                JOIN m_code c ON cv.code_id = c.id
+                WHERE c.code_name = 'Marital Status';
             </sqlCheck>
         </preConditions>
         <sql>
-            INSERT INTO m_code (code_name, is_system_defined) VALUES ('Marital Status', false);
+            INSERT INTO m_code (code_name, is_system_defined)
+            SELECT 'Marital Status', false
+            WHERE NOT EXISTS (
+                SELECT 1 FROM m_code WHERE code_name = 'Marital Status'
+            );
+
+            INSERT INTO m_code_value (code_id, code_value, code_description, order_position, is_active)
+            VALUES
+                ((SELECT id FROM m_code WHERE code_name = 'Marital Status'), 'NO APLICA', 'NO APLICA', 0, true),
+                ((SELECT id FROM m_code WHERE code_name = 'Marital Status'), 'SOLTERO', 'SOLTERO', 1, true),
+                ((SELECT id FROM m_code WHERE code_name = 'Marital Status'), 'CASADO', 'CASADO', 2, true),
+                ((SELECT id FROM m_code WHERE code_name = 'Marital Status'), 'VIUDO', 'VIUDO', 3, true),
+                ((SELECT id FROM m_code WHERE code_name = 'Marital Status'), 'DIVORCIADO', 'DIVORCIADO', 4, true),
+                ((SELECT id FROM m_code WHERE code_name = 'Marital Status'), 'UNION LIBRE', 'UNION LIBRE', 5, true);
         </sql>
     </changeSet>
 
-    <changeSet author="fineract" id="ss-041-2">
-        <preConditions onFail="MARK_RAN">
-            <sqlCheck expectedResult="1">
-                SELECT COUNT(*) FROM m_code WHERE code_name = 'Marital Status';
-            </sqlCheck>
-        </preConditions>
-        
-        <!-- 2. INSERTAMOS LOS VALORES DEL CATÁLOGO -->
-        <sql>
-            INSERT INTO m_code_value (code_id, code_value, code_description, order_position, is_active)
-            VALUES
-            ((SELECT id FROM m_code WHERE code_name = 'Marital Status'), 'No Aplica', 'No Aplica', 0, true),
-            ((SELECT id FROM m_code WHERE code_name = 'Marital Status'), 'SOLTERO', 'SOLTERO', 1, true),
-            ((SELECT id FROM m_code WHERE code_name = 'Marital Status'), 'CASADO', 'CASADO', 2, true),
-            ((SELECT id FROM m_code WHERE code_name = 'Marital Status'), 'VIUDO', 'VIUDO', 3, true),
-            ((SELECT id FROM m_code WHERE code_name = 'Marital Status'), 'DIVORCIADO', 'DIVORCIADO', 4, true),
-            ((SELECT id FROM m_code WHERE code_name = 'Marital Status'), 'UNION LIBRE', 'UNION LIBRE', 5, true);
-        </sql>
-    </changeSet>
 </databaseChangeLog>

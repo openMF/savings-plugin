@@ -3,47 +3,42 @@
                    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
                    xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.3.xsd">
 
-    
-    <changeSet author="fineract" id="ss-049-1">
-        
-        <!-- 1. CREAMOS EL CATÁLOGO EN M_CODE SI NO EXISTE -->
+    <changeSet author="fineract" id="ss-1010-1">
+        <!-- Precondition: Skip if MONTOS MENSUALES already has values -->
         <preConditions onFail="MARK_RAN">
             <sqlCheck expectedResult="0">
-                SELECT COUNT(*) FROM m_code WHERE code_name = 'MONTOS MENSUALES';
+                SELECT COUNT(*)
+                FROM m_code_value cv
+                JOIN m_code c ON cv.code_id = c.id
+                WHERE c.code_name = 'MONTOS MENSUALES';
             </sqlCheck>
         </preConditions>
         <sql>
-            INSERT INTO m_code (code_name, is_system_defined) VALUES ('MONTOS MENSUALES', false);
+            INSERT INTO m_code (code_name, is_system_defined)
+            SELECT 'MONTOS MENSUALES', false
+            WHERE NOT EXISTS (
+                SELECT 1 FROM m_code WHERE code_name = 'MONTOS MENSUALES'
+            );
+
+            INSERT INTO m_code_value (code_id, code_value, code_description, order_position, is_active)
+            VALUES
+                ((SELECT id FROM m_code WHERE code_name = 'MONTOS MENSUALES'), 'DE 1 A 15,000 MN', 'DE 1 A 15,000 MN', 1, true),
+                ((SELECT id FROM m_code WHERE code_name = 'MONTOS MENSUALES'), 'DE 15,001 A 30,000 MN', 'DE 15,001 A 30,000 MN', 2, true),
+                ((SELECT id FROM m_code WHERE code_name = 'MONTOS MENSUALES'), 'DE 30,001 A 50,000 MN', 'DE 30,001 A 50,000 MN', 3, true),
+                ((SELECT id FROM m_code WHERE code_name = 'MONTOS MENSUALES'), 'DE 50,001 A 100,000 MN', 'DE 50,001 A 100,000 MN', 4, true),
+                ((SELECT id FROM m_code WHERE code_name = 'MONTOS MENSUALES'), 'DE 100,001 A 150,000 MN', 'DE 100,001 A 150,000 MN', 5, true),
+                ((SELECT id FROM m_code WHERE code_name = 'MONTOS MENSUALES'), 'DE 150,001 A 200,000 MN', 'DE 150,001 A 200,000 MN', 6, true),
+                ((SELECT id FROM m_code WHERE code_name = 'MONTOS MENSUALES'), 'DE 200,001 A 250,000 MN', 'DE 200,001 A 250,000 MN', 7, true),
+                ((SELECT id FROM m_code WHERE code_name = 'MONTOS MENSUALES'), 'DE 250,001 A 300,000 MN', 'DE 250,001 A 300,000 MN', 8, true),
+                ((SELECT id FROM m_code WHERE code_name = 'MONTOS MENSUALES'), 'DE 300,001 A 400,000 MN', 'DE 300,001 A 400,000 MN', 9, true),
+                ((SELECT id FROM m_code WHERE code_name = 'MONTOS MENSUALES'), 'DE 400,001 A 500,000 MN', 'DE 400,001 A 500,000 MN', 10, true),
+                ((SELECT id FROM m_code WHERE code_name = 'MONTOS MENSUALES'), 'DE 500,001 A 600,000 MN', 'DE 500,001 A 600,000 MN', 11, true),
+                ((SELECT id FROM m_code WHERE code_name = 'MONTOS MENSUALES'), 'DE 600,001 A 700,000 MN', 'DE 600,001 A 700,000 MN', 12, true),
+                ((SELECT id FROM m_code WHERE code_name = 'MONTOS MENSUALES'), 'DE 700,001 A 800,000 MN', 'DE 700,001 A 800,000 MN', 13, true),
+                ((SELECT id FROM m_code WHERE code_name = 'MONTOS MENSUALES'), 'DE 800,001 A 900,000 MN', 'DE 800,001 A 900,000 MN', 14, true),
+                ((SELECT id FROM m_code WHERE code_name = 'MONTOS MENSUALES'), 'DE 900,001 A 1,000,000 MN', 'DE 900,001 A 1,000,000 MN', 15, true),
+                ((SELECT id FROM m_code WHERE code_name = 'MONTOS MENSUALES'), 'SUPERIOR A 1,000,001 MN', 'SUPERIOR A 1,000,001 MN', 16, true);
         </sql>
     </changeSet>
 
-    <changeSet author="fineract" id="ss-049-2">
-        <preConditions onFail="MARK_RAN">
-            <sqlCheck expectedResult="1">
-                SELECT COUNT(*) FROM m_code WHERE code_name = 'MONTOS MENSUALES';
-            </sqlCheck>
-        </preConditions>
-        
-        <!-- 2. INSERTAMOS LOS VALORES DEL CATÁLOGO -->
-        <sql>
-            INSERT INTO m_code_value (code_id, code_value, code_description, order_position, is_active)
-            VALUES
-            ((SELECT id FROM m_code WHERE code_name = 'MONTOS MENSUALES'), 'DE 1 A 15,000 MN', 'DE 1 A 15,000 MN', 1, true),
-            ((SELECT id FROM m_code WHERE code_name = 'MONTOS MENSUALES'), 'DE 15,001 A 30,000 MN', 'DE 15,001 A 30,000 MN', 2, true),
-            ((SELECT id FROM m_code WHERE code_name = 'MONTOS MENSUALES'), 'DE 30,001 A 50,000 MN', 'DE 30,001 A 50,000 MN', 3, true),
-            ((SELECT id FROM m_code WHERE code_name = 'MONTOS MENSUALES'), 'DE 50,001 A 100,000 MN', 'DE 50,001 A 100,000 MN', 4, true),
-            ((SELECT id FROM m_code WHERE code_name = 'MONTOS MENSUALES'), 'DE 100,001 A 150,000 MN', 'DE 100,001 A 150,000 MN', 5, true),
-            ((SELECT id FROM m_code WHERE code_name = 'MONTOS MENSUALES'), 'DE 150,001 A 200,000 MN', 'DE 150,001 A 200,000 MN', 6, true),
-            ((SELECT id FROM m_code WHERE code_name = 'MONTOS MENSUALES'), 'DE 200,001 A 250,000 MN', 'DE 200,001 A 250,000 MN', 7, true),
-            ((SELECT id FROM m_code WHERE code_name = 'MONTOS MENSUALES'), 'DE 250,001 A 300,000 MN', 'DE 250,001 A 300,000 MN', 8, true),
-            ((SELECT id FROM m_code WHERE code_name = 'MONTOS MENSUALES'), 'DE 300,001 A 400,000 MN', 'DE 300,001 A 400,000 MN', 9, true),
-            ((SELECT id FROM m_code WHERE code_name = 'MONTOS MENSUALES'), 'DE 400,001 A 500,000 MN', 'DE 400,001 A 500,000 MN', 10, true),
-            ((SELECT id FROM m_code WHERE code_name = 'MONTOS MENSUALES'), 'DE 500,001 A 600,000 MN', 'DE 500,001 A 600,000 MN', 11, true),
-            ((SELECT id FROM m_code WHERE code_name = 'MONTOS MENSUALES'), 'DE 600,001 A 700,000 MN', 'DE 600,001 A 700,000 MN', 12, true),
-            ((SELECT id FROM m_code WHERE code_name = 'MONTOS MENSUALES'), 'DE 700,001 A 800,000 MN', 'DE 700,001 A 800,000 MN', 13, true),
-            ((SELECT id FROM m_code WHERE code_name = 'MONTOS MENSUALES'), 'DE 800,001 A 900,000 MN', 'DE 800,001 A 900,000 MN', 14, true),
-            ((SELECT id FROM m_code WHERE code_name = 'MONTOS MENSUALES'), 'DE 900,001 A 1,000,000 MN', 'DE 900,001 A 1,000,000 MN', 15, true),
-            ((SELECT id FROM m_code WHERE code_name = 'MONTOS MENSUALES'), 'SUPERIOR A 1,000,001 MN', 'SUPERIOR A 1,000,001 MN', 16, true);
-        </sql>
-    </changeSet>
 </databaseChangeLog>
