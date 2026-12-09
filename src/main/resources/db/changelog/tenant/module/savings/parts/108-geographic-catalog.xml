@@ -1,0 +1,79 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.3.xsd">
+  <changeSet author="fineract" id="ss-108-geographic-catalog">
+    <createTable tableName="m_geo_country">
+      <column name="id" type="CHAR(2)"><constraints nullable="false" primaryKey="true"/></column>
+      <column name="name" type="VARCHAR(40)"><constraints nullable="false"/></column>
+      <column name="catalog_revision" type="BIGINT" defaultValueNumeric="0"><constraints nullable="false"/></column>
+    </createTable>
+    <createTable tableName="m_geo_state">
+      <column name="id" type="CHAR(2)"><constraints nullable="false" primaryKey="true"/></column>
+      <column name="country_id" type="CHAR(2)"><constraints nullable="false" foreignKeyName="fk_geo_state_country" references="m_geo_country(id)"/></column>
+      <column name="name" type="VARCHAR(40)"><constraints nullable="false"/></column>
+      <column name="display_name" type="VARCHAR(40)"/>
+      <column name="state_code_value_id" type="INT"><constraints foreignKeyName="fk_geo_state_code" references="m_code_value(id)"/></column>
+    </createTable>
+    <createTable tableName="m_geo_municipality">
+      <column name="id" type="CHAR(5)"><constraints nullable="false" primaryKey="true"/></column>
+      <column name="state_id" type="CHAR(2)"><constraints nullable="false" foreignKeyName="fk_geo_municipality_state" references="m_geo_state(id)"/></column>
+      <column name="name" type="VARCHAR(60)"><constraints nullable="false"/></column>
+      <column name="display_name" type="VARCHAR(60)"/>
+      <column name="name_search" type="VARCHAR(120)"><constraints nullable="false"/></column>
+      <column name="representative_postal_code" type="CHAR(5)"/>
+    </createTable>
+    <createTable tableName="m_geo_city">
+      <column name="id" type="CHAR(8)"><constraints nullable="false" primaryKey="true"/></column>
+      <column name="municipality_id" type="CHAR(5)"><constraints nullable="false" foreignKeyName="fk_geo_city_municipality" references="m_geo_municipality(id)"/></column>
+      <column name="name" type="VARCHAR(60)"><constraints nullable="false"/></column>
+      <column name="display_name" type="VARCHAR(60)"/>
+    </createTable>
+    <createTable tableName="m_geo_settlement">
+      <column name="id" type="CHAR(12)"><constraints nullable="false" primaryKey="true"/></column>
+      <column name="city_id" type="CHAR(8)"><constraints nullable="false" foreignKeyName="fk_geo_settlement_city" references="m_geo_city(id)"/></column>
+      <column name="name" type="VARCHAR(80)"><constraints nullable="false"/></column>
+      <column name="display_name" type="VARCHAR(80)"/>
+      <column name="settlement_type" type="VARCHAR(30)"><constraints nullable="false"/></column>
+      <column name="postal_code" type="CHAR(5)"><constraints nullable="false"/></column>
+    </createTable>
+    <createTable tableName="m_geo_settlement_import">
+      <column name="id" type="CHAR(12)"><constraints nullable="false" primaryKey="true"/></column>
+      <column name="city_id" type="CHAR(8)"><constraints nullable="false" foreignKeyName="fk_geo_settlement_import_city" references="m_geo_city(id)"/></column>
+      <column name="name" type="VARCHAR(80)"><constraints nullable="false"/></column>
+      <column name="settlement_type" type="VARCHAR(30)"><constraints nullable="false"/></column>
+      <column name="postal_code" type="CHAR(5)"><constraints nullable="false"/></column>
+    </createTable>
+    <createIndex tableName="m_geo_state" indexName="idx_geo_state_country_id">
+      <column name="country_id"/>
+    </createIndex>
+    <createIndex tableName="m_geo_municipality" indexName="idx_geo_municipality_state_id">
+      <column name="state_id"/>
+      <column name="name_search"/>
+    </createIndex>
+    <createIndex tableName="m_geo_city" indexName="idx_geo_city_municipality_id">
+      <column name="municipality_id"/>
+    </createIndex>
+    <createIndex tableName="m_geo_settlement" indexName="idx_geo_settlement_postal_code">
+      <column name="postal_code"/>
+    </createIndex>
+    <createIndex tableName="m_geo_settlement" indexName="idx_geo_settlement_city_id">
+      <column name="city_id"/>
+      <column name="postal_code"/>
+    </createIndex>
+    <insert tableName="m_geo_country">
+      <column name="id" value="MX"/>
+      <column name="name" value="México"/>
+    </insert>
+  </changeSet>
+  <changeSet author="fineract" id="ss-108-geographic-catalog-permissions">
+    <sql>
+      INSERT INTO m_permission (grouping, code, entity_name, action_name, can_maker_checker)
+      SELECT 'portfolio', 'READ_GEOCATALOG', 'GEOCATALOG', 'READ', false
+      WHERE NOT EXISTS (SELECT 1 FROM m_permission WHERE code = 'READ_GEOCATALOG');
+      INSERT INTO m_permission (grouping, code, entity_name, action_name, can_maker_checker)
+      SELECT 'portfolio', 'IMPORT_GEOCATALOG', 'GEOCATALOG', 'IMPORT', false
+      WHERE NOT EXISTS (SELECT 1 FROM m_permission WHERE code = 'IMPORT_GEOCATALOG');
+    </sql>
+  </changeSet>
+</databaseChangeLog>

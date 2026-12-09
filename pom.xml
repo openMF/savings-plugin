@@ -50,7 +50,12 @@
       </dependencies>
     </dependencyManagement>
 
-    <dependencies>      
+    <dependencies>
+      <dependency>
+        <groupId>org.apache.commons</groupId>
+        <artifactId>commons-csv</artifactId>
+        <version>1.14.1</version>
+      </dependency>
       <!-- Native Fineract scheduler adapter; version managed by the existing Spring Boot BOM. -->
       <dependency>
         <groupId>org.springframework.batch</groupId>

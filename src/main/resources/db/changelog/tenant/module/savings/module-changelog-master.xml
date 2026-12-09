@@ -130,5 +130,6 @@
   <include file="parts/1015-add-immigration-status-code.xml" relativeToChangelogFile="true"/>
   <include file="parts/1016-add-country-code.xml" relativeToChangelogFile="true"/>
   <include file="parts/1017-add-giro-code.xml" relativeToChangelogFile="true"/>
+  <include file="parts/108-geographic-catalog.xml" relativeToChangelogFile="true"/>
 
 </databaseChangeLog>
