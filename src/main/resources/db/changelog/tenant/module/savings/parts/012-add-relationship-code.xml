@@ -1,31 +1,29 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
-
  Copyright since 2026 Mifos Initiative
- 
+
  <p>This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy
  of the MPL was not distributed with this file, You can obtain one at http://mozilla.org/MPL/2.0/.
-
 -->
 <databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
                    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
-                   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.3.xsd">        
-    <changeSet author="fineract" id="ss-012-1">      
+                   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.3.xsd">
+    <changeSet author="fineract" id="ss-012-1">
         <!-- Precondition: Skip if RELATIONSHIP already has values -->
         <preConditions onFail="MARK_RAN">
             <and>
                 <!-- Check that RELATIONSHIP code exists but has no values yet -->
                 <sqlCheck expectedResult="0">
-                    SELECT COUNT(*) 
-                    FROM m_code_value cv 
-                    JOIN m_code c ON cv.code_id = c.id 
+                    SELECT COUNT(*)
+                    FROM m_code_value cv
+                    JOIN m_code c ON cv.code_id = c.id
                     WHERE c.code_name = 'RELATIONSHIP';
-                </sqlCheck>            
-                <!-- Ensure the RELATIONSHIP code exists first -->            
+                </sqlCheck>
+                <!-- Ensure the RELATIONSHIP code exists first -->
                 <sqlCheck expectedResult="1">
                     SELECT COUNT(*) FROM m_code WHERE code_name = 'RELATIONSHIP';
                 </sqlCheck>
-            </and>    
+            </and>
         </preConditions>
         <!-- Get the code_id for RELATIONSHIP -->
         <sql>
@@ -43,7 +41,7 @@
                     ((SELECT id FROM m_code WHERE code_name = 'RELATIONSHIP'), 'CONCUBINA', 'CONCUBINA', 10, true),
                     ((SELECT id FROM m_code WHERE code_name = 'RELATIONSHIP'), 'CONCUBINARIO', 'CONCUBINARIO', 11, true),
                     ((SELECT id FROM m_code WHERE code_name = 'RELATIONSHIP'), 'TIO', 'TIO', 12, true),
-                    ((SELECT id FROM m_code WHERE code_name = 'RELATIONSHIP'), 'TÍA', 'TÍA', 13, true),
+                    ((SELECT id FROM m_code WHERE code_name = 'RELATIONSHIP'), 'TIA', 'TIA', 13, true),
                     ((SELECT id FROM m_code WHERE code_name = 'RELATIONSHIP'), 'SOBRINO', 'SOBRINO', 14, true),
                     ((SELECT id FROM m_code WHERE code_name = 'RELATIONSHIP'), 'SOBRINA', 'SOBRINA', 15, true),
                     ((SELECT id FROM m_code WHERE code_name = 'RELATIONSHIP'), 'PRIMO', 'PRIMO', 16, true),
@@ -52,7 +50,14 @@
                     ((SELECT id FROM m_code WHERE code_name = 'RELATIONSHIP'), 'COMADRE', 'COMADRE', 19, true),
                     ((SELECT id FROM m_code WHERE code_name = 'RELATIONSHIP'), 'AMIGO', 'AMIGO', 20, true),
                     ((SELECT id FROM m_code WHERE code_name = 'RELATIONSHIP'), 'AMIGA', 'AMIGA', 21, true),
-                    ((SELECT id FROM m_code WHERE code_name = 'RELATIONSHIP'), 'SUEGRO', 'SUEGRO', 22, true);
+                    ((SELECT id FROM m_code WHERE code_name = 'RELATIONSHIP'), 'SUEGRO', 'SUEGRO', 22, true),
+                    ((SELECT id FROM m_code WHERE code_name = 'RELATIONSHIP'), 'SUEGRA', 'SUEGRA', 23, true),
+                    ((SELECT id FROM m_code WHERE code_name = 'RELATIONSHIP'), 'CUNADO', 'CUNADO', 24, true),
+                    ((SELECT id FROM m_code WHERE code_name = 'RELATIONSHIP'), 'CUNADA', 'CUNADA', 25, true),
+                    ((SELECT id FROM m_code WHERE code_name = 'RELATIONSHIP'), 'NIETO', 'NIETO', 26, true),
+                    ((SELECT id FROM m_code WHERE code_name = 'RELATIONSHIP'), 'NIETA', 'NIETA', 27, true),
+                    ((SELECT id FROM m_code WHERE code_name = 'RELATIONSHIP'), 'YERNO', 'YERNO', 28, true),
+                    ((SELECT id FROM m_code WHERE code_name = 'RELATIONSHIP'), 'NUERA', 'NUERA', 29, true);
         </sql>
     </changeSet>
 
