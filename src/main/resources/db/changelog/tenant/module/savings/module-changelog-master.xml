@@ -132,5 +132,6 @@
   <include file="parts/1017-add-giro-code.xml" relativeToChangelogFile="true"/>
   <include file="parts/108-geographic-catalog.xml" relativeToChangelogFile="true"/>
   <include file="parts/109-credit-product-policy.xml" relativeToChangelogFile="true"/>
+  <include file="parts/110-credit-financing-preview.xml" relativeToChangelogFile="true"/>
 
 </databaseChangeLog>
