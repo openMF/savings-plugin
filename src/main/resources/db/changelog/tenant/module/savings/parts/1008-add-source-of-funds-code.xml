@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.3.xsd">
+
+    
+    <changeSet author="fineract" id="ss-047-1">
+        
+        <!-- 1. CREAMOS EL CATÁLOGO EN M_CODE SI NO EXISTE -->
+        <preConditions onFail="MARK_RAN">
+            <sqlCheck expectedResult="0">
+                SELECT COUNT(*) FROM m_code WHERE code_name = 'FUENTE DE RECURSOS';
+            </sqlCheck>
+        </preConditions>
+        <sql>
+            INSERT INTO m_code (code_name, is_system_defined) VALUES ('FUENTE DE RECURSOS', false);
+        </sql>
+    </changeSet>
+
+    <changeSet author="fineract" id="ss-047-2">
+        <preConditions onFail="MARK_RAN">
+            <sqlCheck expectedResult="1">
+                SELECT COUNT(*) FROM m_code WHERE code_name = 'FUENTE DE RECURSOS';
+            </sqlCheck>
+        </preConditions>
+        
+        <!-- 2. INSERTAMOS LOS VALORES DEL CATÁLOGO -->
+        <sql>
+            INSERT INTO m_code_value (code_id, code_value, code_description, order_position, is_active)
+            VALUES
+            ((SELECT id FROM m_code WHERE code_name = 'FUENTE DE RECURSOS'), 'SUELDOS Y SALARIOS', 'SUELDOS Y SALARIOS', 1, true),
+            ((SELECT id FROM m_code WHERE code_name = 'FUENTE DE RECURSOS'), 'ARRENDAMIENTOS', 'ARRENDAMIENTOS', 2, true),
+            ((SELECT id FROM m_code WHERE code_name = 'FUENTE DE RECURSOS'), 'PENSIÓN O JUBILACIÓN', 'PENSIÓN O JUBILACIÓN', 3, true),
+            ((SELECT id FROM m_code WHERE code_name = 'FUENTE DE RECURSOS'), 'HONORARIOS', 'HONORARIOS', 4, true),
+            ((SELECT id FROM m_code WHERE code_name = 'FUENTE DE RECURSOS'), 'NEGOCIO PROPIO', 'NEGOCIO PROPIO', 5, true),
+            ((SELECT id FROM m_code WHERE code_name = 'FUENTE DE RECURSOS'), 'INVERSIONES', 'INVERSIONES', 6, true),
+            ((SELECT id FROM m_code WHERE code_name = 'FUENTE DE RECURSOS'), 'FAMILIARES', 'FAMILIARES', 7, true),
+            ((SELECT id FROM m_code WHERE code_name = 'FUENTE DE RECURSOS'), 'UTILIDADES O DIVIDENDOS', 'UTILIDADES O DIVIDENDOS', 8, true),
+            ((SELECT id FROM m_code WHERE code_name = 'FUENTE DE RECURSOS'), 'OTROS', 'OTROS', 9, true);
+        </sql>
+    </changeSet>
+</databaseChangeLog>
