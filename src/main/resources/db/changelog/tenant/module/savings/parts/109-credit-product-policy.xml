@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.3.xsd">
+  <!-- WEB-1555 PR 01: unified CSAF / C.Simple / Auto credit product policy. Native m_product_loan rows are
+       referenced and locked by the service, never modified. No financial execution is introduced. -->
+  <changeSet author="fineract" id="ss-109-credit-product-policy">
+    <createTable tableName="m_credit_product_policy">
+      <column name="loan_product_id" type="BIGINT"><constraints primaryKey="true" nullable="false" referencedTableName="m_product_loan" referencedColumnNames="id" foreignKeyName="fk_cpp_loan_product"/></column>
+      <column name="revision" type="BIGINT"><constraints nullable="false"/></column>
+      <column name="status" type="VARCHAR(20)"><constraints nullable="false"/></column>
+      <column name="product_code" type="VARCHAR(30)"><constraints nullable="false"/></column>
+      <column name="policy_json" type="CLOB"><constraints nullable="false"/></column>
+      <column name="native_snapshot_json" type="CLOB"><constraints nullable="false"/></column>
+      <column name="created_by" type="BIGINT"><constraints nullable="false" referencedTableName="m_appuser" referencedColumnNames="id" foreignKeyName="fk_cpp_creator"/></column>
+      <column name="updated_by" type="BIGINT"><constraints nullable="false" referencedTableName="m_appuser" referencedColumnNames="id" foreignKeyName="fk_cpp_editor"/></column>
+      <column name="created_at" type="TIMESTAMP"><constraints nullable="false"/></column>
+      <column name="updated_at" type="TIMESTAMP"><constraints nullable="false"/></column>
+    </createTable>
+    <sql>ALTER TABLE m_credit_product_policy ADD CONSTRAINT ck_cpp_revision CHECK (revision &gt; 0);</sql>
+    <sql>ALTER TABLE m_credit_product_policy ADD CONSTRAINT ck_cpp_draft CHECK (status = 'DRAFT');</sql>
+    <createIndex tableName="m_credit_product_policy" indexName="idx_cpp_product_code"><column name="product_code"/></createIndex>
+
+    <createTable tableName="m_credit_product_policy_version">
+      <column name="id" type="BIGINT" autoIncrement="true"><constraints primaryKey="true" nullable="false"/></column>
+      <column name="loan_product_id" type="BIGINT"><constraints nullable="false" referencedTableName="m_credit_product_policy" referencedColumnNames="loan_product_id" foreignKeyName="fk_cppv_policy"/></column>
+      <column name="version" type="BIGINT"><constraints nullable="false"/></column>
+      <column name="draft_revision" type="BIGINT"><constraints nullable="false"/></column>
+      <column name="effective_from" type="DATE"><constraints nullable="false"/></column>
+      <column name="product_code" type="VARCHAR(30)"><constraints nullable="false"/></column>
+      <column name="policy_hash" type="VARCHAR(64)"><constraints nullable="false"/></column>
+      <column name="policy_json" type="CLOB"><constraints nullable="false"/></column>
+      <column name="native_snapshot_json" type="CLOB"><constraints nullable="false"/></column>
+      <column name="readiness_json" type="CLOB"><constraints nullable="false"/></column>
+      <column name="published_by" type="BIGINT"><constraints nullable="false" referencedTableName="m_appuser" referencedColumnNames="id" foreignKeyName="fk_cppv_publisher"/></column>
+      <column name="published_at_utc" type="TIMESTAMP"><constraints nullable="false"/></column>
+      <column name="business_date" type="DATE"><constraints nullable="false"/></column>
+    </createTable>
+    <addUniqueConstraint tableName="m_credit_product_policy_version" columnNames="loan_product_id,version" constraintName="uq_cppv_version"/>
+    <addUniqueConstraint tableName="m_credit_product_policy_version" columnNames="loan_product_id,effective_from" constraintName="uq_cppv_effective_from"/>
+    <addUniqueConstraint tableName="m_credit_product_policy_version" columnNames="loan_product_id,draft_revision" constraintName="uq_cppv_draft_revision"/>
+    <sql>ALTER TABLE m_credit_product_policy_version ADD CONSTRAINT ck_cppv_positive CHECK (version &gt; 0 AND draft_revision &gt; 0);</sql>
+
+    <createTable tableName="m_credit_product_policy_audit">
+      <column name="id" type="BIGINT" autoIncrement="true"><constraints primaryKey="true" nullable="false"/></column>
+      <column name="loan_product_id" type="BIGINT"><constraints nullable="false" referencedTableName="m_credit_product_policy" referencedColumnNames="loan_product_id" foreignKeyName="fk_cppa_policy"/></column>
+      <column name="operation" type="VARCHAR(20)"><constraints nullable="false"/></column>
+      <column name="previous_revision" type="BIGINT"><constraints nullable="false"/></column>
+      <column name="revision" type="BIGINT"><constraints nullable="false"/></column>
+      <column name="published_version" type="BIGINT"/>
+      <column name="effective_from" type="DATE"/>
+      <column name="actor_id" type="BIGINT"><constraints nullable="false" referencedTableName="m_appuser" referencedColumnNames="id" foreignKeyName="fk_cppa_actor"/></column>
+      <column name="recorded_at_utc" type="TIMESTAMP"><constraints nullable="false"/></column>
+      <column name="business_date" type="DATE"/>
+      <column name="changed_fields_json" type="CLOB"><constraints nullable="false"/></column>
+      <column name="previous_json" type="CLOB"/>
+      <column name="new_json" type="CLOB"><constraints nullable="false"/></column>
+      <column name="native_snapshot_json" type="CLOB"><constraints nullable="false"/></column>
+    </createTable>
+    <sql>ALTER TABLE m_credit_product_policy_audit ADD CONSTRAINT ck_cppa_operation CHECK ((operation='CREATE_DRAFT' AND previous_revision=0 AND revision=1 AND previous_json IS NULL AND published_version IS NULL) OR (operation='UPDATE_DRAFT' AND previous_revision&gt;0 AND revision=previous_revision+1 AND previous_json IS NOT NULL AND published_version IS NULL) OR (operation='PUBLISH' AND previous_revision&gt;0 AND revision=previous_revision AND published_version IS NOT NULL AND effective_from IS NOT NULL));</sql>
+    <createIndex tableName="m_credit_product_policy_audit" indexName="idx_cppa_product"><column name="loan_product_id"/><column name="id"/></createIndex>
+
+    <insert tableName="m_permission"><column name="grouping" value="portfolio"/><column name="code" value="READ_CREDIT_PRODUCT_POLICY"/><column name="entity_name" value="CREDIT_PRODUCT_POLICY"/><column name="action_name" value="READ"/><column name="can_maker_checker" valueBoolean="false"/></insert>
+    <insert tableName="m_permission"><column name="grouping" value="portfolio"/><column name="code" value="UPDATE_CREDIT_PRODUCT_POLICY"/><column name="entity_name" value="CREDIT_PRODUCT_POLICY"/><column name="action_name" value="UPDATE"/><column name="can_maker_checker" valueBoolean="false"/></insert>
+    <insert tableName="m_permission"><column name="grouping" value="portfolio"/><column name="code" value="PUBLISH_CREDIT_PRODUCT_POLICY"/><column name="entity_name" value="CREDIT_PRODUCT_POLICY"/><column name="action_name" value="PUBLISH"/><column name="can_maker_checker" valueBoolean="false"/></insert>
+  </changeSet>
+  <!-- Published versions and audit history are append-only, including for direct SQL writers. -->
+  <changeSet author="fineract" id="ss-109-credit-product-policy-immutable-pg" dbms="postgresql">
+    <sql splitStatements="false"><![CDATA[
+CREATE FUNCTION credit_product_policy_immutable() RETURNS trigger AS $$
+BEGIN
+  RAISE EXCEPTION 'Credit product policy versions and audit history are append-only';
+END;
+$$ LANGUAGE plpgsql;
+    ]]></sql>
+    <sql>CREATE TRIGGER trg_cppv_immutable BEFORE UPDATE OR DELETE ON m_credit_product_policy_version FOR EACH ROW EXECUTE FUNCTION credit_product_policy_immutable();</sql>
+    <sql>CREATE TRIGGER trg_cppa_immutable BEFORE UPDATE OR DELETE ON m_credit_product_policy_audit FOR EACH ROW EXECUTE FUNCTION credit_product_policy_immutable();</sql>
+  </changeSet>
+  <changeSet author="fineract" id="ss-109-credit-product-policy-immutable-mysql" dbms="mysql,mariadb">
+    <sql splitStatements="false">CREATE TRIGGER trg_cppv_no_update BEFORE UPDATE ON m_credit_product_policy_version FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Credit product policy versions are append-only'</sql>
+    <sql splitStatements="false">CREATE TRIGGER trg_cppv_no_delete BEFORE DELETE ON m_credit_product_policy_version FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Credit product policy versions are append-only'</sql>
+    <sql splitStatements="false">CREATE TRIGGER trg_cppa_no_update BEFORE UPDATE ON m_credit_product_policy_audit FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Credit product policy audit history is append-only'</sql>
+    <sql splitStatements="false">CREATE TRIGGER trg_cppa_no_delete BEFORE DELETE ON m_credit_product_policy_audit FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Credit product policy audit history is append-only'</sql>
+  </changeSet>
+</databaseChangeLog>

@@ -131,5 +131,6 @@
   <include file="parts/1016-add-country-code.xml" relativeToChangelogFile="true"/>
   <include file="parts/1017-add-giro-code.xml" relativeToChangelogFile="true"/>
   <include file="parts/108-geographic-catalog.xml" relativeToChangelogFile="true"/>
+  <include file="parts/109-credit-product-policy.xml" relativeToChangelogFile="true"/>
 
 </databaseChangeLog>
