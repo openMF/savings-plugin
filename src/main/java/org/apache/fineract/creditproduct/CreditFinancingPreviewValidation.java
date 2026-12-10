@@ -27,9 +27,14 @@ public class CreditFinancingPreviewValidation {
   private static final String CODE = "[A-Z0-9_]{1,40}";
 
   public Request parse(String json) {
-    var r =
+    return validate(
         CreditProductJson.parse(
-            json, Request.class, 20000, CreditFinancingPreviewValidation::invalid);
+            json, Request.class, 20000, CreditFinancingPreviewValidation::invalid));
+  }
+
+  /** Checks a request that was already parsed strictly, e.g. nested in an amortization request. */
+  public Request validate(Request r) {
+    if (r == null) throw invalid("request", "A financing request is required.");
     positive(r.loanProductId(), "loanProductId");
     positive(r.clientId(), "clientId");
     if (r.currencyCode() == null || !r.currencyCode().matches("[A-Z]{3}"))
