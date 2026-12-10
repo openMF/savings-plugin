@@ -39,9 +39,6 @@ public final class CreditAmortizationTerms {
     if (type != p.defaultAmortizationType() && !p.accountOverrides().amortizationTypeSelectable())
       throw invalid(
           "amortizationType", "The policy version does not allow selecting " + type + ".");
-    if (type == AmortizationType.PD)
-      throw invalid(
-          "amortizationType", "Decreasing payment (PD) quotation schedules are not available yet.");
 
     var rate = p.interestRate();
     if (rate.interestMethod() != InterestMethod.DECLINING_BALANCE)
@@ -114,6 +111,12 @@ public final class CreditAmortizationTerms {
           "Grace periods must be fewer than the " + repayments + " repayments.");
     // Without grace periods there is nothing to defer, whatever the policy grace mode is.
     GraceMode mode = periods == 0 ? GraceMode.NONE : grace.graceMode();
+    // Deferred grace interest is a PF treatment; PD keeps paying interest during grace.
+    if (type == AmortizationType.PD && mode == GraceMode.ZERO_PAYMENT)
+      throw invalid(
+          "policy.gracePolicies",
+          "Decreasing payment (PD) quotations support interest-only grace; the policy version"
+              + " defers PD grace interest.");
     var treatment =
         mode == GraceMode.ZERO_PAYMENT
             ? grace.deferredInterestTreatment()

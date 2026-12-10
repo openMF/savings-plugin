@@ -91,8 +91,34 @@ class CreditAmortizationTermsTest {
   }
 
   @Test
-  void decreasingPaymentsAreNotQuotedByThisVersion() {
-    assertEquals("amortizationType", rejected(Map.of("amortizationType", "PD")));
+  void decreasingPaymentsUseThePdGracePolicy() {
+    var t =
+        CreditAmortizationTerms.resolve(
+            request(Map.of("amortizationType", "PD")), REFERENCE, TODAY);
+    assertEquals(AmortizationType.PD, t.amortizationType());
+    assertEquals(GraceMode.INTEREST_ONLY, t.graceMode());
+    assertEquals(12, t.principalGracePeriods());
+    assertEquals(DeferredInterestTreatment.NOT_APPLICABLE, t.deferredInterestTreatment());
+    assertEquals(
+        "graceMode", rejected(changes("amortizationType", "PD", "graceMode", "ZERO_PAYMENT")));
+    assertEquals(
+        "deferredInterestTreatment",
+        rejected(changes("amortizationType", "PD", "deferredInterestTreatment", "CAPITALIZE")));
+  }
+
+  @Test
+  void decreasingPaymentsNeverDeferGraceInterest() {
+    var deferring =
+        policy(
+            Map.of(
+                "gracePolicies[1].graceMode", "ZERO_PAYMENT",
+                "gracePolicies[1].interestPaymentGracePeriods", 12,
+                "gracePolicies[1].deferredInterestTreatment", "COLLECT_AT_FIRST_INSTALLMENT"));
+    assertEquals(
+        "policy.gracePolicies", rejected(request(Map.of("amortizationType", "PD")), deferring));
+    assertEquals(
+        AmortizationType.PF,
+        CreditAmortizationTerms.resolve(request(Map.of()), deferring, TODAY).amortizationType());
   }
 
   @Test

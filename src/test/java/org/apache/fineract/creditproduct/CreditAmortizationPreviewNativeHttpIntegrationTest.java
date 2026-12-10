@@ -205,7 +205,7 @@ class CreditAmortizationPreviewNativeHttpIntegrationTest extends CreditQuotation
             .getString("errors[0].parameterName"));
     for (Object[] invalid :
         List.of(
-            new Object[] {"amortizationType", "PD"},
+            new Object[] {"amortizationType", "PX"},
             new Object[] {"deferredInterestTreatment", "CAPITALIZE"},
             new Object[] {"principalGracePeriods", 6},
             new Object[] {"annualInterestRate", 40},
