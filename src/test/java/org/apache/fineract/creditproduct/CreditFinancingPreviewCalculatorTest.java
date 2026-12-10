@@ -585,11 +585,12 @@ class CreditFinancingPreviewCalculatorTest {
     assertEquals(money("21500.00"), p.amounts().customerPaidDeductions());
     assertTrue(
         codes(p, BlockerType.EXECUTION)
-            .containsAll(
-                List.of(
-                    "ANNUAL_FEE_FUTURE_YEARS_NOT_PREVIEWED:LIFE_INSURANCE",
-                    "CHARGE_VAT_NOT_PREVIEWED:ORIGINATION_COMMISSION")));
-    assertEquals(money("51750.00"), p.amounts().financedCharges());
+            .contains("ANNUAL_FEE_FUTURE_YEARS_NOT_PREVIEWED:LIFE_INSURANCE"));
+    assertTrue(
+        codes(p, BlockerType.EVIDENCE)
+            .contains("FEE_VAT_AMOUNT_MODE_UNAVAILABLE:ORIGINATION_COMMISSION"));
+    assertNull(p.amounts().financedCharges());
+    assertFalse(p.complete());
     assertEquals(
         "fees",
         rejected(

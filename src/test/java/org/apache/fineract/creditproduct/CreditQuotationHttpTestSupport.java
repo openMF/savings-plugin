@@ -157,6 +157,10 @@ abstract class CreditQuotationHttpTestSupport extends SavingsIntegrationTestBase
   }
 
   long charge(String name, double amount, int calculation) {
+    return charge(name, amount, calculation, null);
+  }
+
+  long charge(String name, double amount, int calculation, Long taxGroupId) {
     var charge =
         map(
             "name",
@@ -179,6 +183,7 @@ abstract class CreditQuotationHttpTestSupport extends SavingsIntegrationTestBase
             false,
             "locale",
             "en");
+    if (taxGroupId != null) charge.put("taxGroupId", taxGroupId);
     return post("/v1/charges", charge);
   }
 

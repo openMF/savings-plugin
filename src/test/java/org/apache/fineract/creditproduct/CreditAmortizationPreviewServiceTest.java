@@ -98,6 +98,7 @@ class CreditAmortizationPreviewServiceTest {
     var current = CreditAmortizationPreviewFixtures.with(context, "taxGroup", taxGroup);
     when(nativeAccess.product(7)).thenReturn(context.product());
     when(nativeAccess.context(any(), any(), any())).thenReturn(current);
+    org.mockito.Mockito.lenient().when(nativeAccess.taxGroup(eq(31L), any())).thenReturn(taxGroup);
     when(versions.effective(7, DATE)).thenReturn(version(policy, context, number));
   }
 
@@ -395,6 +396,20 @@ class CreditAmortizationPreviewServiceTest {
     assertFalse(quotation.satisfied());
     assertEquals(List.of("INTEREST_VAT_RATE_UNAVAILABLE"), quotation.reasons());
     verifyNoInteractions(nativeSchedule);
+  }
+
+  @Test
+  void pdUsesDatedInterestRatesAndPfBlocksAnUnapprovedVariableVatAnnuity() {
+    ready();
+    when(nativeSchedule.calculate(any())).thenReturn(new NativeSchedule(null, "unavailable"));
+    when(nativeAccess.taxGroup(31L, DATE.plusMonths(2)))
+        .thenReturn(new NativeTaxGroup(31, "IVA", new BigDecimal("8"), 1));
+    var p = service.preview(json(Map.of("amortizationType", "PD")));
+    assertEquals(new BigDecimal("2538.00"), p.schedule().periods().get(0).interestVat());
+    assertEquals(new BigDecimal("1269.00"), p.schedule().periods().get(1).interestVat());
+    var pf = service.preview(json(Map.of()));
+    assertFalse(pf.complete());
+    assertNotNull(blocker(pf, "PF_VARIABLE_INTEREST_VAT_UNVERIFIED"));
   }
 
   @Test
