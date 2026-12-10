@@ -9,9 +9,13 @@ package org.apache.fineract.creditproduct;
 import static org.apache.fineract.creditproduct.CreditFinancingPreviewData.*;
 import static org.apache.fineract.creditproduct.CreditFinancingPreviewValidation.invalid;
 
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
+import org.apache.fineract.creditproduct.CreditProductPolicyData.NativeContext;
+import org.apache.fineract.creditproduct.CreditProductPolicyData.NativeLoanProduct;
+import org.apache.fineract.creditproduct.CreditProductPolicyData.Version;
 import org.apache.fineract.infrastructure.core.service.ThreadLocalContextUtil;
 import org.apache.fineract.infrastructure.security.service.PlatformSecurityContext;
 import org.apache.fineract.organisation.monetary.domain.MoneyHelper;
@@ -49,7 +53,14 @@ public class CreditFinancingPreviewService {
   public Preview preview(String json) {
     var actor = authorize();
     var request = validation.parse(json);
-    var today = ThreadLocalContextUtil.getBusinessDate();
+    return evaluate(request, actor, ThreadLocalContextUtil.getBusinessDate()).preview();
+  }
+
+  /**
+   * The financing calculation shared with the amortization preview, together with the version and
+   * native configuration it used. Callers authorize the actor and validate the request first.
+   */
+  public Evaluation evaluate(Request request, AppUser actor, LocalDate today) {
     access.visibleClient(request.clientId(), actor.getOffice().getHierarchy());
     var product = nativeAccess.product(request.loanProductId());
     var version = versions.effective(request.loanProductId(), today);
@@ -115,18 +126,24 @@ public class CreditFinancingPreviewService {
       }
     }
 
-    return CreditFinancingPreviewCalculator.calculate(
-        new CreditFinancingPreviewCalculator.Inputs(
-            request,
-            version,
-            product,
-            context.charges(),
-            renewal,
-            collateral,
-            changed,
-            today,
-            MoneyHelper.getRoundingMode()));
+    var preview =
+        CreditFinancingPreviewCalculator.calculate(
+            new CreditFinancingPreviewCalculator.Inputs(
+                request,
+                version,
+                product,
+                context.charges(),
+                renewal,
+                collateral,
+                changed,
+                today,
+                MoneyHelper.getRoundingMode()));
+    return new Evaluation(preview, version, product, context);
   }
+
+  /** A financing preview with the published version and current native context behind it. */
+  public record Evaluation(
+      Preview preview, Version version, NativeLoanProduct product, NativeContext context) {}
 
   AppUser authorize() {
     var actor = security.authenticatedUser();

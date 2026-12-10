@@ -1,0 +1,305 @@
+/**
+ * Copyright since 2026 Mifos Initiative
+ *
+ * <p>This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy
+ * of the MPL was not distributed with this file, You can obtain one at http://mozilla.org/MPL/2.0/.
+ */
+package org.apache.fineract.creditproduct;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+import io.restassured.path.json.JsonPath;
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import org.junit.jupiter.api.Test;
+
+/**
+ * Pinned Fineract runtime with the packaged plugin. The schedule is quoted from the real financing
+ * preview and, when native Fineract can express it, compared with the native schedule calculation
+ * for the same terms. Nothing may be written: no loan, schedule, transaction or journal entry.
+ */
+class CreditAmortizationPreviewNativeHttpIntegrationTest extends CreditQuotationHttpTestSupport {
+  static final String SCHEDULE = "/v1/credit-quotations/amortization-preview";
+  static final String FINANCING = "/v1/credit-quotations/financing-preview";
+  static final Map<String, Object> YEARLY_RATE =
+      Map.of(
+          "interestRateFrequencyType", 3,
+          "interestRatePerPeriod", 20,
+          "minInterestRatePerPeriod", 12,
+          "maxInterestRatePerPeriod", 36);
+  static final Map<String, Object> NATIVE_GRACE =
+      Map.of(
+          "vat.applyToInterest",
+          false,
+          "vat.applyToFees",
+          true,
+          "gracePolicies[0].graceMode",
+          "INTEREST_ONLY",
+          "gracePolicies[0].interestPaymentGracePeriods",
+          0,
+          "gracePolicies[0].deferredInterestTreatment",
+          "NOT_APPLICABLE");
+
+  record Quotation(long product, long client, long taxGroup, LocalDate today) {
+    Map<String, Object> financing() {
+      return map(
+          "loanProductId",
+          product,
+          "clientId",
+          client,
+          "currencyCode",
+          "MXN",
+          "quotationAmount",
+          1000000,
+          "downPaymentPercentage",
+          10);
+    }
+
+    Map<String, Object> schedule(Object... changes) {
+      var request = map("financing", financing(), "amortizationType", "PF");
+      request.putAll(map(changes));
+      return request;
+    }
+  }
+
+  long group, renewal, tcg;
+
+  /**
+   * A native product, a published policy for it and an active client. The tax group, renewal
+   * product and liquid-collateral product are shared by the quotations of one test.
+   */
+  Quotation quotation(String name, Map<String, ?> product, Map<String, ?> policy) {
+    if (group == 0) {
+      enableMxn();
+      group = taxGroup();
+      renewal = loanProduct("Renewal", List.of(), false);
+      tcg = savingsProduct();
+    }
+    long commission = charge("Comision " + name, 5.75, 2);
+    long insurance = charge("Seguro " + name, 21500, 1);
+    long id = loanProduct(name, List.of(commission), true, product);
+    var ids = new CreditProductPolicyFixtures.Ids(renewal, commission, insurance, group, tcg);
+    call("PUT", POLICIES + "/" + id, CreditProductPolicyFixtures.request(0, ids, policy), 200);
+    LocalDate today = publishOnBusinessDate(id);
+    long client =
+        post(
+            "/v1/clients",
+            dated(
+                "officeId",
+                1,
+                "legalFormId",
+                1,
+                "firstname",
+                "Synthetic",
+                "lastname",
+                name + " " + suffix,
+                "active",
+                true,
+                "activationDate",
+                today.toString()));
+    return new Quotation(id, client, group, today);
+  }
+
+  String loanProductRows() {
+    return querySingleValueInDefaultTenant(
+        "SELECT md5(string_agg(row_to_json(p)::text, '|' ORDER BY p.id)) FROM m_product_loan p");
+  }
+
+  static String comparison(JsonPath p) {
+    return p.getString("nativeComparison.status")
+        + " "
+        + p.getList("nativeComparison.reasons")
+        + " "
+        + p.getInt("nativeComparison.differenceCount")
+        + " "
+        + p.getList("nativeComparison.differences");
+  }
+
+  @Test
+  void referencePfScheduleIsQuotedOnTheFinancedPrincipalAndWritesNothing() {
+    assertEquals(
+        "CALCULATE_CREDIT_AMORTIZATION_PREVIEW",
+        querySingleValueInDefaultTenant(
+            "SELECT string_agg(code, ',') FROM m_permission WHERE entity_name="
+                + "'CREDIT_AMORTIZATION_PREVIEW' AND grouping='portfolio' AND"
+                + " can_maker_checker=false"));
+    var q = quotation("Fixed", Map.of(), Map.of());
+    String quoter =
+        user("CALCULATE_CREDIT_AMORTIZATION_PREVIEW", "CALCULATE_CREDIT_FINANCING_PREVIEW");
+    String scheduleOnly = user("CALCULATE_CREDIT_AMORTIZATION_PREVIEW");
+    String financingOnly = user("CALCULATE_CREDIT_FINANCING_PREVIEW");
+    long legacy = loanProduct("Legacy", List.of(), false);
+    String before = writes() + loanProductRows();
+
+    var p = decimals(call(quoter, "POST", SCHEDULE, q.schedule(), 200));
+    var financing = decimals(call(quoter, "POST", FINANCING, q.financing(), 200));
+    assertEquals(financing.getString("previewHash"), p.getString("financing.previewHash"));
+    assertAmount("951750", financing.get("amounts.totalFinancedPrincipal"));
+    assertAmount("951750", p.get("schedule.financedPrincipal"));
+    assertEquals(1, p.getInt("policy.version"));
+    assertEquals(q.today().toString(), p.getString("businessDate"));
+    assertEquals(60, p.getList("schedule.periods").size());
+    assertEquals("APPLIED", p.getString("schedule.interestVat.status"));
+    assertAmount("16", p.get("schedule.interestVat.rate"));
+    assertEquals("NATIVE_TAX_GROUP:" + q.taxGroup(), p.getString("schedule.interestVat.source"));
+    assertEquals("PRINCIPAL_INTEREST_AND_VAT", p.getString("schedule.installmentBasis"));
+    // 12 ZERO_PAYMENT grace periods on 951,750.00: 15,862.50 accrued per period.
+    assertAmount("0", p.get("schedule.periods[11].totalPayment"));
+    assertAmount("190350", p.get("schedule.periods[11].deferredInterestBalance"));
+    assertAmount("190350", p.get("schedule.totals.deferredInterest"));
+    assertAmount("951750", p.get("schedule.totals.principal"));
+    assertAmount("0", p.get("schedule.totals.finalOutstandingPrincipal"));
+    assertAmount("0", p.get("schedule.totals.finalDeferredInterestBalance"));
+    for (int k = 12; k < 59; k++)
+      assertAmount(
+          p.get("schedule.fixedInstallment").toString(),
+          p.get("schedule.periods[" + k + "].totalPayment"));
+    assertEquals("NOT_EQUIVALENT", p.getString("nativeComparison.status"), () -> comparison(p));
+    assertEquals(
+        List.of("PF_LEVEL_INSTALLMENT_INCLUDES_VAT", "DEFERRED_INTEREST_DISTRIBUTION_NOT_NATIVE"),
+        p.getList("nativeComparison.reasons"));
+    assertEquals(
+        List.of(true, false, false),
+        p.getList("capabilities.satisfied"),
+        () -> p.getList("capabilities").toString());
+    assertEquals(
+        List.of("QUOTATION_SUPPORTED", "NATIVE_SCHEDULE_VERIFIED", "FINANCIAL_EXECUTION_SUPPORTED"),
+        p.getList("capabilities.capability"));
+    List<String> blockers = p.getList("blockers.code");
+    assertTrue(blockers.contains("NATIVE_SCHEDULE_NOT_EQUIVALENT"), blockers::toString);
+    assertTrue(blockers.contains("SIMULATOR_PARITY_NOT_APPROVED"), blockers::toString);
+    assertTrue(
+        p.getList("financing.blockers.code").contains("PF_PD_SCHEDULE_PARITY_NOT_IMPLEMENTED"));
+    assertEquals(
+        p.getString("previewHash"),
+        decimals(call(quoter, "POST", SCHEDULE, q.schedule(), 200)).getString("previewHash"));
+
+    // The client's financing must still be current; stale or changed inputs are refused.
+    call(
+        quoter,
+        "POST",
+        SCHEDULE,
+        q.schedule("financingPreviewHash", financing.getString("previewHash")),
+        200);
+    var changed =
+        call(quoter, "POST", SCHEDULE, q.schedule("financingPreviewHash", "0".repeat(64)), 409)
+            .jsonPath();
+    assertEquals(
+        financing.getString("previewHash"), changed.getString("currentFinancingPreviewHash"));
+    var staleFinancing = new HashMap<>(q.financing());
+    staleFinancing.put("policyVersion", 2);
+    assertEquals(
+        1,
+        call(quoter, "POST", SCHEDULE, q.schedule("financing", staleFinancing), 409)
+            .jsonPath()
+            .getInt("effectivePolicyVersion"));
+    var otherCurrency = new HashMap<>(q.financing());
+    otherCurrency.put("currencyCode", "USD");
+    assertEquals(
+        "financing.currencyCode",
+        call(quoter, "POST", SCHEDULE, q.schedule("financing", otherCurrency), 400)
+            .jsonPath()
+            .getString("errors[0].parameterName"));
+    for (Object[] invalid :
+        List.of(
+            new Object[] {"amortizationType", "PD"},
+            new Object[] {"deferredInterestTreatment", "CAPITALIZE"},
+            new Object[] {"principalGracePeriods", 6},
+            new Object[] {"annualInterestRate", 40},
+            new Object[] {"fixedInstallment", 1}))
+      assertEquals(
+          invalid[0],
+          call(quoter, "POST", SCHEDULE, q.schedule(invalid), 400)
+              .jsonPath()
+              .getString("errors[0].parameterName"));
+    var unknownClient = new HashMap<>(q.financing());
+    unknownClient.put("clientId", q.client() + 100000);
+    call(quoter, "POST", SCHEDULE, q.schedule("financing", unknownClient), 404);
+    var noPolicy = new HashMap<>(q.financing());
+    noPolicy.put("loanProductId", legacy);
+    call(quoter, "POST", SCHEDULE, q.schedule("financing", noPolicy), 404);
+
+    call(scheduleOnly, "POST", SCHEDULE, q.schedule(), 403);
+    call(financingOnly, "POST", SCHEDULE, q.schedule(), 403);
+    call(null, "POST", SCHEDULE, q.schedule(), 401);
+    // The financing preview and the read-only credit-application workflow are untouched.
+    call(financingOnly, "POST", FINANCING, q.financing(), 200);
+    call("GET", "/v2/credit-applications", null, 200);
+
+    assertEquals(before, writes() + loanProductRows());
+  }
+
+  @Test
+  void nativelyExpressibleSchedulesAreComparedWithTheNativeCalculation() {
+    var yearly = quotation("Yearly", YEARLY_RATE, NATIVE_GRACE);
+    var monthly = quotation("Monthly", Map.of(), NATIVE_GRACE);
+    var collect =
+        quotation(
+            "Collect",
+            YEARLY_RATE,
+            Map.of(
+                "vat.applyToInterest", false,
+                "vat.applyToFees", true,
+                "gracePolicies[0].deferredInterestTreatment", "COLLECT_AT_FIRST_INSTALLMENT"));
+    var waive =
+        quotation(
+            "Waive",
+            YEARLY_RATE,
+            Map.of(
+                "vat.applyToInterest", false,
+                "vat.applyToFees", true,
+                "gracePolicies[0].deferredInterestTreatment", "WAIVE"));
+    String before = writes() + loanProductRows();
+
+    var p = decimals(call("POST", SCHEDULE, yearly.schedule(), 200));
+    assertEquals("NOT_APPLICABLE", p.getString("schedule.interestVat.status"));
+    assertEquals("PRINCIPAL_AND_INTEREST", p.getString("schedule.installmentBasis"));
+    assertAmount("15862.5", p.get("schedule.periods[0].interest"));
+    assertAmount("0", p.get("schedule.periods[0].principal"));
+    assertEquals("MATCHED", p.getString("nativeComparison.status"), () -> comparison(p));
+    assertEquals(60, p.getInt("nativeComparison.comparedPeriods"));
+    assertEquals(List.of(), p.getList("nativeComparison.reasons"));
+    assertEquals(List.of(true, true, false), p.getList("capabilities.satisfied"));
+    assertTrue(
+        p.getList("capabilities[2].reasons")
+            .contains("QUOTATION_PREVIEW_DOES_NOT_AUTHORIZE_ORIGINATION"));
+
+    // A monthly native rate holds 20/12 only to six decimals, so native interest drifts by cents.
+    var m = decimals(call("POST", SCHEDULE, monthly.schedule(), 200));
+    assertEquals("MISMATCHED", m.getString("nativeComparison.status"), () -> comparison(m));
+    assertEquals(
+        List.of("NATIVE_RATE_PER_PERIOD_ROUNDED:1.666667"), m.getList("nativeComparison.reasons"));
+    List<Map<String, String>> drift = m.getList("nativeComparison.differences");
+    assertFalse(drift.isEmpty());
+    for (var d : drift) {
+      assertTrue(List.of("principal", "interest").contains(d.get("field")), d::toString);
+      assertTrue(
+          new BigDecimal(d.get("quoted"))
+                  .subtract(new BigDecimal(d.get("nativeValue")))
+                  .abs()
+                  .compareTo(new BigDecimal("0.01"))
+              <= 0,
+          d::toString);
+    }
+    assertFalse(m.getBoolean("capabilities[1].satisfied"));
+    assertTrue(m.getList("blockers.code").contains("NATIVE_SCHEDULE_MISMATCH"));
+
+    // Native folds collected grace interest into the first EMI; PF adds it on top.
+    var c = decimals(call("POST", SCHEDULE, collect.schedule(), 200));
+    assertEquals("NOT_EQUIVALENT", c.getString("nativeComparison.status"), () -> comparison(c));
+    assertEquals(
+        List.of("PF_DEFERRED_INTEREST_OUTSIDE_NATIVE_EMI"), c.getList("nativeComparison.reasons"));
+    assertAmount("190350", c.get("schedule.periods[12].deferredInterest"));
+
+    // Waived grace interest is native interest-free grace.
+    var w = decimals(call("POST", SCHEDULE, waive.schedule(), 200));
+    assertEquals("MATCHED", w.getString("nativeComparison.status"), () -> comparison(w));
+    assertAmount("190350", w.get("schedule.totals.waivedInterest"));
+    assertEquals(List.of(true, true, false), w.getList("capabilities.satisfied"));
+
+    assertEquals(before, writes() + loanProductRows());
+  }
+}
