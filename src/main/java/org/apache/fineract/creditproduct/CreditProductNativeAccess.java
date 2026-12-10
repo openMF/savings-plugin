@@ -182,16 +182,24 @@ public class CreditProductNativeAccess {
     return charge;
   }
 
-  private NativeTaxGroup taxGroup(long taxGroupId, LocalDate asOf) {
+  NativeTaxGroup taxGroup(long taxGroupId, LocalDate asOf) {
     var names =
         jdbc.queryForList("SELECT name FROM m_tax_group WHERE id=?", String.class, taxGroupId);
     if (names.isEmpty()) throw invalid("vat.taxGroupId", "Native tax group was not found.");
     var totals =
         jdbc.queryForMap(
-            "SELECT COALESCE(SUM(c.percentage),0) AS percentage,COUNT(c.id) AS components"
+            "SELECT COALESCE(SUM(r.rate),0) AS percentage,"
+                + " CASE WHEN COUNT(r.rate)=COUNT(*) THEN COUNT(r.rate) ELSE 0 END AS components"
+                + " FROM (SELECT CASE WHEN c.start_date IS NULL OR c.start_date<?"
+                + " THEN c.percentage ELSE (SELECT h.percentage FROM m_tax_component_history h"
+                + " WHERE h.tax_component_id=c.id AND h.start_date<? AND h.end_date>=?"
+                + " ORDER BY h.start_date DESC,h.id DESC LIMIT 1) END AS rate"
                 + " FROM m_tax_group_mappings m JOIN m_tax_component c ON c.id=m.tax_component_id"
-                + " WHERE m.tax_group_id=? AND (m.start_date IS NULL OR m.start_date<=?)"
-                + " AND (m.end_date IS NULL OR m.end_date>=?)",
+                + " WHERE m.tax_group_id=? AND (m.start_date IS NULL OR m.start_date<?)"
+                + " AND (m.end_date IS NULL OR m.end_date>=?)) r",
+            Date.valueOf(asOf),
+            Date.valueOf(asOf),
+            Date.valueOf(asOf),
             taxGroupId,
             Date.valueOf(asOf),
             Date.valueOf(asOf));

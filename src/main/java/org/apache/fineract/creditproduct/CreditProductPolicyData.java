@@ -153,6 +153,11 @@ public final class CreditProductPolicyData {
     PAID_SEPARATELY
   }
 
+  public enum VatAmountMode {
+    TAX_INCLUSIVE,
+    TAX_EXCLUSIVE
+  }
+
   public enum FeeRecurrence {
     ONE_TIME,
     ANNUAL
@@ -242,7 +247,29 @@ public final class CreditProductPolicyData {
       FeeTreatment defaultTreatment,
       List<FeeTreatment> allowedTreatments,
       AnnualFeeFinancing annualFinancing,
-      Boolean vatApplicable) {}
+      Boolean vatApplicable,
+      VatAmountMode vatAmountMode) {
+    public FeePolicy(
+        String code,
+        FeeCategory category,
+        Long chargeId,
+        FeeRecurrence recurrence,
+        FeeTreatment defaultTreatment,
+        List<FeeTreatment> allowedTreatments,
+        AnnualFeeFinancing annualFinancing,
+        Boolean vatApplicable) {
+      this(
+          code,
+          category,
+          chargeId,
+          recurrence,
+          defaultTreatment,
+          allowedTreatments,
+          annualFinancing,
+          vatApplicable,
+          null);
+    }
+  }
 
   /** References a native tax group (m_tax_group) whose components carry the VAT rate. */
   public record VatPolicy(Long taxGroupId, Boolean applyToInterest, Boolean applyToFees) {}

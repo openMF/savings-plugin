@@ -20,6 +20,7 @@ import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.function.Supplier;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
@@ -56,10 +57,13 @@ public class CreditAmortizationPreviewApiResource {
                       schema =
                           @Schema(implementation = CreditAmortizationPreviewData.Request.class)))
           String json) {
+    return quotationResponse(() -> service.preview(json));
+  }
+
+  static Response quotationResponse(Supplier<?> quotation) {
     try {
       // Explicit codec preserves monetary notation regardless of the deployment JSON provider.
-      return Response.ok(
-              CreditProductJson.JSON.toJson(service.preview(json)), MediaType.APPLICATION_JSON)
+      return Response.ok(CreditProductJson.JSON.toJson(quotation.get()), MediaType.APPLICATION_JSON)
           .build();
     } catch (CreditFinancingPreviewService.PolicyVersionChanged e) {
       var body =
@@ -80,7 +84,7 @@ public class CreditAmortizationPreviewApiResource {
     }
   }
 
-  private static LinkedHashMap<String, Object> conflict(
+  static LinkedHashMap<String, Object> conflict(
       String developerMessage, String userMessage, String code) {
     var body = new LinkedHashMap<String, Object>();
     body.put("developerMessage", developerMessage);
@@ -91,7 +95,7 @@ public class CreditAmortizationPreviewApiResource {
     return body;
   }
 
-  private static Response conflict(LinkedHashMap<String, Object> body) {
+  static Response conflict(LinkedHashMap<String, Object> body) {
     return Response.status(Response.Status.CONFLICT)
         .type(MediaType.APPLICATION_JSON)
         .entity(CreditProductJson.JSON.toJson(body))

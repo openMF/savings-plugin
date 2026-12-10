@@ -11,10 +11,12 @@ import static org.apache.fineract.creditproduct.CreditFinancingPreviewValidation
 
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Optional;
 import lombok.RequiredArgsConstructor;
-import org.apache.fineract.creditproduct.CreditProductPolicyData.NativeContext;
 import org.apache.fineract.creditproduct.CreditProductPolicyData.NativeLoanProduct;
+import org.apache.fineract.creditproduct.CreditProductPolicyData.NativeTaxGroup;
 import org.apache.fineract.creditproduct.CreditProductPolicyData.Version;
 import org.apache.fineract.infrastructure.core.service.ThreadLocalContextUtil;
 import org.apache.fineract.infrastructure.security.service.PlatformSecurityContext;
@@ -126,24 +128,44 @@ public class CreditFinancingPreviewService {
       }
     }
 
-    var preview =
-        CreditFinancingPreviewCalculator.calculate(
-            new CreditFinancingPreviewCalculator.Inputs(
-                request,
-                version,
-                product,
-                context.charges(),
-                renewal,
-                collateral,
-                changed,
-                today,
-                MoneyHelper.getRoundingMode()));
-    return new Evaluation(preview, version, product, context);
+    var datedTaxGroups = new HashMap<LocalDate, Optional<NativeTaxGroup>>();
+    datedTaxGroups.put(today, Optional.ofNullable(context.taxGroup()));
+    var inputs =
+        new CreditFinancingPreviewCalculator.Inputs(
+            request,
+            version,
+            product,
+            context.charges(),
+            renewal,
+            collateral,
+            changed,
+            today,
+            MoneyHelper.getRoundingMode(),
+            null,
+            date -> {
+              if (policy.vat() == null) return null;
+              return datedTaxGroups
+                  .computeIfAbsent(
+                      date,
+                      key ->
+                          Optional.ofNullable(
+                              nativeAccess.taxGroup(policy.vat().taxGroupId(), key)))
+                  .orElse(null);
+            });
+    return new Evaluation(
+        CreditFinancingPreviewCalculator.calculate(inputs), version, product, inputs);
   }
 
-  /** A financing preview with the published version and current native context behind it. */
+  /** One authorized snapshot of financing evidence; term-aware pricing reuses those inputs. */
   public record Evaluation(
-      Preview preview, Version version, NativeLoanProduct product, NativeContext context) {}
+      Preview preview,
+      Version version,
+      NativeLoanProduct product,
+      CreditFinancingPreviewCalculator.Inputs inputs) {
+    Preview price(CreditAmortizationPreviewData.Terms terms) {
+      return CreditFinancingPreviewCalculator.calculate(inputs.withTerms(terms));
+    }
+  }
 
   AppUser authorize() {
     var actor = security.authenticatedUser();

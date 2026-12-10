@@ -7,6 +7,7 @@
 package org.apache.fineract.creditproduct;
 
 import static org.apache.fineract.creditproduct.CreditFinancingPreviewData.*;
+import static org.apache.fineract.creditproduct.CreditFinancingPreviewData.FeeCollection.*;
 import static org.apache.fineract.creditproduct.CreditFinancingPreviewValidation.invalid;
 
 import java.math.BigDecimal;
@@ -16,14 +17,20 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.function.Function;
+import org.apache.fineract.creditproduct.CreditAmortizationPreviewData.Terms;
 import org.apache.fineract.creditproduct.CreditProductPolicyData.AnnualFeeFinancing;
 import org.apache.fineract.creditproduct.CreditProductPolicyData.DownPaymentInputMode;
 import org.apache.fineract.creditproduct.CreditProductPolicyData.FeePolicy;
 import org.apache.fineract.creditproduct.CreditProductPolicyData.FeeRecurrence;
 import org.apache.fineract.creditproduct.CreditProductPolicyData.FeeTreatment;
+import org.apache.fineract.creditproduct.CreditProductPolicyData.GraceMode;
 import org.apache.fineract.creditproduct.CreditProductPolicyData.LiquidCollateralBasis;
 import org.apache.fineract.creditproduct.CreditProductPolicyData.NativeCharge;
 import org.apache.fineract.creditproduct.CreditProductPolicyData.NativeLoanProduct;
+import org.apache.fineract.creditproduct.CreditProductPolicyData.NativeTaxGroup;
+import org.apache.fineract.creditproduct.CreditProductPolicyData.VatAmountMode;
 import org.apache.fineract.creditproduct.CreditProductPolicyData.Version;
 
 /**
@@ -66,10 +73,55 @@ public final class CreditFinancingPreviewCalculator {
       List<CollateralEvidence> collateral,
       boolean nativeChanged,
       LocalDate businessDate,
-      RoundingMode roundingMode) {}
+      RoundingMode roundingMode,
+      Terms terms,
+      Function<LocalDate, NativeTaxGroup> taxGroups) {
+    public Inputs(
+        Request request,
+        Version version,
+        NativeLoanProduct product,
+        List<NativeCharge> charges,
+        RenewalEvidence renewal,
+        List<CollateralEvidence> collateral,
+        boolean nativeChanged,
+        LocalDate businessDate,
+        RoundingMode roundingMode) {
+      this(
+          request,
+          version,
+          product,
+          charges,
+          renewal,
+          collateral,
+          nativeChanged,
+          businessDate,
+          roundingMode,
+          null,
+          date -> version.nativeContext().taxGroup());
+    }
+
+    Inputs withTerms(Terms selectedTerms) {
+      return new Inputs(
+          request,
+          version,
+          product,
+          charges,
+          renewal,
+          collateral,
+          nativeChanged,
+          businessDate,
+          roundingMode,
+          selectedTerms,
+          taxGroups);
+    }
+  }
 
   public static Preview calculate(Inputs in) {
     return new Calculation(in).run();
+  }
+
+  static BigDecimal add(BigDecimal a, BigDecimal b) {
+    return a == null || b == null ? null : a.add(b);
   }
 
   private static final class Calculation {
@@ -79,6 +131,9 @@ public final class CreditFinancingPreviewCalculator {
     final int digits;
     final RoundingMode mode;
     final List<Blocker> blockers = new ArrayList<>();
+    final LocalDate disbursement;
+    final List<LocalDate> repaymentDates;
+    final List<FeeAssessment> assessments = new ArrayList<>();
     final List<ReconciliationLine> lines = new ArrayList<>();
     boolean complete = true;
 
@@ -88,6 +143,18 @@ public final class CreditFinancingPreviewCalculator {
       this.policy = in.version().policy();
       this.digits = in.product().currencyDigits();
       this.mode = in.roundingMode();
+      this.disbursement =
+          in.terms() == null ? in.businessDate() : in.terms().expectedDisbursementDate();
+      this.repaymentDates =
+          in.terms() == null
+              ? List.of()
+              : CreditAmortizationScheduleCalculator.slots(in.terms()).stream()
+                  .filter(
+                      slot ->
+                          in.terms().graceMode() != GraceMode.ZERO_PAYMENT
+                              || slot.period() > in.terms().principalGracePeriods())
+                  .map(CreditAmortizationScheduleCalculator.Slot::due)
+                  .toList();
     }
 
     Preview run() {
@@ -127,16 +194,42 @@ public final class CreditFinancingPreviewCalculator {
 
       var treatments = treatments();
       List<ChargeLine> charges = new ArrayList<>();
-      for (int i = 0; i < policy.fees().size(); i++) charges.add(null);
-      // Financed charges are calculated on the amount to finance; customer-paid charges on the
-      // native loan principal, which is what native percentage loan charges are applied to.
-      BigDecimal financed = zero();
-      for (int i = 0; i < policy.fees().size(); i++)
-        if (treatments.get(i) == FeeTreatment.FINANCED) {
-          var line = charge(i, treatments.get(i), b, CalculationBase.BASE_AMOUNT_TO_FINANCE);
-          charges.set(i, line);
-          financed = add(financed, line.amount());
+      var occurrences = new ArrayList<List<CreditFeeSchedule.Occurrence>>();
+      for (int i = 0; i < policy.fees().size(); i++) {
+        var fee = policy.fees().get(i);
+        charges.add(null);
+        occurrences.add(
+            CreditFeeSchedule.occurrences(
+                fee, treatments.get(i), disbursement, in.terms(), repaymentDates));
+        if (in.terms() == null
+            && fee.recurrence() == FeeRecurrence.ANNUAL
+            && fee.annualFinancing() != AnnualFeeFinancing.EXCLUDE_FUTURE_YEARS) {
+          blocker(
+              "ANNUAL_FEE_FUTURE_YEARS_NOT_PREVIEWED:" + fee.code(),
+              BlockerType.EXECUTION,
+              "fees[" + i + "].annualFinancing",
+              "Dated assessment beyond the first year requires amortization terms.",
+              null);
+          if (fee.annualFinancing() == AnnualFeeFinancing.FINANCE_FULL_TERM) complete = false;
         }
+      }
+
+      BigDecimal financed = zero();
+      for (int i = 0; i < policy.fees().size(); i++) {
+        var upfront =
+            occurrences.get(i).stream().filter(o -> o.collection() == FINANCED_UPFRONT).toList();
+        if (treatments.get(i) == FeeTreatment.FINANCED || !upfront.isEmpty()) {
+          var line =
+              charge(i, FeeTreatment.FINANCED, b, CalculationBase.BASE_AMOUNT_TO_FINANCE, upfront);
+          charges.set(i, line);
+          financed =
+              in.terms() == null
+                      && policy.fees().get(i).annualFinancing()
+                          == AnnualFeeFinancing.FINANCE_FULL_TERM
+                  ? null
+                  : add(financed, line.amount());
+        }
+      }
       BigDecimal p = add(b, financed);
       if (p != null) {
         running = b;
@@ -149,14 +242,25 @@ public final class CreditFinancingPreviewCalculator {
         step("GROSS_DISBURSEMENT", "=", p, p);
       }
       BigDecimal deducted = zero(), separate = zero();
-      for (int i = 0; i < policy.fees().size(); i++)
-        if (treatments.get(i) != FeeTreatment.FINANCED) {
-          var line = charge(i, treatments.get(i), p, CalculationBase.TOTAL_FINANCED_PRINCIPAL);
+      for (int i = 0; i < policy.fees().size(); i++) {
+        var deferred =
+            occurrences.get(i).stream().filter(o -> o.collection() != FINANCED_UPFRONT).toList();
+        if (charges.get(i) == null) {
+          var initial = deferred.stream().filter(o -> o.year() == 1).toList();
+          var line =
+              charge(i, treatments.get(i), p, CalculationBase.TOTAL_FINANCED_PRINCIPAL, initial);
           charges.set(i, line);
           if (line.treatment() == FeeTreatment.DEDUCTED_FROM_DISBURSEMENT)
             deducted = add(deducted, line.amount());
           else separate = add(separate, line.amount());
+          deferred = deferred.stream().filter(o -> o.year() > 1).toList();
         }
+        // Future non-capitalized charges are assessed on the original native principal.
+        for (var occurrence : deferred) assess(i, occurrence, p);
+      }
+      assessments.sort(
+          java.util.Comparator.comparing(FeeAssessment::coverageFrom)
+              .thenComparing(FeeAssessment::code));
       BigDecimal net = null;
       if (p != null && financed != null && deducted != null) {
         running = p;
@@ -224,6 +328,7 @@ public final class CreditFinancingPreviewCalculator {
               List.copyOf(in.collateral()),
               List.copyOf(adjustments),
               List.copyOf(charges),
+              List.copyOf(assessments),
               List.copyOf(lines),
               complete,
               complete && blockers.isEmpty(),
@@ -245,6 +350,7 @@ public final class CreditFinancingPreviewCalculator {
           preview.collateral(),
           preview.adjustments(),
           preview.charges(),
+          preview.feeAssessments(),
           preview.reconciliation(),
           preview.complete(),
           preview.readyForOrigination(),
@@ -400,55 +506,17 @@ public final class CreditFinancingPreviewCalculator {
       return result;
     }
 
-    ChargeLine charge(int i, FeeTreatment treatment, BigDecimal base, CalculationBase label) {
+    ChargeLine charge(
+        int i,
+        FeeTreatment treatment,
+        BigDecimal base,
+        CalculationBase label,
+        List<CreditFeeSchedule.Occurrence> occurrences) {
       FeePolicy fee = policy.fees().get(i);
       NativeCharge charge = in.charges().get(i);
-      String field = "fees[" + i + "]";
-      BigDecimal amount;
-      BigDecimal rate = null;
-      CalculationBase calculationBase = CalculationBase.NOT_APPLICABLE;
-      BigDecimal baseAmount = null;
-      switch (charge.calculation()) {
-        case FLAT -> amount = scaled(charge.amount());
-        case PERCENT_OF_AMOUNT, PERCENT_OF_DISBURSEMENT_AMOUNT -> {
-          rate = charge.amount();
-          calculationBase = label;
-          baseAmount = base;
-          amount = base == null ? null : capped(charge, percent(base, rate));
-        }
-        default -> {
-          amount = null;
-          blocker(
-              "CHARGE_REQUIRES_SCHEDULE:" + fee.code(),
-              BlockerType.EXECUTION,
-              field + ".chargeId",
-              "Native calculation type "
-                  + charge.calculation()
-                  + " depends on interest and cannot be known at origination.",
-              null);
-        }
-      }
-      if (amount == null) complete = false;
-      if (!charge.active())
-        blocker(
-            "CHARGE_INACTIVE:" + fee.code(), BlockerType.NATIVE, field + ".chargeId", null, null);
-      if (Boolean.TRUE.equals(fee.vatApplicable()))
-        blocker(
-            "CHARGE_VAT_NOT_PREVIEWED:" + fee.code(),
-            BlockerType.EXECUTION,
-            field + ".vatApplicable",
-            "Native loan charge tax semantics are unverified; VAT on this fee is not included.",
-            null);
-      if (fee.recurrence() == FeeRecurrence.ANNUAL
-          && (fee.annualFinancing() == AnnualFeeFinancing.FINANCE_FULL_TERM
-              || fee.annualFinancing()
-                  == AnnualFeeFinancing.CUSTOMER_PAYS_FIRST_YEAR_FINANCE_SUBSEQUENT))
-        blocker(
-            "ANNUAL_FEE_FUTURE_YEARS_NOT_PREVIEWED:" + fee.code(),
-            BlockerType.EXECUTION,
-            field + ".annualFinancing",
-            "Only the first year is included; financing later years needs the schedule.",
-            null);
+      boolean percentage = isPercentage(charge);
+      BigDecimal amount = zero();
+      for (var occurrence : occurrences) amount = add(amount, assess(i, occurrence, base).total());
       return new ChargeLine(
           fee.code(),
           charge.chargeId(),
@@ -457,20 +525,129 @@ public final class CreditFinancingPreviewCalculator {
           fee.recurrence(),
           treatment,
           charge.calculation(),
-          rate,
-          calculationBase,
-          baseAmount,
+          percentage ? charge.amount() : null,
+          percentage ? label : CalculationBase.NOT_APPLICABLE,
+          percentage ? base : null,
           amount,
           Boolean.TRUE.equals(fee.vatApplicable()));
     }
 
-    /** Native minimum and maximum caps apply to percentage charges. */
-    BigDecimal capped(NativeCharge charge, BigDecimal amount) {
-      if (charge.minimumCap() != null && amount.compareTo(charge.minimumCap()) < 0)
-        amount = scaled(charge.minimumCap());
-      if (charge.maximumCap() != null && amount.compareTo(charge.maximumCap()) > 0)
-        amount = scaled(charge.maximumCap());
-      return amount;
+    private FeeAssessment assess(int i, CreditFeeSchedule.Occurrence occurrence, BigDecimal base) {
+      FeePolicy fee = policy.fees().get(i);
+      NativeCharge charge = in.charges().get(i);
+      boolean percentage = isPercentage(charge);
+      boolean excluded = occurrence.collection() == EXCLUDED;
+      BigDecimal net = excluded ? zero() : nativeAmount(i, charge, base);
+      BigDecimal tax = net == null ? null : zero();
+      BigDecimal rate = null;
+      Long groupId = policy.vat() == null ? null : policy.vat().taxGroupId();
+      boolean taxable = !excluded && Boolean.TRUE.equals(fee.vatApplicable());
+      if (taxable) {
+        var group = in.taxGroups().apply(occurrence.collectionDate());
+        if (fee.vatAmountMode() == null) {
+          feeBlocker(
+              i,
+              "FEE_VAT_AMOUNT_MODE_UNAVAILABLE",
+              "The published fee must specify whether the native amount includes VAT.");
+          net = null;
+          tax = null;
+        } else if (group == null
+            || group.activeComponents() == 0
+            || group.activePercentage() == null
+            || group.activePercentage().signum() < 0
+            || !Objects.equals(charge.taxGroupId(), groupId)
+            || !Objects.equals(groupId, group.taxGroupId())) {
+          feeBlocker(
+              i,
+              "FEE_VAT_RATE_UNAVAILABLE",
+              "The fee's approved native tax group has no verified rate on "
+                  + occurrence.collectionDate()
+                  + ".");
+          net = null;
+          tax = null;
+        } else {
+          rate = group.activePercentage();
+          if (net != null && fee.vatAmountMode() == VatAmountMode.TAX_INCLUSIVE) {
+            tax = net.multiply(rate).divide(HUNDRED.add(rate), digits, mode);
+            net = net.subtract(tax);
+          } else if (net != null) {
+            tax = percent(net, rate);
+          }
+        }
+      }
+      if (net == null) complete = false;
+      var result =
+          new FeeAssessment(
+              fee.code(),
+              fee.chargeId(),
+              fee.category(),
+              fee.recurrence(),
+              occurrence.year(),
+              occurrence.coverageFrom(),
+              occurrence.collectionDate(),
+              occurrence.collection(),
+              percentage && !excluded ? base : null,
+              taxable ? groupId : null,
+              rate,
+              taxable ? fee.vatAmountMode() : null,
+              net,
+              tax,
+              add(net, tax));
+      assessments.add(result);
+      return result;
+    }
+
+    private BigDecimal nativeAmount(int i, NativeCharge charge, BigDecimal base) {
+      if (!charge.active()
+          || !in.product().currencyCode().equals(charge.currencyCode())
+          || charge.amount() == null
+          || charge.amount().signum() < 0) {
+        feeBlocker(
+            i,
+            "FEE_NATIVE_AMOUNT_UNAVAILABLE",
+            "The fee requires an active native charge with a valid amount in the product currency.");
+        return null;
+      }
+      if (charge.calculation() == FLAT) return scaled(charge.amount());
+      if ((charge.minimumCap() != null && charge.minimumCap().signum() < 0)
+          || (charge.maximumCap() != null
+              && (charge.maximumCap().signum() < 0
+                  || (charge.minimumCap() != null
+                      && charge.maximumCap().compareTo(charge.minimumCap()) < 0)))) {
+        feeBlocker(
+            i,
+            "FEE_NATIVE_CAPS_INVALID",
+            "The native minimum and maximum caps must be ordered and non-negative.");
+        return null;
+      }
+      if (!isPercentage(charge)) {
+        feeBlocker(
+            i,
+            "CHARGE_REQUIRES_SCHEDULE",
+            "Native calculation type " + charge.calculation() + " is not priced by the quotation.");
+        return null;
+      }
+      if (base == null) return null;
+      var amount = base.multiply(charge.amount()).movePointLeft(2);
+      if (charge.minimumCap() != null) amount = amount.max(charge.minimumCap());
+      if (charge.maximumCap() != null) amount = amount.min(charge.maximumCap());
+      return scaled(amount);
+    }
+
+    private static boolean isPercentage(NativeCharge charge) {
+      return charge.calculation() == PERCENT_OF_AMOUNT
+          || charge.calculation() == PERCENT_OF_DISBURSEMENT_AMOUNT;
+    }
+
+    private void feeBlocker(int i, String code, String detail) {
+      String id = code + ":" + policy.fees().get(i).code();
+      if (blockers.stream().noneMatch(b -> b.code().equals(id)))
+        blocker(
+            id,
+            code.equals("CHARGE_REQUIRES_SCHEDULE") ? BlockerType.EXECUTION : BlockerType.EVIDENCE,
+            "fees[" + i + "]",
+            detail,
+            null);
     }
 
     void nativeLimits(BigDecimal p) {
@@ -606,10 +783,6 @@ public final class CreditFinancingPreviewCalculator {
 
     BigDecimal zero() {
       return BigDecimal.ZERO.setScale(digits);
-    }
-
-    static BigDecimal add(BigDecimal a, BigDecimal b) {
-      return a == null || b == null ? null : a.add(b);
     }
 
     static String plain(BigDecimal value) {
