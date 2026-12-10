@@ -124,6 +124,11 @@ public final class CreditProductPolicyData {
     WAIVE
   }
 
+  /** Approved only when selected in the effective published policy. */
+  public enum TirConvention {
+    DATED_ACTUAL_365_FIXED
+  }
+
   public enum DownPaymentInputMode {
     PERCENTAGE,
     AMOUNT
@@ -309,7 +314,47 @@ public final class CreditProductPolicyData {
       VatPolicy vat,
       CollateralPolicy collateral,
       List<BonusPolicy> bonuses,
-      AccountOverrides accountOverrides) {}
+      AccountOverrides accountOverrides,
+      TirConvention tirConvention) {
+    public Policy(
+        String productCode,
+        String displayName,
+        List<CreditLine> applicability,
+        List<CustomerType> targetCustomerTypes,
+        String currencyCode,
+        List<AmortizationType> supportedAmortizationTypes,
+        AmortizationType defaultAmortizationType,
+        InterestRatePolicy interestRate,
+        TermPolicy term,
+        List<GracePolicy> gracePolicies,
+        DownPaymentPolicy downPayment,
+        RenewalPolicy renewal,
+        List<FeePolicy> fees,
+        VatPolicy vat,
+        CollateralPolicy collateral,
+        List<BonusPolicy> bonuses,
+        AccountOverrides accountOverrides) {
+      this(
+          productCode,
+          displayName,
+          applicability,
+          targetCustomerTypes,
+          currencyCode,
+          supportedAmortizationTypes,
+          defaultAmortizationType,
+          interestRate,
+          term,
+          gracePolicies,
+          downPayment,
+          renewal,
+          fees,
+          vat,
+          collateral,
+          bonuses,
+          accountOverrides,
+          null);
+    }
+  }
 
   public record WriteRequest(Long expectedRevision, Policy policy) {}
 

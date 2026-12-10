@@ -213,6 +213,7 @@ public final class CreditAmortizationPreviewData {
       LocalDate businessDate,
       PolicyReference policy,
       CreditFinancingPreviewData.Preview financing,
+      Terms terms,
       Schedule schedule,
       NativeComparison nativeComparison,
       List<CapabilityStatus> capabilities,
