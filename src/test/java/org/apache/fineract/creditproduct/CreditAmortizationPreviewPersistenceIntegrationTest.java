@@ -314,4 +314,24 @@ class CreditAmortizationPreviewPersistenceIntegrationTest
     assertEquals(p.schedule().financedPrincipal(), terms.principal());
     assertEquals(before, storageFingerprint());
   }
+
+  @Test
+  void decreasingPaymentsPayInterestAndNativeVatDuringGrace() {
+    publish(Map.of(), 0, 1, TODAY);
+    String before = storageFingerprint();
+    var p = amortization.preview(quotation(Map.of(), Map.of("amortizationType", "PD")));
+    var s = p.schedule();
+    assertEquals(CreditProductPolicyData.AmortizationType.PD, s.terms().amortizationType());
+    assertEquals(CreditProductPolicyData.GraceMode.INTEREST_ONLY, s.terms().graceMode());
+    assertEquals(new BigDecimal("951750.00"), s.financedPrincipal());
+    var grace = s.periods().getFirst();
+    assertEquals(new BigDecimal("15862.50"), grace.interest());
+    assertEquals(0, new BigDecimal("2538.00").compareTo(grace.interestVat()));
+    assertEquals(0, s.totals().deferredInterest().signum());
+    assertEquals(new BigDecimal("19828.12"), s.principalInstallment());
+    assertEquals(1, nativeCalls.size());
+    assertEquals(0, nativeCalls.getFirst().amortizationMethod());
+    assertEquals(NativeComparisonStatus.UNAVAILABLE, p.nativeComparison().status());
+    assertEquals(before, storageFingerprint());
+  }
 }
