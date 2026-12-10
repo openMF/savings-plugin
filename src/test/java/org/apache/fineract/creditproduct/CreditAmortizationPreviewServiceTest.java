@@ -29,6 +29,7 @@ import org.apache.fineract.creditproduct.CreditAmortizationPreviewData.NativeTer
 import org.apache.fineract.creditproduct.CreditAmortizationPreviewData.Preview;
 import org.apache.fineract.creditproduct.CreditFinancingPreviewData.Blocker;
 import org.apache.fineract.creditproduct.CreditFinancingPreviewData.BlockerType;
+import org.apache.fineract.creditproduct.CreditProductPolicyData.AmortizationType;
 import org.apache.fineract.creditproduct.CreditProductPolicyData.NativeTaxGroup;
 import org.apache.fineract.creditproduct.CreditProductPolicyData.Policy;
 import org.apache.fineract.infrastructure.businessdate.domain.BusinessDateType;
@@ -277,14 +278,38 @@ class CreditAmortizationPreviewServiceTest {
   }
 
   @Test
-  void exactlyOneTypeIsScheduledAndPdIsNotYetAvailable() {
+  void exactlyOneScheduleOfTheSelectedTypeIsReturned() {
     ready();
-    assertEquals(
-        "amortizationType",
-        invalidField(() -> service.preview(json(Map.of("amortizationType", "PD")))));
-    var p = service.preview(json(Map.of("amortizationType", "PF")));
-    assertTrue(p.schedule().periods().stream().noneMatch(r -> r.principal() == null));
-    assertNull(p.schedule().principalInstallment());
+    when(nativeSchedule.calculate(any()))
+        .thenReturn(new NativeSchedule(null, "NATIVE_SCHEDULE_FAILED:error.msg.test"));
+    var pf = service.preview(json(Map.of("amortizationType", "PF")));
+    var pd = service.preview(json(Map.of("amortizationType", "PD")));
+    assertEquals(pf.financing(), pd.financing());
+    assertEquals(AmortizationType.PF, pf.schedule().terms().amortizationType());
+    assertNotNull(pf.schedule().levelInstallment());
+    assertNull(pf.schedule().principalInstallment());
+    assertEquals(AmortizationType.PD, pd.schedule().terms().amortizationType());
+    assertNull(pd.schedule().levelInstallment());
+    assertNull(pd.schedule().fixedInstallment());
+    assertEquals(new BigDecimal("19828.12"), pd.schedule().principalInstallment());
+    assertEquals(0, pd.schedule().totals().deferredInterest().signum());
+    assertEquals(new BigDecimal("18400.50"), pd.schedule().periods().getFirst().totalPayment());
+    assertNotEquals(pf.previewHash(), pd.previewHash());
+
+    // PF with VAT is not natively expressible; PD keeps VAT outside principal and interest, so its
+    // principal and interest are compared with native EQUAL_PRINCIPAL.
+    assertEquals(NativeComparisonStatus.NOT_EQUIVALENT, pf.nativeComparison().status());
+    assertEquals(NativeComparisonStatus.UNAVAILABLE, pd.nativeComparison().status());
+    assertEquals(0, pd.nativeComparison().nativeAmortizationMethod());
+    verify(nativeSchedule)
+        .calculate(
+            argThat(
+                t ->
+                    t.amortizationMethod() == 0
+                        && t.graceOnPrincipalPayment() == 12
+                        && t.graceOnInterestPayment() == 0
+                        && t.principal().equals(new BigDecimal("951750.00"))));
+    verifyNoMoreInteractions(nativeSchedule);
   }
 
   @Test

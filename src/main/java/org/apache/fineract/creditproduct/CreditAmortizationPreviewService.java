@@ -22,6 +22,7 @@ import org.apache.fineract.creditproduct.CreditAmortizationPreviewData.Schedule;
 import org.apache.fineract.creditproduct.CreditAmortizationPreviewData.Terms;
 import org.apache.fineract.creditproduct.CreditFinancingPreviewData.Blocker;
 import org.apache.fineract.creditproduct.CreditFinancingPreviewData.BlockerType;
+import org.apache.fineract.creditproduct.CreditProductPolicyData.AmortizationType;
 import org.apache.fineract.creditproduct.CreditProductPolicyData.NativeLoanProduct;
 import org.apache.fineract.infrastructure.core.service.ThreadLocalContextUtil;
 import org.apache.fineract.infrastructure.security.service.PlatformSecurityContext;
@@ -154,8 +155,12 @@ public class CreditAmortizationPreviewService {
               "SIMULATOR_PARITY_NOT_APPROVED",
               BlockerType.RECONCILIATION,
               "amortizationType",
-              "No approved simulator fixture covers this configuration; the specification's PF"
-                  + " examples rest on inconsistent principal and grace-interest inputs.",
+              "No approved simulator fixture covers this configuration; "
+                  + (terms.amortizationType() == AmortizationType.PF
+                      ? "the specification's PF examples rest on inconsistent principal and"
+                          + " grace-interest inputs."
+                      : "the specification's PD reference amounts use a 950,000.00 or 951,170.00"
+                          + " principal and VAT rounded on the combined interest."),
               null));
 
     var capabilities = capabilities(complete, incomplete, comparison, quote.blockers(), blockers);

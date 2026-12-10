@@ -45,6 +45,10 @@ import org.apache.fineract.creditproduct.CreditProductPolicyData.Policy;
  * nominal periodic rate {@code annual × every / 1200}. When VAT applies to interest, the rate is
  * grossed up by the VAT rate so the level amount covers principal, interest and VAT, as the
  * simulator does. Deferred grace interest and its VAT are added on top of that amount.
+ *
+ * <p>PD (decreasing payments) repays an equal principal portion of the post-grace principal each
+ * period, as native EQUAL_PRINCIPAL does; interest on the declining balance and its VAT come on
+ * top, so installments decrease. Grace periods pay interest and VAT only.
  */
 public final class CreditAmortizationScheduleCalculator {
   static final BigDecimal HUNDRED = BigDecimal.valueOf(100);
@@ -69,10 +73,7 @@ public final class CreditAmortizationScheduleCalculator {
     var calculation = new Calculation(in);
     return switch (in.terms().amortizationType()) {
       case PF -> calculation.fixedPayments();
-      case PD ->
-          throw invalid(
-              "amortizationType",
-              "Decreasing payment (PD) quotation schedules are not available yet.");
+      case PD -> calculation.decreasingPayments();
     };
   }
 
@@ -272,6 +273,56 @@ public final class CreditAmortizationScheduleCalculator {
     }
 
     /**
+     * PD: interest-only grace, then an equal principal portion in currency precision with the last
+     * installment repaying the remainder. No interest is deferred, capitalized or waived.
+     */
+    Schedule decreasingPayments() {
+      if (terms.graceMode() == GraceMode.ZERO_PAYMENT)
+        throw invalid("graceMode", "Decreasing payment (PD) quotations do not defer interest.");
+      List<Period> rows = new ArrayList<>();
+      BigDecimal balance = principal;
+      int grace = terms.principalGracePeriods(), last = terms.numberOfRepayments();
+      BigDecimal portion = evenShare(balance, last - grace);
+      for (int k = 1; k <= last; k++) {
+        var s = slots.get(k - 1);
+        BigDecimal interest = interest(balance, s);
+        boolean inGrace = k <= grace;
+        BigDecimal paid = inGrace ? zero() : k == last ? balance : portion;
+        BigDecimal tax = vat(interest);
+        rows.add(
+            new Period(
+                k,
+                s.from(),
+                s.due(),
+                s.days(),
+                inGrace,
+                balance,
+                paid,
+                interest,
+                interest,
+                zero(),
+                tax,
+                charge(),
+                total(paid, interest, zero(), tax),
+                zero(),
+                zero(),
+                balance.subtract(paid),
+                zero()));
+        balance = balance.subtract(paid);
+      }
+      return schedule(
+          rows,
+          principal,
+          vatApplied()
+              ? InstallmentBasis.PRINCIPAL_INTEREST_AND_VAT
+              : InstallmentBasis.PRINCIPAL_AND_INTEREST,
+          null,
+          null,
+          portion,
+          rows.getLast().principal().subtract(portion));
+    }
+
+    /**
      * The post-grace PF installments from period {@code first} to maturity, amortizing {@code
      * balance} and collecting {@code deferred} grace interest as the treatment says.
      */
@@ -338,7 +389,10 @@ public final class CreditAmortizationScheduleCalculator {
       return new LevelPhase(List.copyOf(rows), level, fixed, correction);
     }
 
-    /** Equal parts in the currency precision; the last part takes the remainder. */
+    /**
+     * Equal parts in the currency precision; the last part takes the remainder, so the parts never
+     * exceed the amount.
+     */
     BigDecimal evenShare(BigDecimal deferred, int n) {
       BigDecimal count = BigDecimal.valueOf(n);
       BigDecimal share = deferred.divide(count, digits, mode);

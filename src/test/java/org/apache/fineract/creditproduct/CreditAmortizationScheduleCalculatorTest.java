@@ -610,26 +610,6 @@ class CreditAmortizationScheduleCalculatorTest {
   }
 
   @Test
-  void decreasingPaymentsAreNotCalculatedByThisEngine() {
-    var t = reference(DeferredInterestTreatment.DISTRIBUTE_EVENLY);
-    var pd =
-        new Terms(
-            AmortizationType.PD,
-            t.dayCountConvention(),
-            t.annualInterestRate(),
-            t.numberOfRepayments(),
-            1,
-            RepaymentFrequency.MONTHS,
-            GraceMode.INTEREST_ONLY,
-            12,
-            DeferredInterestTreatment.NOT_APPLICABLE,
-            t.expectedDisbursementDate(),
-            t.firstRepaymentDate(),
-            t.maturityDate());
-    assertThrows(PlatformApiDataValidationException.class, () -> schedule(pd, "951750.00", VAT_16));
-  }
-
-  @Test
   void interestVatComesFromTheReferencedNativeTaxGroup() {
     var policy = CreditProductPolicyFixtures.policy();
     var applied =

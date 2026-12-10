@@ -205,7 +205,7 @@ class CreditAmortizationPreviewNativeHttpIntegrationTest extends CreditQuotation
             .getString("errors[0].parameterName"));
     for (Object[] invalid :
         List.of(
-            new Object[] {"amortizationType", "PD"},
+            new Object[] {"amortizationType", "PX"},
             new Object[] {"deferredInterestTreatment", "CAPITALIZE"},
             new Object[] {"principalGracePeriods", 6},
             new Object[] {"annualInterestRate", 40},
@@ -300,6 +300,68 @@ class CreditAmortizationPreviewNativeHttpIntegrationTest extends CreditQuotation
     assertAmount("190350", w.get("schedule.totals.waivedInterest"));
     assertEquals(List.of(true, true, false), w.getList("capabilities.satisfied"));
 
+    assertEquals(before, writes() + loanProductRows());
+  }
+
+  @Test
+  void decreasingPaymentsAreComparedWithNativeEqualPrincipal() {
+    var yearly = quotation("Decreasing", YEARLY_RATE, Map.of());
+    var monthly = quotation("Monthly PD", Map.of(), Map.of());
+    String quoter =
+        user("CALCULATE_CREDIT_AMORTIZATION_PREVIEW", "CALCULATE_CREDIT_FINANCING_PREVIEW");
+    String before = writes() + loanProductRows();
+
+    var p =
+        decimals(call(quoter, "POST", SCHEDULE, yearly.schedule("amortizationType", "PD"), 200));
+    var mode = java.math.RoundingMode.valueOf(p.getString("roundingMode"));
+    var portion = new BigDecimal("951750.00").divide(BigDecimal.valueOf(48), 2, mode);
+    assertEquals("PD", p.getString("schedule.terms.amortizationType"));
+    assertEquals("INTEREST_ONLY", p.getString("schedule.terms.graceMode"));
+    assertNull(p.get("schedule.levelInstallment"));
+    assertAmount(portion.toPlainString(), p.get("schedule.principalInstallment"));
+    for (int k = 0; k < 12; k++) {
+      assertAmount("0", p.get("schedule.periods[" + k + "].principal"));
+      assertAmount("15862.5", p.get("schedule.periods[" + k + "].interest"));
+      assertAmount("2538", p.get("schedule.periods[" + k + "].interestVat"));
+      assertAmount("18400.5", p.get("schedule.periods[" + k + "].totalPayment"));
+    }
+    assertAmount(portion.toPlainString(), p.get("schedule.periods[12].principal"));
+    assertAmount("0", p.get("schedule.totals.deferredInterest"));
+    assertAmount("951750", p.get("schedule.totals.principal"));
+    assertAmount("0", p.get("schedule.totals.finalOutstandingPrincipal"));
+    // VAT is outside native principal and interest, so the PD schedule is still comparable.
+    assertEquals("MATCHED", p.getString("nativeComparison.status"), () -> comparison(p));
+    assertEquals(0, p.getInt("nativeComparison.nativeAmortizationMethod"));
+    assertEquals(60, p.getInt("nativeComparison.comparedPeriods"));
+    assertEquals(List.of(true, true, false), p.getList("capabilities.satisfied"));
+    List<String> execution = p.getList("capabilities[2].reasons");
+    assertTrue(execution.contains("VAT_ON_INTEREST_NOT_NATIVE"), execution::toString);
+    assertTrue(execution.contains("QUOTATION_PREVIEW_DOES_NOT_AUTHORIZE_ORIGINATION"));
+
+    var m =
+        decimals(call(quoter, "POST", SCHEDULE, monthly.schedule("amortizationType", "PD"), 200));
+    assertEquals(
+        List.of("NATIVE_RATE_PER_PERIOD_ROUNDED:1.666667"), m.getList("nativeComparison.reasons"));
+    List<Map<String, String>> drift = m.getList("nativeComparison.differences");
+    for (var d : drift) {
+      assertEquals("interest", d.get("field"), d::toString);
+      assertTrue(
+          new BigDecimal(d.get("quoted"))
+                  .subtract(new BigDecimal(d.get("nativeValue")))
+                  .abs()
+                  .compareTo(new BigDecimal("0.01"))
+              <= 0,
+          d::toString);
+    }
+    // Equal principal portions agree; only interest moves by a cent where the rate rounds.
+    assertEquals("MISMATCHED", m.getString("nativeComparison.status"), () -> comparison(m));
+    assertFalse(drift.isEmpty());
+    assertTrue(m.getList("blockers.code").contains("NATIVE_SCHEDULE_MISMATCH"));
+
+    // PF and PD of the same quotation share the financing and differ only in the schedule.
+    var pf = decimals(call(quoter, "POST", SCHEDULE, yearly.schedule(), 200));
+    assertEquals(p.getString("financing.previewHash"), pf.getString("financing.previewHash"));
+    assertNotEquals(p.getString("previewHash"), pf.getString("previewHash"));
     assertEquals(before, writes() + loanProductRows());
   }
 }
