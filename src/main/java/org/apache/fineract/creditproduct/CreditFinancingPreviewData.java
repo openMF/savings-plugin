@@ -12,6 +12,7 @@ import java.util.List;
 import org.apache.fineract.creditproduct.CreditProductPolicyData.FeeCategory;
 import org.apache.fineract.creditproduct.CreditProductPolicyData.FeeRecurrence;
 import org.apache.fineract.creditproduct.CreditProductPolicyData.FeeTreatment;
+import org.apache.fineract.creditproduct.CreditProductPolicyData.VatAmountMode;
 
 /** Typed, read-only financing preview contract for one quotation. */
 public final class CreditFinancingPreviewData {
@@ -112,6 +113,34 @@ public final class CreditFinancingPreviewData {
       BigDecimal amount,
       boolean vatApplicable) {}
 
+  public enum FeeCollection {
+    FINANCED_UPFRONT,
+    DISBURSEMENT_DEDUCTION,
+    PAID_SEPARATELY,
+    REPAYMENT_INSTALLMENT,
+    EXCLUDED
+  }
+
+  /**
+   * Coverage date and collection date differ when fees are prepaid or collected in installments.
+   */
+  public record FeeAssessment(
+      String code,
+      long chargeId,
+      FeeCategory category,
+      FeeRecurrence recurrence,
+      int coverageYear,
+      LocalDate coverageFrom,
+      LocalDate collectionDate,
+      FeeCollection collection,
+      BigDecimal calculationBase,
+      Long taxGroupId,
+      BigDecimal vatRate,
+      VatAmountMode vatAmountMode,
+      BigDecimal feeAmount,
+      BigDecimal feeVat,
+      BigDecimal total) {}
+
   /** An explicit arithmetic step; result is the running total after the step. */
   public record ReconciliationLine(
       String step, String operation, BigDecimal amount, BigDecimal result) {}
@@ -154,6 +183,7 @@ public final class CreditFinancingPreviewData {
       List<CollateralEvidence> collateral,
       List<AdjustmentLine> adjustments,
       List<ChargeLine> charges,
+      List<FeeAssessment> feeAssessments,
       List<ReconciliationLine> reconciliation,
       boolean complete,
       boolean readyForOrigination,

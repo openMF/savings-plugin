@@ -6,13 +6,17 @@
  */
 package org.apache.fineract.creditproduct;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import org.apache.fineract.creditproduct.CreditAmortizationPreviewData.CapabilityStatus;
+import org.apache.fineract.creditproduct.CreditAmortizationPreviewData.Component;
 import org.apache.fineract.creditproduct.CreditAmortizationPreviewData.ComponentStatus;
 import org.apache.fineract.creditproduct.CreditAmortizationPreviewData.ExecutionCapability;
 import org.apache.fineract.creditproduct.CreditAmortizationPreviewData.NativeComparison;
@@ -22,11 +26,12 @@ import org.apache.fineract.creditproduct.CreditAmortizationPreviewData.Schedule;
 import org.apache.fineract.creditproduct.CreditAmortizationPreviewData.Terms;
 import org.apache.fineract.creditproduct.CreditFinancingPreviewData.Blocker;
 import org.apache.fineract.creditproduct.CreditFinancingPreviewData.BlockerType;
+import org.apache.fineract.creditproduct.CreditFinancingPreviewData.FeeCollection;
 import org.apache.fineract.creditproduct.CreditProductPolicyData.AmortizationType;
+import org.apache.fineract.creditproduct.CreditProductPolicyData.DeferredInterestTreatment;
 import org.apache.fineract.creditproduct.CreditProductPolicyData.NativeLoanProduct;
 import org.apache.fineract.infrastructure.core.service.ThreadLocalContextUtil;
 import org.apache.fineract.infrastructure.security.service.PlatformSecurityContext;
-import org.apache.fineract.organisation.monetary.domain.MoneyHelper;
 import org.apache.fineract.useradministration.domain.AppUser;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -58,22 +63,43 @@ public class CreditAmortizationPreviewService {
   @Transactional(propagation = Propagation.NOT_SUPPORTED)
   public Preview preview(String json) {
     var actor = authorize();
+    return evaluate(json, actor);
+  }
+
+  Preview evaluate(String json, AppUser actor) {
     var request = validation.parse(json);
     var today = ThreadLocalContextUtil.getBusinessDate();
     var evaluation =
         CreditAmortizationPreviewValidation.nested(
             CreditAmortizationPreviewValidation.FINANCING,
             () -> financing.evaluate(request.financing(), actor, today));
-    var quote = evaluation.preview();
+    var policy = evaluation.version().policy();
+    var terms = CreditAmortizationTerms.resolve(request, policy, today);
+    var quote = policy.fees().isEmpty() ? evaluation.preview() : evaluation.price(terms);
     if (request.financingPreviewHash() != null
+        && !request.financingPreviewHash().equals(evaluation.preview().previewHash())
         && !request.financingPreviewHash().equals(quote.previewHash()))
       throw new FinancingChanged(quote.previewHash());
 
-    var policy = evaluation.version().policy();
-    var terms = CreditAmortizationTerms.resolve(request, policy, today);
-    var vat =
-        CreditAmortizationScheduleCalculator.interestVat(policy, evaluation.context().taxGroup());
-    var charges = CreditAmortizationScheduleCalculator.otherCharges(policy);
+    var vat = interestVat(evaluation, terms);
+    var periodFees =
+        quote.feeAssessments().stream()
+            .filter(f -> f.collection() == FeeCollection.REPAYMENT_INSTALLMENT)
+            .toList();
+    var chargesByDate = new LinkedHashMap<LocalDate, BigDecimal>();
+    for (var assessment : periodFees)
+      if (assessment.total() != null)
+        chargesByDate.merge(assessment.collectionDate(), assessment.total(), BigDecimal::add);
+    var charges =
+        new Component(
+            periodFees.isEmpty()
+                ? ComponentStatus.NOT_APPLICABLE
+                : periodFees.stream().anyMatch(f -> f.total() == null)
+                    ? ComponentStatus.UNAVAILABLE
+                    : ComponentStatus.APPLIED,
+            null,
+            "EFFECTIVE_FEE_POLICY",
+            "Annual assessments allocated to repayment due dates.");
     var product = evaluation.product();
     var principal = quote.amounts().totalFinancedPrincipal();
 
@@ -96,25 +122,27 @@ public class CreditAmortizationPreviewService {
                   terms,
                   principal,
                   product.currencyDigits(),
-                  MoneyHelper.getRoundingMode(),
-                  vat,
-                  charges));
-    if (vat.status() == ComponentStatus.UNAVAILABLE)
+                  evaluation.inputs().roundingMode(),
+                  vat.component(),
+                  charges,
+                  vat.rates(),
+                  chargesByDate));
+    if (vat.component().status() == ComponentStatus.UNAVAILABLE)
       blocker(
           blockers,
           incomplete,
-          "INTEREST_VAT_RATE_UNAVAILABLE",
+          vat.blocker(),
           BlockerType.EVIDENCE,
           "policy.vat.taxGroupId",
-          vat.detail() + " VAT and every payment total are omitted.");
+          vat.component().detail() + " VAT and every payment total are omitted.");
     if (charges.status() == ComponentStatus.UNAVAILABLE)
       blocker(
           blockers,
           incomplete,
-          "ANNUAL_FEES_NOT_SCHEDULED",
-          BlockerType.EXECUTION,
+          "INSTALLMENT_FEES_UNAVAILABLE",
+          BlockerType.EVIDENCE,
           "policy.fees",
-          charges.detail() + " Payment totals are omitted (" + charges.source() + ").");
+          "At least one annual installment fee could not be assessed. Payment totals are omitted.");
     boolean complete = incomplete.isEmpty();
 
     var comparison =
@@ -174,6 +202,7 @@ public class CreditAmortizationPreviewService {
             today,
             quote.policy(),
             quote,
+            terms,
             schedule,
             comparison,
             capabilities,
@@ -191,12 +220,70 @@ public class CreditAmortizationPreviewService {
         preview.businessDate(),
         preview.policy(),
         preview.financing(),
+        preview.terms(),
         preview.schedule(),
         preview.nativeComparison(),
         preview.capabilities(),
         preview.complete(),
         preview.blockers(),
         hash);
+  }
+
+  private record InterestVat(
+      Component component, Map<LocalDate, BigDecimal> rates, String blocker) {}
+
+  private static InterestVat interestVat(
+      CreditFinancingPreviewService.Evaluation evaluation, Terms terms) {
+    var policy = evaluation.version().policy();
+    var groups = evaluation.inputs().taxGroups();
+    var initial =
+        CreditAmortizationScheduleCalculator.interestVat(
+            policy,
+            policy.vat() != null && Boolean.TRUE.equals(policy.vat().applyToInterest())
+                ? groups.apply(terms.expectedDisbursementDate())
+                : null);
+    var rates = new LinkedHashMap<LocalDate, BigDecimal>();
+    if (initial.status() != ComponentStatus.APPLIED)
+      return new InterestVat(initial, Map.of(), "INTEREST_VAT_RATE_UNAVAILABLE");
+    if (terms.deferredInterestTreatment() == DeferredInterestTreatment.CAPITALIZE
+        && terms.principalGracePeriods() > 0
+        && terms.annualInterestRate().signum() > 0)
+      return unavailableVat(
+          initial,
+          "CAPITALIZED_INTEREST_VAT_UNVERIFIED",
+          "An approved VAT collection basis for capitalized grace interest is required.");
+    for (var slot : CreditAmortizationScheduleCalculator.slots(terms)) {
+      var effective =
+          CreditAmortizationScheduleCalculator.interestVat(policy, groups.apply(slot.due()));
+      if (effective.status() != ComponentStatus.APPLIED)
+        return unavailableVat(
+            effective,
+            "INTEREST_VAT_RATE_UNAVAILABLE",
+            "The native tax group has no verified rate on " + slot.due() + ".");
+      rates.put(slot.due(), effective.rate());
+    }
+    boolean varies = rates.values().stream().anyMatch(rate -> rate.compareTo(initial.rate()) != 0);
+    if (varies && terms.amortizationType() == AmortizationType.PF)
+      return unavailableVat(
+          initial,
+          "PF_VARIABLE_INTEREST_VAT_UNVERIFIED",
+          "The approved PF annuity has a single interest VAT rate.");
+    var component =
+        varies
+            ? new Component(
+                ComponentStatus.APPLIED,
+                null,
+                initial.source(),
+                "Interest VAT is assessed using the effective rate on each due date.")
+            : initial;
+    return new InterestVat(component, Map.copyOf(rates), null);
+  }
+
+  private static InterestVat unavailableVat(Component component, String code, String detail) {
+    return new InterestVat(
+        new Component(ComponentStatus.UNAVAILABLE, null, component.source(), detail),
+        Map.of(),
+        code);
   }
 
   /** Native is asked only when the quotation is complete and natively expressible. */

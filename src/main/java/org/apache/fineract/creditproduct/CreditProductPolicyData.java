@@ -124,6 +124,11 @@ public final class CreditProductPolicyData {
     WAIVE
   }
 
+  /** Approved only when selected in the effective published policy. */
+  public enum TirConvention {
+    DATED_ACTUAL_365_FIXED
+  }
+
   public enum DownPaymentInputMode {
     PERCENTAGE,
     AMOUNT
@@ -151,6 +156,11 @@ public final class CreditProductPolicyData {
     FINANCED,
     DEDUCTED_FROM_DISBURSEMENT,
     PAID_SEPARATELY
+  }
+
+  public enum VatAmountMode {
+    TAX_INCLUSIVE,
+    TAX_EXCLUSIVE
   }
 
   public enum FeeRecurrence {
@@ -242,7 +252,29 @@ public final class CreditProductPolicyData {
       FeeTreatment defaultTreatment,
       List<FeeTreatment> allowedTreatments,
       AnnualFeeFinancing annualFinancing,
-      Boolean vatApplicable) {}
+      Boolean vatApplicable,
+      VatAmountMode vatAmountMode) {
+    public FeePolicy(
+        String code,
+        FeeCategory category,
+        Long chargeId,
+        FeeRecurrence recurrence,
+        FeeTreatment defaultTreatment,
+        List<FeeTreatment> allowedTreatments,
+        AnnualFeeFinancing annualFinancing,
+        Boolean vatApplicable) {
+      this(
+          code,
+          category,
+          chargeId,
+          recurrence,
+          defaultTreatment,
+          allowedTreatments,
+          annualFinancing,
+          vatApplicable,
+          null);
+    }
+  }
 
   /** References a native tax group (m_tax_group) whose components carry the VAT rate. */
   public record VatPolicy(Long taxGroupId, Boolean applyToInterest, Boolean applyToFees) {}
@@ -282,7 +314,47 @@ public final class CreditProductPolicyData {
       VatPolicy vat,
       CollateralPolicy collateral,
       List<BonusPolicy> bonuses,
-      AccountOverrides accountOverrides) {}
+      AccountOverrides accountOverrides,
+      TirConvention tirConvention) {
+    public Policy(
+        String productCode,
+        String displayName,
+        List<CreditLine> applicability,
+        List<CustomerType> targetCustomerTypes,
+        String currencyCode,
+        List<AmortizationType> supportedAmortizationTypes,
+        AmortizationType defaultAmortizationType,
+        InterestRatePolicy interestRate,
+        TermPolicy term,
+        List<GracePolicy> gracePolicies,
+        DownPaymentPolicy downPayment,
+        RenewalPolicy renewal,
+        List<FeePolicy> fees,
+        VatPolicy vat,
+        CollateralPolicy collateral,
+        List<BonusPolicy> bonuses,
+        AccountOverrides accountOverrides) {
+      this(
+          productCode,
+          displayName,
+          applicability,
+          targetCustomerTypes,
+          currencyCode,
+          supportedAmortizationTypes,
+          defaultAmortizationType,
+          interestRate,
+          term,
+          gracePolicies,
+          downPayment,
+          renewal,
+          fees,
+          vat,
+          collateral,
+          bonuses,
+          accountOverrides,
+          null);
+    }
+  }
 
   public record WriteRequest(Long expectedRevision, Policy policy) {}
 

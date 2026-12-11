@@ -78,7 +78,12 @@ class CreditAmortizationPreviewNativeHttpIntegrationTest extends CreditQuotation
       renewal = loanProduct("Renewal", List.of(), false);
       tcg = savingsProduct();
     }
-    long commission = charge("Comision " + name, 5.75, 2);
+    long commission =
+        charge(
+            "Comision " + name,
+            5.75,
+            2,
+            Boolean.TRUE.equals(policy.get("fees[0].vatApplicable")) ? group : null);
     long insurance = charge("Seguro " + name, 21500, 1);
     long id = loanProduct(name, List.of(commission), true, product);
     var ids = new CreditProductPolicyFixtures.Ids(renewal, commission, insurance, group, tcg);
@@ -101,6 +106,128 @@ class CreditAmortizationPreviewNativeHttpIntegrationTest extends CreditQuotation
                 "activationDate",
                 today.toString()));
     return new Quotation(id, client, group, today);
+  }
+
+  @Test
+  void quotesAnnualFeesAndReadsAllocationAndAccountingWithoutPosting() {
+    String cost = "/v1/credit-quotations/cost-preview";
+    var q =
+        quotation(
+            "Cost",
+            Map.of(),
+            Map.of(
+                "vat.applyToFees", true,
+                "fees[0].vatApplicable", true,
+                "fees[0].vatAmountMode", "TAX_INCLUSIVE",
+                "fees[1].category", "PROPERTY_INSURANCE",
+                "fees[1].recurrence", "ANNUAL",
+                "fees[1].annualFinancing", "CUSTOMER_PAYS_FIRST_YEAR_FINANCE_SUBSEQUENT",
+                "fees[1].allowedTreatments", List.of("DEDUCTED_FROM_DISBURSEMENT", "FINANCED")));
+    String scheduleOnly =
+        user("CALCULATE_CREDIT_AMORTIZATION_PREVIEW", "CALCULATE_CREDIT_FINANCING_PREVIEW");
+    String costOnly = user("CALCULATE_CREDIT_COST_PREVIEW");
+    String quoter =
+        user(
+            "CALCULATE_CREDIT_COST_PREVIEW",
+            "CALCULATE_CREDIT_AMORTIZATION_PREVIEW",
+            "CALCULATE_CREDIT_FINANCING_PREVIEW");
+    String before = writes() + loanProductRows();
+    call(scheduleOnly, "POST", cost, q.schedule(), 403);
+    call(costOnly, "POST", cost, q.schedule(), 403);
+    var json = decimals(call(quoter, "POST", cost, q.schedule("amortizationType", "PD"), 200));
+    assertTrue(json.getBoolean("complete"));
+    assertEquals(
+        List.of("PENALTIES", "FEES", "INTEREST", "PRINCIPAL"),
+        json.getList("accounting.allocationOrder"));
+    assertTrue(json.getBoolean("accounting.allocationVerified"));
+    assertFalse(json.getBoolean("accounting.requiredMappingsVerified"));
+    assertFalse(json.getBoolean("accounting.executionVerified"));
+    assertTrue(
+        json.getList("blockers.code")
+            .containsAll(
+                List.of(
+                    "VAT_POSTING_UNVERIFIED",
+                    "ANNUAL_FEE_POSTING_UNVERIFIED",
+                    "NATIVE_GL_MAPPING_UNVERIFIED:LOAN_PORTFOLIO")));
+    assertAmount("21500", json.get("initialNonFinancedFees"));
+    assertAmount("7137.93", json.get("vat.feeVat"));
+    assertAmount("951750.00", json.get("amortization.financing.amounts.totalFinancedPrincipal"));
+    assertAmount("86000", json.get("amortization.schedule.totals.otherCharges"));
+    assertAmount("21500", json.get("payments[11].feeAmount"));
+    assertAmount("0", json.get("payments[11].feeVat"));
+    assertAmount("2538", json.get("payments[11].interestVat"));
+    assertEquals(6, json.getList("amortization.financing.feeAssessments").size());
+    assertEquals(before, writes() + loanProductRows());
+  }
+
+  @Test
+  void financialAnalysisPinsTermsAndReturnsDatedPfAndPdCustomerCashFlows() {
+    String cost = "/v1/credit-quotations/cost-preview";
+    String analysis = "/v1/credit-quotations/financial-analysis";
+    var q =
+        quotation(
+            "Yield",
+            YEARLY_RATE,
+            Map.of(
+                "tirConvention",
+                "DATED_ACTUAL_365_FIXED",
+                "fees[1].defaultTreatment",
+                "PAID_SEPARATELY",
+                "fees[1].allowedTreatments",
+                List.of("PAID_SEPARATELY")));
+    long legacy = loanProduct("Legacy Cost", List.of(), false);
+    String analyst =
+        user(
+            "CALCULATE_CREDIT_COST_PREVIEW",
+            "CALCULATE_CREDIT_AMORTIZATION_PREVIEW",
+            "CALCULATE_CREDIT_FINANCING_PREVIEW",
+            "CALCULATE_CREDIT_FINANCIAL_ANALYSIS");
+    String quoter =
+        user(
+            "CALCULATE_CREDIT_COST_PREVIEW",
+            "CALCULATE_CREDIT_AMORTIZATION_PREVIEW",
+            "CALCULATE_CREDIT_FINANCING_PREVIEW");
+    String before = writes() + loanProductRows();
+
+    for (String type : List.of("PF", "PD")) {
+      var quotation = q.schedule("amortizationType", type);
+      var financing = q.financing();
+      financing.put("policyVersion", 1);
+      quotation.put("financing", financing);
+      var currentCost = decimals(call(quoter, "POST", cost, quotation, 200));
+      var request =
+          map("quotation", quotation, "costPreviewHash", currentCost.getString("previewHash"));
+      call(quoter, "POST", analysis, request, 403);
+      var result = decimals(call(analyst, "POST", analysis, request, 200));
+      assertEquals("SIMULATOR_CUSTOMER_RECEIPTS_NEGATIVE", result.getString("cashFlowConvention"));
+      assertTrue(result.getBoolean("cashFlowComplete"), result.getList("blockers.code").toString());
+      assertFalse(result.getBoolean("financialReady"));
+      assertEquals("CALCULATED", result.getString("tir.status"));
+      assertEquals("METHODOLOGY_UNAPPROVED", result.getString("cat.status"));
+      assertNull(result.get("cat.annualPercentage"));
+      assertAmount("-878500.00", result.get("summary.initialCustomerCashFlow"));
+      assertAmount("900000.00", result.get("summary.netDisbursement"));
+      assertAmount("951750.00", result.get("summary.totalFinancedPrincipal"));
+      assertAmount("951750.00", result.get("summary.totalRepaymentPrincipal"));
+      assertAmount("51750.00", result.get("summary.totalCommissions"));
+      assertEquals(61, result.getList("cashFlows").size());
+      assertAmount(type.equals("PF") ? "190350.00" : "0", result.get("summary.totalGraceInterest"));
+      assertAmount(
+          type.equals("PF") ? "0" : "18400.50", result.get("cashFlows[1].signedNetAmount"));
+
+      quotation.put("annualInterestRate", 21);
+      var changed = call(analyst, "POST", analysis, request, 409).jsonPath();
+      assertTrue(changed.getString("currentCostPreviewHash").matches("[0-9a-f]{64}"));
+      financing.put("policyVersion", 2);
+      assertEquals(
+          1,
+          call(analyst, "POST", analysis, request, 409)
+              .jsonPath()
+              .getLong("effectivePolicyVersion"));
+      financing.put("loanProductId", legacy);
+      call(analyst, "POST", analysis, request, 404);
+    }
+    assertEquals(before, writes() + loanProductRows());
   }
 
   String loanProductRows() {

@@ -128,6 +128,52 @@ class CreditAmortizationPreviewPersistenceIntegrationTest
       new JdbcTemplate(ds).update("INSERT INTO m_client VALUES (?,2),(?,3)", client, branchClient);
   }
 
+  @Test
+  void costAccountingVerifiesOnlyUsableMappingsFromTheAuthenticatedTenant() {
+    publish(Map.of(), 0, 1, TODAY);
+    var accounting = new CreditCostAccounting(jdbc);
+    // Loan portfolio and payment accounts must be active detail assets, income is classification 4.
+    jdbc.update("UPDATE m_product_loan SET accounting_type=2 WHERE id=?", product);
+    jdbc.update(
+        "INSERT INTO acc_gl_account VALUES (1,false,1,1),(2,false,1,4),(3,false,1,2),"
+            + "(4,true,1,4) ON CONFLICT (id) DO NOTHING");
+    jdbc.update(
+        "INSERT INTO acc_product_mapping(financial_account_type,gl_account_id,product_type,product_id)"
+            + " VALUES (1,1,1,?),(2,1,1,?),(3,2,1,?),(4,2,1,?),(5,2,1,?),(11,3,1,?)",
+        product,
+        product,
+        product,
+        product,
+        product,
+        product);
+    var quote = amortization.preview(quotation());
+    var readiness = accounting.assess(quote);
+    assertTrue(readiness.allocationVerified());
+    assertTrue(readiness.requiredMappingsVerified());
+    assertFalse(readiness.executionVerified());
+    jdbc.update(
+        "INSERT INTO acc_product_mapping(financial_account_type,charge_id,gl_account_id,product_type,product_id)"
+            + " VALUES (4,?,4,1,?)",
+        ids.commissionCharge(),
+        product);
+    var invalid = accounting.assess(quote);
+    assertFalse(invalid.requiredMappingsVerified());
+    assertTrue(
+        invalid.blockers().stream()
+            .anyMatch(
+                b ->
+                    b.code().equals("NATIVE_FEE_GL_MAPPING_UNVERIFIED:" + ids.commissionCharge())));
+
+    tenant("two");
+    jdbc.update(
+        "UPDATE m_product_loan SET loan_transaction_strategy_code='advanced-payment-allocation-strategy' WHERE id=?",
+        product);
+    var other = accounting.assess(quote);
+    assertFalse(other.allocationVerified());
+    assertFalse(other.requiredMappingsVerified());
+    assertTrue(other.mappings().isEmpty());
+  }
+
   void publish(Map<String, ?> changes, long revision, long version, java.time.LocalDate from) {
     service.save(product, request(revision, changes));
     service.publish(product, publish(version, from));

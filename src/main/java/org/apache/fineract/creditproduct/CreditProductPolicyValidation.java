@@ -282,6 +282,12 @@ public class CreditProductPolicyValidation {
         throw invalid(
             field + ".allowedTreatments",
             "The customer pays the first year and later years must be financeable.");
+      if (f.category() == FeeCategory.GPS_FIRST_YEAR && recurrence != FeeRecurrence.ONE_TIME)
+        throw invalid(field + ".recurrence", "Initial GPS is a one-time charge.");
+      if (f.category() == FeeCategory.GPS_SUBSEQUENT_YEARS && recurrence != FeeRecurrence.ANNUAL)
+        throw invalid(field + ".recurrence", "Subsequent-year GPS requires annual recurrence.");
+      if (!Boolean.TRUE.equals(f.vatApplicable()) && f.vatAmountMode() != null)
+        throw invalid(field + ".vatAmountMode", "Specify a tax amount mode only for taxable fees.");
       if (flag(f.vatApplicable(), field + ".vatApplicable")
           && (p.vat() == null || !Boolean.TRUE.equals(p.vat().applyToFees())))
         throw invalid(field + ".vatApplicable", "VAT on fees requires a VAT policy for fees.");

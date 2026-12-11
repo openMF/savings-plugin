@@ -117,8 +117,20 @@ abstract class CreditProductPolicyDatabaseSupport {
       j.execute(
           "CREATE TABLE m_product_loan_charge(product_loan_id bigint REFERENCES m_product_loan(id),"
               + "charge_id bigint REFERENCES m_charge(id))");
+      j.execute(
+          "ALTER TABLE m_product_loan ADD COLUMN loan_transaction_strategy_code varchar(100) DEFAULT 'mifos-standard-strategy',"
+              + " ADD COLUMN accounting_type smallint DEFAULT 1");
+      j.execute(
+          "CREATE TABLE acc_gl_account(id bigint PRIMARY KEY,disabled boolean,account_usage smallint,classification_enum smallint)");
+      j.execute(
+          "CREATE TABLE acc_product_mapping(id bigserial PRIMARY KEY,financial_account_type smallint,charge_id bigint,"
+              + "gl_account_id bigint,product_type smallint,product_id bigint,payment_type integer)");
       j.execute("CREATE TABLE m_tax_group(id bigint PRIMARY KEY,name varchar(100))");
-      j.execute("CREATE TABLE m_tax_component(id bigint PRIMARY KEY,percentage numeric(19,6))");
+      j.execute(
+          "CREATE TABLE m_tax_component(id bigint PRIMARY KEY,percentage numeric(19,6),start_date date)");
+      j.execute(
+          "CREATE TABLE m_tax_component_history(id bigint PRIMARY KEY,tax_component_id bigint,"
+              + "percentage numeric(19,6),start_date date,end_date date)");
       j.execute(
           "CREATE TABLE m_tax_group_mappings(id bigserial PRIMARY KEY,tax_group_id bigint,"
               + "tax_component_id bigint,start_date date,end_date date)");
@@ -209,7 +221,7 @@ abstract class CreditProductPolicyDatabaseSupport {
           ids.insuranceCharge());
       j.update("INSERT INTO m_product_loan_charge VALUES (?,?)", product, ids.commissionCharge());
       j.update("INSERT INTO m_tax_group VALUES (?,'IVA')", ids.taxGroup());
-      j.update("INSERT INTO m_tax_component VALUES (?,16)", ids.taxGroup());
+      j.update("INSERT INTO m_tax_component VALUES (?,16,'2020-01-01')", ids.taxGroup());
       j.update(
           "INSERT INTO m_tax_group_mappings(tax_group_id,tax_component_id,start_date) VALUES"
               + " (?,?,'2020-01-01')",

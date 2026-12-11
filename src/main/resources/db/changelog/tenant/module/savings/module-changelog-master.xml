@@ -134,5 +134,7 @@
   <include file="parts/109-credit-product-policy.xml" relativeToChangelogFile="true"/>
   <include file="parts/110-credit-financing-preview.xml" relativeToChangelogFile="true"/>
   <include file="parts/111-credit-amortization-preview.xml" relativeToChangelogFile="true"/>
+  <include file="parts/112-credit-cost-preview.xml" relativeToChangelogFile="true"/>
+  <include file="parts/113-credit-financial-analysis.xml" relativeToChangelogFile="true"/>
 
 </databaseChangeLog>

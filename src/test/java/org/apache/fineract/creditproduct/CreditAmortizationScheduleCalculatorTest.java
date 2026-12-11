@@ -22,13 +22,9 @@ import org.apache.fineract.creditproduct.CreditAmortizationPreviewData.Terms;
 import org.apache.fineract.creditproduct.CreditAmortizationScheduleCalculator.Calculation;
 import org.apache.fineract.creditproduct.CreditAmortizationScheduleCalculator.Inputs;
 import org.apache.fineract.creditproduct.CreditProductPolicyData.AmortizationType;
-import org.apache.fineract.creditproduct.CreditProductPolicyData.AnnualFeeFinancing;
 import org.apache.fineract.creditproduct.CreditProductPolicyData.DayCountConvention;
 import org.apache.fineract.creditproduct.CreditProductPolicyData.DeferredInterestTreatment;
-import org.apache.fineract.creditproduct.CreditProductPolicyData.FeeCategory;
 import org.apache.fineract.creditproduct.CreditProductPolicyData.FeePolicy;
-import org.apache.fineract.creditproduct.CreditProductPolicyData.FeeRecurrence;
-import org.apache.fineract.creditproduct.CreditProductPolicyData.FeeTreatment;
 import org.apache.fineract.creditproduct.CreditProductPolicyData.GraceMode;
 import org.apache.fineract.creditproduct.CreditProductPolicyData.NativeTaxGroup;
 import org.apache.fineract.creditproduct.CreditProductPolicyData.Policy;
@@ -637,29 +633,6 @@ class CreditAmortizationScheduleCalculatorTest {
         CreditAmortizationScheduleCalculator.interestVat(
                 withVatAndFees(policy, null, policy.fees()), null)
             .status());
-  }
-
-  @Test
-  void annualFeesFinancedInLaterYearsAreReportedAsUnscheduled() {
-    var policy = CreditProductPolicyFixtures.policy();
-    assertEquals(
-        ComponentStatus.NOT_APPLICABLE,
-        CreditAmortizationScheduleCalculator.otherCharges(policy).status());
-    var annual =
-        new FeePolicy(
-            "ANNUAL_INSURANCE",
-            FeeCategory.LIFE_INSURANCE,
-            22L,
-            FeeRecurrence.ANNUAL,
-            FeeTreatment.FINANCED,
-            List.of(FeeTreatment.FINANCED),
-            AnnualFeeFinancing.FINANCE_FULL_TERM,
-            false);
-    var charges =
-        CreditAmortizationScheduleCalculator.otherCharges(
-            withVatAndFees(policy, policy.vat(), List.of(annual)));
-    assertEquals(ComponentStatus.UNAVAILABLE, charges.status());
-    assertEquals("POLICY_FEES:ANNUAL_INSURANCE", charges.source());
   }
 
   static Policy withVatAndFees(Policy p, VatPolicy vat, List<FeePolicy> fees) {

@@ -98,6 +98,7 @@ class CreditAmortizationPreviewServiceTest {
     var current = CreditAmortizationPreviewFixtures.with(context, "taxGroup", taxGroup);
     when(nativeAccess.product(7)).thenReturn(context.product());
     when(nativeAccess.context(any(), any(), any())).thenReturn(current);
+    org.mockito.Mockito.lenient().when(nativeAccess.taxGroup(eq(31L), any())).thenReturn(taxGroup);
     when(versions.effective(7, DATE)).thenReturn(version(policy, context, number));
   }
 
@@ -226,6 +227,91 @@ class CreditAmortizationPreviewServiceTest {
     assertEquals(p, service.preview(json(Map.of())));
     assertNotEquals(
         p.previewHash(), service.preview(json(Map.of("annualInterestRate", 21))).previewHash());
+  }
+
+  @Test
+  void financialAnalysisAddsAnAnnualInstallmentFeeOnceAndBlocksUnapprovedRates() {
+    actor();
+    tenant();
+    published(
+        CreditAmortizationPreviewFixtures.policy(
+            Map.of(
+                "fees[1].recurrence", "ANNUAL",
+                "fees[1].annualFinancing", "CUSTOMER_PAYS_FIRST_YEAR_FINANCE_SUBSEQUENT",
+                "fees[1].allowedTreatments", List.of("DEDUCTED_FROM_DISBURSEMENT", "FINANCED"))));
+    var quote = service.preview(json(Map.of()));
+    var analysis = CreditFinancialAnalysisService.calculate(asCost(quote), null);
+    assertTrue(analysis.cashFlowComplete());
+    assertEquals(
+        CreditFinancialAnalysisData.RateStatus.METHODOLOGY_UNAPPROVED, analysis.tir().status());
+    assertEquals(
+        CreditFinancialAnalysisData.RateStatus.METHODOLOGY_UNAPPROVED, analysis.cat().status());
+    var due = quote.schedule().periods().get(12);
+    var flow = analysis.cashFlows().get(13);
+    assertEquals(due.dueDate(), flow.date());
+    assertEquals(due.totalPayment(), flow.signedNetAmount());
+    assertEquals(
+        1,
+        flow.lines().stream()
+            .filter(line -> line.kind() == CreditFinancialAnalysisData.CashFlowKind.INSTALLMENT_FEE)
+            .count());
+    assertEquals(new BigDecimal("107500.00"), analysis.summary().totalRecurringCharges());
+    assertEquals(new BigDecimal("-878500.00"), analysis.summary().initialCustomerCashFlow());
+  }
+
+  @Test
+  void financialAnalysisIncludesCapitalizedGraceInterestInPrincipalAndInItsCostDisclosure() {
+    actor();
+    tenant();
+    published(
+        CreditAmortizationPreviewFixtures.policy(
+            Map.of(
+                "vat.applyToInterest",
+                false,
+                "vat.applyToFees",
+                true,
+                "gracePolicies[0].deferredInterestTreatment",
+                "CAPITALIZE")));
+    var quote = service.preview(json(Map.of()));
+    var analysis =
+        CreditFinancialAnalysisService.calculate(
+            asCost(quote), CreditProductPolicyData.TirConvention.DATED_ACTUAL_365_FIXED);
+    assertTrue(analysis.cashFlowComplete());
+    assertEquals(CreditFinancialAnalysisData.RateStatus.CALCULATED, analysis.tir().status());
+    assertEquals(new BigDecimal("190350.00"), analysis.summary().totalGraceInterest());
+    assertEquals(new BigDecimal("1142100.00"), analysis.summary().totalRepaymentPrincipal());
+    assertEquals(new BigDecimal("0.00"), quote.schedule().totals().deferredInterest());
+  }
+
+  @Test
+  void financialAnalysisKeepsAnIncompleteQuoteExplicitAndSuppressesTir() {
+    actor();
+    tenant();
+    published(CreditProductPolicyFixtures.policy(), 1, new NativeTaxGroup(31, "IVA", null, 0));
+    var analysis =
+        CreditFinancialAnalysisService.calculate(
+            asCost(service.preview(json(Map.of()))),
+            CreditProductPolicyData.TirConvention.DATED_ACTUAL_365_FIXED);
+    assertFalse(analysis.cashFlowComplete());
+    assertNull(analysis.summary().totalCustomerFinancingCost());
+    assertNull(analysis.tir().annualPercentage());
+    assertEquals(
+        CreditFinancialAnalysisData.RateStatus.INCOMPLETE_CASH_FLOW, analysis.tir().status());
+  }
+
+  private static CreditCostPreviewData.Preview asCost(Preview preview) {
+    return CreditCostPreviewService.breakdown(
+        preview,
+        new CreditCostPreviewData.AccountingReadiness(
+            "mifos-standard-strategy",
+            List.of(),
+            true,
+            1,
+            List.of(),
+            false,
+            false,
+            null,
+            List.of()));
   }
 
   @Test
@@ -395,6 +481,20 @@ class CreditAmortizationPreviewServiceTest {
     assertFalse(quotation.satisfied());
     assertEquals(List.of("INTEREST_VAT_RATE_UNAVAILABLE"), quotation.reasons());
     verifyNoInteractions(nativeSchedule);
+  }
+
+  @Test
+  void pdUsesDatedInterestRatesAndPfBlocksAnUnapprovedVariableVatAnnuity() {
+    ready();
+    when(nativeSchedule.calculate(any())).thenReturn(new NativeSchedule(null, "unavailable"));
+    when(nativeAccess.taxGroup(31L, DATE.plusMonths(2)))
+        .thenReturn(new NativeTaxGroup(31, "IVA", new BigDecimal("8"), 1));
+    var p = service.preview(json(Map.of("amortizationType", "PD")));
+    assertEquals(new BigDecimal("2538.00"), p.schedule().periods().get(0).interestVat());
+    assertEquals(new BigDecimal("1269.00"), p.schedule().periods().get(1).interestVat());
+    var pf = service.preview(json(Map.of()));
+    assertFalse(pf.complete());
+    assertNotNull(blocker(pf, "PF_VARIABLE_INTEREST_VAT_UNVERIFIED"));
   }
 
   @Test

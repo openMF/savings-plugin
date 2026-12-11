@@ -15,6 +15,7 @@ import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import org.apache.fineract.creditproduct.CreditAmortizationPreviewData.Component;
 import org.apache.fineract.creditproduct.CreditAmortizationPreviewData.ComponentStatus;
 import org.apache.fineract.creditproduct.CreditAmortizationPreviewData.InstallmentBasis;
@@ -22,10 +23,8 @@ import org.apache.fineract.creditproduct.CreditAmortizationPreviewData.Period;
 import org.apache.fineract.creditproduct.CreditAmortizationPreviewData.Schedule;
 import org.apache.fineract.creditproduct.CreditAmortizationPreviewData.Terms;
 import org.apache.fineract.creditproduct.CreditAmortizationPreviewData.Totals;
-import org.apache.fineract.creditproduct.CreditProductPolicyData.AnnualFeeFinancing;
 import org.apache.fineract.creditproduct.CreditProductPolicyData.DayCountConvention;
 import org.apache.fineract.creditproduct.CreditProductPolicyData.DeferredInterestTreatment;
-import org.apache.fineract.creditproduct.CreditProductPolicyData.FeeRecurrence;
 import org.apache.fineract.creditproduct.CreditProductPolicyData.GraceMode;
 import org.apache.fineract.creditproduct.CreditProductPolicyData.NativeTaxGroup;
 import org.apache.fineract.creditproduct.CreditProductPolicyData.Policy;
@@ -59,7 +58,7 @@ public final class CreditAmortizationScheduleCalculator {
   /**
    * @param principal the total financed principal of the financing preview
    * @param interestVat VAT on interest, from {@link #interestVat}
-   * @param otherCharges per-installment charges, from {@link #otherCharges}
+   * @param otherCharges status of verified per-installment charges
    */
   public record Inputs(
       Terms terms,
@@ -67,7 +66,19 @@ public final class CreditAmortizationScheduleCalculator {
       int digits,
       RoundingMode mode,
       Component interestVat,
-      Component otherCharges) {}
+      Component otherCharges,
+      Map<LocalDate, BigDecimal> interestVatRates,
+      Map<LocalDate, BigDecimal> chargesByDueDate) {
+    public Inputs(
+        Terms terms,
+        BigDecimal principal,
+        int digits,
+        RoundingMode roundingMode,
+        Component interestVat,
+        Component otherCharges) {
+      this(terms, principal, digits, roundingMode, interestVat, otherCharges, Map.of(), Map.of());
+    }
+  }
 
   public static Schedule calculate(Inputs in) {
     var calculation = new Calculation(in);
@@ -87,7 +98,10 @@ public final class CreditAmortizationScheduleCalculator {
           null,
           "The policy version applies no VAT to interest.");
     String source = "NATIVE_TAX_GROUP:" + vat.taxGroupId();
-    if (group == null || group.activeComponents() == 0 || group.activePercentage() == null)
+    if (group == null
+        || group.activeComponents() == 0
+        || group.activePercentage() == null
+        || group.activePercentage().signum() < 0)
       return new Component(
           ComponentStatus.UNAVAILABLE,
           null,
@@ -98,35 +112,6 @@ public final class CreditAmortizationScheduleCalculator {
         group.activePercentage(),
         source,
         "Active native tax components of " + group.name() + " on the calculation date.");
-  }
-
-  /**
-   * One-time fees belong to the financing breakdown. Annual fees financed in later years would add
-   * to installments; until fees are integrated (PR 05) they make the totals unavailable.
-   */
-  public static Component otherCharges(Policy policy) {
-    var scheduled =
-        policy.fees().stream()
-            .filter(
-                f ->
-                    f.recurrence() == FeeRecurrence.ANNUAL
-                        && (f.annualFinancing() == AnnualFeeFinancing.FINANCE_FULL_TERM
-                            || f.annualFinancing()
-                                == AnnualFeeFinancing.CUSTOMER_PAYS_FIRST_YEAR_FINANCE_SUBSEQUENT))
-            .map(f -> f.code())
-            .toList();
-    if (scheduled.isEmpty())
-      return new Component(
-          ComponentStatus.NOT_APPLICABLE,
-          null,
-          null,
-          "No verified per-installment charge applies; one-time fees are in the financing"
-              + " breakdown.");
-    return new Component(
-        ComponentStatus.UNAVAILABLE,
-        null,
-        "POLICY_FEES:" + String.join(",", scheduled),
-        "Annual fees financed in later years are not scheduled yet.");
   }
 
   /** A repayment period's dates and the share of a year its interest covers. */
@@ -195,6 +180,7 @@ public final class CreditAmortizationScheduleCalculator {
       BigDecimal finalInstallmentCorrection) {}
 
   static final class Calculation {
+    final Inputs in;
     final Terms terms;
     final BigDecimal principal;
     final int digits;
@@ -204,6 +190,7 @@ public final class CreditAmortizationScheduleCalculator {
     final List<Slot> slots;
 
     Calculation(Inputs in) {
+      this.in = in;
       this.terms = in.terms();
       this.principal = in.principal().setScale(in.digits(), RoundingMode.UNNECESSARY);
       this.digits = in.digits();
@@ -236,7 +223,7 @@ public final class CreditAmortizationScheduleCalculator {
             }
             default -> {}
           }
-        BigDecimal tax = vat(payable);
+        BigDecimal tax = vat(payable, s.due());
         rows.add(
             new Period(
                 k,
@@ -250,8 +237,8 @@ public final class CreditAmortizationScheduleCalculator {
                 payable,
                 zero(),
                 tax,
-                charge(),
-                total(zero(), payable, zero(), tax),
+                charge(s.due()),
+                total(zero(), payable, zero(), tax, charge(s.due())),
                 capitalized,
                 waived,
                 balance.add(capitalized),
@@ -288,7 +275,7 @@ public final class CreditAmortizationScheduleCalculator {
         BigDecimal interest = interest(balance, s);
         boolean inGrace = k <= grace;
         BigDecimal paid = inGrace ? zero() : k == last ? balance : portion;
-        BigDecimal tax = vat(interest);
+        BigDecimal tax = vat(interest, s.due());
         rows.add(
             new Period(
                 k,
@@ -302,8 +289,8 @@ public final class CreditAmortizationScheduleCalculator {
                 interest,
                 zero(),
                 tax,
-                charge(),
-                total(paid, interest, zero(), tax),
+                charge(s.due()),
+                total(paid, interest, zero(), tax, charge(s.due())),
                 zero(),
                 zero(),
                 balance.subtract(paid),
@@ -335,8 +322,10 @@ public final class CreditAmortizationScheduleCalculator {
               ? evenShare(deferred, n)
               : zero();
       BigDecimal fixed = null;
-      if (vat.status() != ComponentStatus.UNAVAILABLE && charge() != null)
-        fixed = level.add(share).add(vatApplied() ? vat(share) : zero()).add(charge());
+      if (vat.status() != ComponentStatus.UNAVAILABLE
+          && charges.status() == ComponentStatus.NOT_APPLICABLE)
+        fixed =
+            level.add(share).add(vatApplied() ? vat(share, slots.get(first - 1).due()) : zero());
       List<Period> rows = new ArrayList<>();
       BigDecimal correction = zero();
       for (int k = first; k <= last; k++) {
@@ -348,13 +337,13 @@ public final class CreditAmortizationScheduleCalculator {
               case DISTRIBUTE_EVENLY -> k == last ? deferred : share;
               default -> zero();
             };
-        BigDecimal tax = vat(interest.add(collected));
+        BigDecimal tax = vat(interest.add(collected), s.due());
         // The level amount already carries VAT on interest when it applies; collected deferred
         // interest and its VAT come on top. Principal is what remains of the scheduled amount.
         BigDecimal scheduled =
             level
                 .add(collected)
-                .add(vatApplied() ? vat(collected) : zero())
+                .add(vatApplied() ? vat(collected, s.due()) : zero())
                 .subtract(interest)
                 .subtract(collected)
                 .subtract(vatApplied() ? tax : zero());
@@ -377,8 +366,8 @@ public final class CreditAmortizationScheduleCalculator {
                 interest,
                 collected,
                 tax,
-                charge(),
-                total(paid, interest, collected, tax),
+                charge(s.due()),
+                total(paid, interest, collected, tax, charge(s.due())),
                 zero(),
                 zero(),
                 balance.subtract(paid),
@@ -433,21 +422,29 @@ public final class CreditAmortizationScheduleCalculator {
     }
 
     /** VAT on a base, zero when VAT does not apply and null when it cannot be verified. */
-    BigDecimal vat(BigDecimal base) {
+    BigDecimal vat(BigDecimal base, LocalDate due) {
       return switch (vat.status()) {
-        case APPLIED -> base.multiply(vat.rate()).movePointLeft(2).setScale(digits, mode);
+        case APPLIED ->
+            base.multiply(in.interestVatRates().getOrDefault(due, vat.rate()))
+                .movePointLeft(2)
+                .setScale(digits, mode);
         case NOT_APPLICABLE -> zero();
         case UNAVAILABLE -> null;
       };
     }
 
-    BigDecimal charge() {
-      return charges.status() == ComponentStatus.NOT_APPLICABLE ? zero() : null;
+    BigDecimal charge(LocalDate due) {
+      return charges.status() == ComponentStatus.UNAVAILABLE
+          ? null
+          : in.chargesByDueDate().getOrDefault(due, zero());
     }
 
     BigDecimal total(
-        BigDecimal principal, BigDecimal interest, BigDecimal deferred, BigDecimal tax) {
-      BigDecimal charge = charge();
+        BigDecimal principal,
+        BigDecimal interest,
+        BigDecimal deferred,
+        BigDecimal tax,
+        BigDecimal charge) {
       return tax == null || charge == null
           ? null
           : principal.add(interest).add(deferred).add(tax).add(charge);

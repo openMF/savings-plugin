@@ -14,7 +14,6 @@ import io.restassured.path.json.config.JsonPathConfig;
 import io.restassured.response.Response;
 import java.math.BigDecimal;
 import java.time.LocalDate;
-import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -157,6 +156,10 @@ abstract class CreditQuotationHttpTestSupport extends SavingsIntegrationTestBase
   }
 
   long charge(String name, double amount, int calculation) {
+    return charge(name, amount, calculation, null);
+  }
+
+  long charge(String name, double amount, int calculation, Long taxGroupId) {
     var charge =
         map(
             "name",
@@ -179,6 +182,7 @@ abstract class CreditQuotationHttpTestSupport extends SavingsIntegrationTestBase
             false,
             "locale",
             "en");
+    if (taxGroupId != null) charge.put("taxGroupId", taxGroupId);
     return post("/v1/charges", charge);
   }
 
@@ -278,28 +282,19 @@ abstract class CreditQuotationHttpTestSupport extends SavingsIntegrationTestBase
     return username;
   }
 
-  /**
-   * Publishes the policy effective on the tenant's business date. Publication rejects past dates,
-   * so the first accepted candidate around the UTC date is the tenant's business date, whatever
-   * time zone the tenant uses.
-   */
+  /** Publishes the new policy on the business date recorded by Fineract for its draft. */
   LocalDate publishOnBusinessDate(long product) {
-    LocalDate utc = LocalDate.now(ZoneOffset.UTC);
-    for (LocalDate candidate : List.of(utc.minusDays(1), utc, utc.plusDays(1))) {
-      var spec = SavingsTestUtils.requestSpecWithAuth(getFineractPort(), "mifos", "password");
-      spec.body(
-          CreditProductJson.JSON.toJson(
-              Map.of("expectedRevision", 1, "effectiveFrom", candidate.toString())));
-      var response =
-          given(spec)
-              .post(SavingsTestUtils.CONTEXT_PATH + "/api" + POLICIES + "/" + product + "/publish");
-      if (response.statusCode() == 200) {
-        assertEquals("EFFECTIVE", response.jsonPath().getString("status"), response::asString);
-        return candidate;
-      }
-      assertEquals(400, response.statusCode(), response::asString);
-    }
-    throw new AssertionError("The tenant business date is not within a day of the UTC date.");
+    String policyPath = POLICIES + "/" + product;
+    var history = call("GET", policyPath + "/history", null, 200).jsonPath();
+    LocalDate businessDate = LocalDate.parse(history.getString("[0].businessDate"));
+    var published =
+        call(
+            "POST",
+            policyPath + "/publish",
+            Map.of("expectedRevision", 1, "effectiveFrom", businessDate.toString()),
+            200);
+    assertEquals("EFFECTIVE", published.jsonPath().getString("status"), published::asString);
+    return businessDate;
   }
 
   String writes() {
