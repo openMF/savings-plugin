@@ -63,7 +63,7 @@ public class CreditFinancingPreviewService {
    * native configuration it used. Callers authorize the actor and validate the request first.
    */
   public Evaluation evaluate(Request request, AppUser actor, LocalDate today) {
-    access.visibleClient(request.clientId(), actor.getOffice().getHierarchy());
+    var client = access.visibleClient(request.clientId(), actor.getOffice().getHierarchy());
     var product = nativeAccess.product(request.loanProductId());
     var version = versions.effective(request.loanProductId(), today);
     if (version == null) throw new CreditProductPolicyService.VersionNotFound();
@@ -153,7 +153,7 @@ public class CreditFinancingPreviewService {
                   .orElse(null);
             });
     return new Evaluation(
-        CreditFinancingPreviewCalculator.calculate(inputs), version, product, inputs);
+        CreditFinancingPreviewCalculator.calculate(inputs), version, product, inputs, client);
   }
 
   /** One authorized snapshot of financing evidence; term-aware pricing reuses those inputs. */
@@ -161,9 +161,12 @@ public class CreditFinancingPreviewService {
       Preview preview,
       Version version,
       NativeLoanProduct product,
-      CreditFinancingPreviewCalculator.Inputs inputs) {
-    Preview price(CreditAmortizationPreviewData.Terms terms) {
-      return CreditFinancingPreviewCalculator.calculate(inputs.withTerms(terms));
+      CreditFinancingPreviewCalculator.Inputs inputs,
+      CreditFinancingPreviewAccess.ClientReference client) {
+    Preview price(
+        CreditAmortizationPreviewData.Terms terms,
+        java.util.Map<String, CreditBonusAssessment.Applied> bonuses) {
+      return CreditFinancingPreviewCalculator.calculate(inputs.withTerms(terms, bonuses));
     }
   }
 

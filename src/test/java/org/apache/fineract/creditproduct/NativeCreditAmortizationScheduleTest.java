@@ -104,9 +104,22 @@ class NativeCreditAmortizationScheduleTest {
                 BigDecimal.ZERO));
     assertEquals(
         List.of(
-            new NativePeriod(1, due, BigDecimal.ZERO, new BigDecimal("15862.500000")),
             new NativePeriod(
-                2, due.plusMonths(1), new BigDecimal("19828.13"), new BigDecimal("15862.50"))),
+                1,
+                due,
+                BigDecimal.ZERO,
+                new BigDecimal("15862.500000"),
+                BigDecimal.ZERO,
+                new BigDecimal("15862.500000"),
+                new BigDecimal("951750.00")),
+            new NativePeriod(
+                2,
+                due.plusMonths(1),
+                new BigDecimal("19828.13"),
+                new BigDecimal("15862.50"),
+                BigDecimal.ZERO,
+                new BigDecimal("35690.63"),
+                new BigDecimal("931921.87"))),
         NativeCreditAmortizationSchedule.periods(rows));
   }
 

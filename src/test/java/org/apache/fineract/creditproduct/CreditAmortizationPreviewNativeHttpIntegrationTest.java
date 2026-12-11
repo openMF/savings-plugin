@@ -85,7 +85,9 @@ class CreditAmortizationPreviewNativeHttpIntegrationTest extends CreditQuotation
             2,
             Boolean.TRUE.equals(policy.get("fees[0].vatApplicable")) ? group : null);
     long insurance = charge("Seguro " + name, 21500, 1);
-    long id = loanProduct(name, List.of(commission), true, product);
+    var nativeCharges = List.of(commission);
+    if (policy.get("fees") instanceof List<?> fees && fees.isEmpty()) nativeCharges = List.of();
+    long id = loanProduct(name, nativeCharges, true, product);
     var ids = new CreditProductPolicyFixtures.Ids(renewal, commission, insurance, group, tcg);
     call("PUT", POLICIES + "/" + id, CreditProductPolicyFixtures.request(0, ids, policy), 200);
     LocalDate today = publishOnBusinessDate(id);
@@ -457,6 +459,9 @@ class CreditAmortizationPreviewNativeHttpIntegrationTest extends CreditQuotation
     assertAmount("951750", p.get("schedule.totals.principal"));
     assertAmount("0", p.get("schedule.totals.finalOutstandingPrincipal"));
     // VAT is outside native principal and interest, so the PD schedule is still comparable.
+    assertTrue(
+        p.getList("nativeComparison.fullComparison.reasons")
+            .contains("NATIVE_INSTALLMENT_VAT_UNAVAILABLE"));
     assertEquals("MATCHED", p.getString("nativeComparison.status"), () -> comparison(p));
     assertEquals(0, p.getInt("nativeComparison.nativeAmortizationMethod"));
     assertEquals(60, p.getInt("nativeComparison.comparedPeriods"));
@@ -490,5 +495,291 @@ class CreditAmortizationPreviewNativeHttpIntegrationTest extends CreditQuotation
     assertEquals(p.getString("financing.previewHash"), pf.getString("financing.previewHash"));
     assertNotEquals(p.getString("previewHash"), pf.getString("previewHash"));
     assertEquals(before, writes() + loanProductRows());
+  }
+
+  static final String COST = "/v1/credit-quotations/cost-preview";
+  static final String READINESS = "/v1/credit-quotations/origination-readiness";
+
+  @Test
+  void readinessPinsTheQuoteAndUsesApprovedPropertyAndNativeSavingsEvidence() {
+    var settings = new java.util.HashMap<String, Object>(NATIVE_GRACE);
+    settings.put("collateral.ltvExposureBasis", "TOTAL_FINANCED_PRINCIPAL");
+    settings.put(
+        "creditLineLimits", List.of(map("creditLine", "AUTO", "maximumFinancedPrincipal", 800000)));
+    settings.put("tirConvention", "DATED_ACTUAL_365_FIXED");
+    var q = quotation("Property", YEARLY_RATE, settings);
+    var other = quotation("Other", YEARLY_RATE, settings);
+    String date = q.today().toString();
+    long account =
+        post(
+            "/v1/savingsaccounts",
+            dated("clientId", q.client(), "productId", tcg, "submittedOnDate", date));
+    call(
+        "POST",
+        "/v1/savingsaccounts/" + account + "?command=approve",
+        dated("approvedOnDate", date),
+        200);
+    call(
+        "POST",
+        "/v1/savingsaccounts/" + account + "?command=activate",
+        dated("activatedOnDate", date),
+        200);
+    long cash =
+        post(
+            "/v1/paymenttypes",
+            map(
+                "name",
+                "TCG Cash " + suffix,
+                "description",
+                "WEB-1555 collateral fixture",
+                "isCashPayment",
+                true,
+                "position",
+                1));
+    call(
+        "POST",
+        "/v1/savingsaccounts/" + account + "/transactions?command=deposit",
+        dated("transactionDate", date, "transactionAmount", 25000, "paymentTypeId", cash),
+        200);
+    executeSqlInDefaultTenant(
+        """
+        INSERT INTO m_credit_property_valuation
+          (reference,client_id,loan_product_id,currency_code,appraised_value,effective_from,valid_through,approved_by)
+        VALUES (%s,%s,%s,'MXN',500000,%s,%s,(SELECT id FROM m_appuser WHERE username='mifos')),
+          (%s,%s,%s,'MXN',500000,%s,%s,(SELECT id FROM m_appuser WHERE username='mifos'));
+        """,
+        "VALID-" + suffix,
+        q.client(),
+        q.product(),
+        date,
+        q.today().plusDays(5).toString(),
+        "WRONG-" + suffix,
+        other.client(),
+        q.product(),
+        date,
+        q.today().plusDays(5).toString());
+    var financing = q.financing();
+    financing.put("policyVersion", 1);
+    financing.put("collateralSavingsAccountIds", List.of(account));
+    var quotation = q.schedule("financing", financing);
+    var cost = decimals(call("POST", COST, quotation, 200));
+    var request =
+        map(
+            "quotation",
+            quotation,
+            "creditLine",
+            "AUTO",
+            "costPreviewHash",
+            cost.getString("previewHash"),
+            "valuationReference",
+            "VALID-" + suffix);
+    String before = writes();
+
+    var assessment = decimals(call("POST", READINESS, request, 200));
+    assertTrue(assessment.getBoolean("customer.eligible"));
+    assertFalse(assessment.getBoolean("productEligible"));
+    assertAmount("400000", assessment.get("ltv.maximumPermissibleExposure"));
+    assertAmount("551750", assessment.get("ltv.excessExposure"));
+    assertAmount("25000", assessment.get("liquidCollateral.verifiedAvailableAmount"));
+    assertFalse(assessment.getBoolean("liquidCollateral.balanceSufficient"));
+    assertTrue(
+        assessment
+            .getList("blockers.code")
+            .containsAll(
+                List.of(
+                    "LTV_LIMIT_EXCEEDED",
+                    "CREDIT_LINE_PRINCIPAL_LIMIT_EXCEEDED",
+                    "LIQUID_COLLATERAL_SHORTFALL",
+                    "BINDING_LIQUID_GUARANTEE_UNVERIFIED",
+                    "NATIVE_ACCOUNTING_RULE_UNVERIFIED",
+                    "NATIVE_ORIGINATION_NOT_ENFORCED_BY_PLUGIN")));
+    assertFalse(assessment.getBoolean("readyForOrigination"));
+    assertEquals("CALCULATED", assessment.getString("tir.status"));
+    assertEquals("METHODOLOGY_UNAPPROVED", assessment.getString("cat.status"));
+
+    request.put("previousAssessmentHash", assessment.getString("assessmentHash"));
+    call("POST", READINESS, request, 200);
+    request.put("valuationReference", "WRONG-" + suffix);
+    call("POST", READINESS, request, 409);
+    request.remove("previousAssessmentHash");
+    var wrong = decimals(call("POST", READINESS, request, 200));
+    assertTrue(wrong.getList("ltv.blockers.code").contains("PROPERTY_VALUATION_UNVERIFIED"));
+    assertNull(wrong.get("ltv.valuation"));
+    financing.put("quotationAmount", 1010000);
+    call("POST", READINESS, request, 409);
+    financing.put("policyVersion", 2);
+    call("POST", READINESS, request, 409);
+    assertEquals(before, writes());
+
+    String limited =
+        user(
+            "CALCULATE_CREDIT_COST_PREVIEW",
+            "CALCULATE_CREDIT_FINANCING_PREVIEW",
+            "CALCULATE_CREDIT_AMORTIZATION_PREVIEW",
+            "CALCULATE_CREDIT_FINANCIAL_ANALYSIS",
+            "READ_CLIENT",
+            "READ_SAVINGSACCOUNT");
+    call(limited, "POST", READINESS, request, 403);
+  }
+
+  @Test
+  void bonusesRepriceTheNativeFeeOnceAndRequireQuoteBoundApproval() {
+    var policy = new java.util.HashMap<String, Object>(NATIVE_GRACE);
+    policy.put("fees[0].vatApplicable", true);
+    policy.put("fees[0].vatAmountMode", "TAX_INCLUSIVE");
+    policy.put(
+        "bonuses",
+        List.of(
+            map(
+                "code",
+                "COMMISSION_DISCOUNT",
+                "type",
+                "COMMISSION_DISCOUNT",
+                "maximumPercentage",
+                50,
+                "requiresAuthorization",
+                true),
+            map(
+                "code",
+                "INSURANCE_BONUS",
+                "type",
+                "LIFE_INSURANCE_BONUS",
+                "maximumPercentage",
+                25,
+                "requiresAuthorization",
+                false)));
+    var q = quotation("Bonus", YEARLY_RATE, policy);
+    var financing = q.financing();
+    financing.put("policyVersion", 1);
+    var base = decimals(call("POST", FINANCING, financing, 200));
+    var quotation = q.schedule("financing", financing);
+    var original = decimals(call("POST", COST, quotation, 200));
+    var terms =
+        CreditProductJson.JSON.fromJson(
+            CreditProductJson.JSON.toJson(original.getMap("amortization.terms")),
+            CreditAmortizationPreviewData.Terms.class);
+    String termsHash = CreditProductJson.sha256(CreditProductJson.JSON.toJson(terms));
+    String reference = "APPROVED-" + suffix;
+    String fee = base.getString("charges[0].code");
+    var commission =
+        map(
+            "bonusCode",
+            "COMMISSION_DISCOUNT",
+            "feeCode",
+            fee,
+            "percentage",
+            50,
+            "approvalReference",
+            reference);
+    var insurance =
+        map(
+            "bonusCode",
+            "INSURANCE_BONUS",
+            "feeCode",
+            base.getString("charges[1].code"),
+            "percentage",
+            25);
+    quotation.put("bonuses", List.of(commission, insurance));
+    call("POST", COST, quotation, 400);
+    executeSqlInDefaultTenant(
+        """
+        INSERT INTO m_credit_bonus_approval
+          (reference,client_id,loan_product_id,financing_hash,terms_hash,bonus_code,fee_code,
+           percentage,effective_from,valid_through,approved_by)
+        VALUES (%s,%s,%s,%s,%s,'COMMISSION_DISCOUNT',%s,50,%s,%s,
+          (SELECT id FROM m_appuser WHERE username='mifos'));
+        """,
+        reference,
+        q.client(),
+        q.product(),
+        base.getString("previewHash"),
+        termsHash,
+        fee,
+        q.today().toString(),
+        q.today().plusDays(10).toString());
+
+    String before = writes();
+    var adjusted = decimals(call("POST", COST, quotation, 200));
+    assertAmount("925875", adjusted.get("amortization.financing.amounts.totalFinancedPrincipal"));
+    assertAmount("883875", adjusted.get("amortization.financing.amounts.netCustomerProceeds"));
+    assertAmount(
+        "51750",
+        adjusted.get(
+            "amortization.financing.feeAssessments.find { it.code == 'ORIGINATION_COMMISSION' }.originalTotal"));
+    assertAmount(
+        "25875",
+        adjusted.get(
+            "amortization.financing.feeAssessments.find { it.code == 'ORIGINATION_COMMISSION' }.total"));
+    assertAmount(
+        "7137.93",
+        adjusted.get(
+            "amortization.financing.feeAssessments.find { it.code == 'ORIGINATION_COMMISSION' }.originalFeeVat"));
+    assertAmount(
+        "3568.97",
+        adjusted.get(
+            "amortization.financing.feeAssessments.find { it.code == 'ORIGINATION_COMMISSION' }.feeVat"));
+    assertAmount(
+        "21500",
+        adjusted.get(
+            "amortization.financing.feeAssessments.find { it.code == 'LIFE_INSURANCE' }.originalTotal"));
+    assertAmount(
+        "16125",
+        adjusted.get(
+            "amortization.financing.feeAssessments.find { it.code == 'LIFE_INSURANCE' }.total"));
+    assertNotEquals(original.getString("previewHash"), adjusted.getString("previewHash"));
+    financing.put("quotationAmount", 1010000);
+    call("POST", COST, quotation, 400);
+    financing.put("quotationAmount", 1000000);
+    quotation.put("bonuses", List.of(commission, commission));
+    call("POST", COST, quotation, 400);
+    quotation.put(
+        "bonuses",
+        List.of(
+            map(
+                "bonusCode",
+                "INSURANCE_BONUS",
+                "feeCode",
+                base.getString("charges[1].code"),
+                "percentage",
+                26)));
+    call("POST", COST, quotation, 400);
+    assertEquals(before, writes());
+  }
+
+  @Test
+  void readinessVerifiesBothNativeSchedulesWhenEveryFinancialColumnMatches() {
+    var policy = new java.util.HashMap<String, Object>(NATIVE_GRACE);
+    policy.put("fees", List.of());
+    policy.remove("vat.applyToInterest");
+    policy.remove("vat.applyToFees");
+    policy.put("vat", null);
+    var q = quotation("Parity", YEARLY_RATE, policy);
+    for (String method : List.of("PF", "PD")) {
+      var financing = q.financing();
+      financing.put("policyVersion", 1);
+      financing.put(
+          "quotationAmount", 1057500); // Gives the established 951,750 native test principal.
+      var quotation = q.schedule("financing", financing, "amortizationType", method);
+      var cost = decimals(call("POST", COST, quotation, 200));
+      var p =
+          decimals(
+              call(
+                  "POST",
+                  READINESS,
+                  map(
+                      "quotation",
+                      quotation,
+                      "creditLine",
+                      "CSAF",
+                      "costPreviewHash",
+                      cost.getString("previewHash")),
+                  200));
+      assertEquals(
+          "MATCHED",
+          p.getString("nativeComparison.fullComparison.status"),
+          () -> String.valueOf(p.getMap("nativeComparison")));
+      assertEquals(List.of(true, true, false), p.getList("capabilities.satisfied"));
+      assertFalse(p.getBoolean("readyForOrigination"));
+    }
   }
 }

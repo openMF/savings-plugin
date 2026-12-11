@@ -67,7 +67,8 @@ class CreditAmortizationPreviewServiceTest {
               evidence,
               new CreditFinancingPreviewValidation()),
           new CreditAmortizationPreviewValidation(),
-          nativeSchedule);
+          nativeSchedule,
+          new CreditBonusAssessment(null));
 
   @AfterEach
   void clear() {

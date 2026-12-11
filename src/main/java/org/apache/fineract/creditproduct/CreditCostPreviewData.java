@@ -31,7 +31,12 @@ public final class CreditCostPreviewData {
 
   public record GlMapping(String role, Long chargeId, long accountId, boolean valid) {}
 
-  public record RepaymentEvidence(long renewalLoanId, long repayments, long reversedRepayments) {}
+  public record RepaymentEvidence(
+      long renewalLoanId,
+      long repayments,
+      long reversedRepayments,
+      long repaymentJournalRows,
+      long reversedRepaymentJournalRows) {}
 
   public record AccountingReadiness(
       String transactionStrategy,

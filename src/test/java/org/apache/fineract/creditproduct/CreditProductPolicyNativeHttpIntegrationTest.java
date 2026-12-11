@@ -11,7 +11,6 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import io.restassured.response.Response;
 import java.time.LocalDate;
-import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -330,7 +329,8 @@ class CreditProductPolicyNativeHttpIntegrationTest extends SavingsIntegrationTes
             .getBoolean("publishable"));
     call("PUT", ROOT + "/" + product, json, 409);
 
-    LocalDate effective = LocalDate.now(ZoneOffset.UTC).plusDays(1);
+    var audit = call("GET", ROOT + "/" + product + "/history", null, 200).jsonPath();
+    LocalDate effective = LocalDate.parse(audit.getString("[0].businessDate")).plusDays(1);
     var version =
         call(
                 "POST",

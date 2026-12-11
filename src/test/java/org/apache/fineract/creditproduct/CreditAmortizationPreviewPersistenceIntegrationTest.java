@@ -53,7 +53,7 @@ class CreditAmortizationPreviewPersistenceIntegrationTest
       var j = new JdbcTemplate(entry.getValue());
       j.execute("CREATE TABLE m_office(id bigint PRIMARY KEY,hierarchy varchar(100))");
       j.execute(
-          "CREATE TABLE m_client(id bigint PRIMARY KEY,office_id bigint REFERENCES m_office(id))");
+          "CREATE TABLE m_client(id bigint PRIMARY KEY,office_id bigint REFERENCES m_office(id), status_enum int DEFAULT 300, legal_form_enum int DEFAULT 1)");
       j.execute(
           "CREATE TABLE m_loan(id bigint PRIMARY KEY,client_id bigint,product_id bigint,"
               + "currency_code varchar(3),loan_status_id smallint)");
@@ -121,11 +121,13 @@ class CreditAmortizationPreviewPersistenceIntegrationTest
             terms -> {
               nativeCalls.add(terms);
               return new NativeSchedule(null, "NATIVE_SCHEDULE_FAILED:recorded");
-            });
+            },
+            new CreditBonusAssessment(null));
     client = product + 60;
     branchClient = product + 61;
     for (var ds : sources.values())
-      new JdbcTemplate(ds).update("INSERT INTO m_client VALUES (?,2),(?,3)", client, branchClient);
+      new JdbcTemplate(ds)
+          .update("INSERT INTO m_client(id,office_id) VALUES (?,2),(?,3)", client, branchClient);
   }
 
   @Test

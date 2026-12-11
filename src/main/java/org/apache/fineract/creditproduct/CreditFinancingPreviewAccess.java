@@ -9,6 +9,7 @@ package org.apache.fineract.creditproduct;
 import static org.apache.fineract.creditproduct.CreditFinancingPreviewValidation.invalid;
 
 import lombok.RequiredArgsConstructor;
+import org.apache.fineract.portfolio.client.domain.LegalForm;
 import org.apache.fineract.portfolio.client.exception.ClientNotFoundException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
@@ -30,14 +31,35 @@ public class CreditFinancingPreviewAccess {
 
   public record AccountReference(long id, long productId, String currencyCode) {}
 
-  public void visibleClient(long clientId, String hierarchy) {
-    if (jdbc.queryForList(
-            "SELECT c.id FROM m_client c JOIN m_office o ON o.id=c.office_id"
+  public record ClientReference(boolean active, LegalForm legalForm) {
+    CreditProductPolicyData.CustomerType customerType() {
+      return legalForm == LegalForm.PERSON
+          ? CreditProductPolicyData.CustomerType.NATURAL_PERSON
+          : legalForm == LegalForm.ENTITY
+              ? CreditProductPolicyData.CustomerType.LEGAL_ENTITY
+              : null;
+    }
+
+    boolean eligibleFor(CreditProductPolicyData.Policy policy) {
+      var type = customerType();
+      return active && type != null && policy.targetCustomerTypes().contains(type);
+    }
+  }
+
+  public ClientReference visibleClient(long clientId, String hierarchy) {
+    return jdbc
+        .query(
+            "SELECT c.status_enum,c.legal_form_enum FROM m_client c JOIN m_office o ON o.id=c.office_id"
                 + " WHERE c.id=? AND o.hierarchy LIKE ?",
-            Long.class,
+            (rs, row) ->
+                new ClientReference(
+                    rs.getInt("status_enum") == ACTIVE,
+                    LegalForm.fromInt(rs.getInt("legal_form_enum"))),
             clientId,
             hierarchy + "%")
-        .isEmpty()) throw new ClientNotFoundException(clientId);
+        .stream()
+        .findFirst()
+        .orElseThrow(() -> new ClientNotFoundException(clientId));
   }
 
   public AccountReference renewalLoan(long clientId, long loanId) {

@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.3.xsd">
+  <changeSet author="fineract" id="ss-114-credit-origination-permissions">
+    <insert tableName="m_permission"><column name="grouping" value="portfolio"/><column name="code" value="ASSESS_CREDIT_ORIGINATION_READINESS"/><column name="entity_name" value="CREDIT_ORIGINATION_READINESS"/><column name="action_name" value="ASSESS"/><column name="can_maker_checker" valueBoolean="false"/></insert>
+    <insert tableName="m_permission"><column name="grouping" value="portfolio"/><column name="code" value="APPLY_CREDIT_QUOTATION_BONUS"/><column name="entity_name" value="CREDIT_QUOTATION_BONUS"/><column name="action_name" value="APPLY"/><column name="can_maker_checker" valueBoolean="false"/></insert>
+  </changeSet>
+  <!-- Evidence written by a trusted institutional process. Quotation endpoints only read it. -->
+  <changeSet author="fineract" id="ss-114-credit-property-valuations">
+    <createTable tableName="m_credit_property_valuation">
+      <column name="reference" type="VARCHAR(80)"><constraints primaryKey="true" nullable="false"/></column>
+      <column name="client_id" type="BIGINT"><constraints nullable="false"/></column>
+      <column name="loan_product_id" type="BIGINT"><constraints nullable="false"/></column>
+      <column name="currency_code" type="VARCHAR(3)"><constraints nullable="false"/></column>
+      <column name="appraised_value" type="DECIMAL(19,6)"><constraints nullable="false"/></column>
+      <column name="effective_from" type="DATE"><constraints nullable="false"/></column>
+      <column name="valid_through" type="DATE"><constraints nullable="false"/></column>
+      <column name="approved_by" type="BIGINT"><constraints nullable="false"/></column>
+      <column name="revoked" type="BOOLEAN" defaultValueBoolean="false"><constraints nullable="false"/></column>
+    </createTable>
+  </changeSet>
+  <changeSet author="fineract" id="ss-114-credit-bonus-approvals">
+    <createTable tableName="m_credit_bonus_approval">
+      <column name="reference" type="VARCHAR(80)"><constraints primaryKey="true" nullable="false"/></column>
+      <column name="client_id" type="BIGINT"><constraints nullable="false"/></column>
+      <column name="loan_product_id" type="BIGINT"><constraints nullable="false"/></column>
+      <column name="financing_hash" type="VARCHAR(64)"><constraints nullable="false"/></column>
+      <column name="terms_hash" type="VARCHAR(64)"><constraints nullable="false"/></column>
+      <column name="bonus_code" type="VARCHAR(40)"><constraints nullable="false"/></column>
+      <column name="fee_code" type="VARCHAR(40)"><constraints nullable="false"/></column>
+      <column name="percentage" type="DECIMAL(9,6)"><constraints nullable="false"/></column>
+      <column name="effective_from" type="DATE"><constraints nullable="false"/></column>
+      <column name="valid_through" type="DATE"><constraints nullable="false"/></column>
+      <column name="approved_by" type="BIGINT"><constraints nullable="false"/></column>
+      <column name="revoked" type="BOOLEAN" defaultValueBoolean="false"><constraints nullable="false"/></column>
+    </createTable>
+  </changeSet>
+</databaseChangeLog>
