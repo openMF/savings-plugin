@@ -53,6 +53,7 @@ public class CreditAmortizationPreviewService {
   private final CreditFinancingPreviewService financing;
   private final CreditAmortizationPreviewValidation validation;
   private final CreditAmortizationNativeSchedule nativeSchedule;
+  private final CreditBonusAssessment bonusAssessment;
 
   /**
    * The preview embeds the financing breakdown, so it also requires the financing preview
@@ -75,7 +76,8 @@ public class CreditAmortizationPreviewService {
             () -> financing.evaluate(request.financing(), actor, today));
     var policy = evaluation.version().policy();
     var terms = CreditAmortizationTerms.resolve(request, policy, today);
-    var quote = policy.fees().isEmpty() ? evaluation.preview() : evaluation.price(terms);
+    var bonuses = bonusAssessment.resolve(request.bonuses(), evaluation, terms, actor);
+    var quote = policy.fees().isEmpty() ? evaluation.preview() : evaluation.price(terms, bonuses);
     if (request.financingPreviewHash() != null
         && !request.financingPreviewHash().equals(evaluation.preview().previewHash())
         && !request.financingPreviewHash().equals(quote.previewHash()))
@@ -145,8 +147,7 @@ public class CreditAmortizationPreviewService {
           "At least one annual installment fee could not be assessed. Payment totals are omitted.");
     boolean complete = incomplete.isEmpty();
 
-    var comparison =
-        compare(terms, schedule, complete, product, request.financing().clientId(), today);
+    var comparison = compare(terms, schedule, complete, product, quote, today);
     switch (comparison.status()) {
       case NOT_EQUIVALENT ->
           blockers.add(
@@ -292,7 +293,7 @@ public class CreditAmortizationPreviewService {
       Schedule schedule,
       boolean complete,
       NativeLoanProduct product,
-      long clientId,
+      CreditFinancingPreviewData.Preview quote,
       LocalDate today) {
     int method = terms.amortizationType().nativeAmortizationMethod();
     if (schedule == null || !complete)
@@ -307,9 +308,10 @@ public class CreditAmortizationPreviewService {
     if (!reasons.isEmpty())
       return new NativeComparison(
           NativeComparisonStatus.NOT_EQUIVALENT, method, reasons, 0, 0, List.of());
-    var nativeTerms = CreditAmortizationNativeComparison.terms(schedule, product, clientId, today);
-    return CreditAmortizationNativeComparison.compare(
-        schedule, nativeTerms, nativeSchedule.calculate(nativeTerms));
+    var nativeTerms =
+        CreditAmortizationNativeComparison.terms(schedule, product, quote.clientId(), today);
+    return CreditAmortizationNativeComparison.compareFinancialColumns(
+        schedule, nativeTerms, nativeSchedule.calculate(nativeTerms), quote, product);
   }
 
   /** Financial execution is never supported by a preview: it does not authorize origination. */

@@ -75,7 +75,35 @@ public final class CreditFinancingPreviewCalculator {
       LocalDate businessDate,
       RoundingMode roundingMode,
       Terms terms,
-      Function<LocalDate, NativeTaxGroup> taxGroups) {
+      Function<LocalDate, NativeTaxGroup> taxGroups,
+      Map<String, CreditBonusAssessment.Applied> bonuses) {
+    public Inputs(
+        Request request,
+        Version version,
+        NativeLoanProduct product,
+        List<NativeCharge> charges,
+        RenewalEvidence renewal,
+        List<CollateralEvidence> collateral,
+        boolean nativeChanged,
+        LocalDate businessDate,
+        RoundingMode roundingMode,
+        Terms terms,
+        Function<LocalDate, NativeTaxGroup> taxGroups) {
+      this(
+          request,
+          version,
+          product,
+          charges,
+          renewal,
+          collateral,
+          nativeChanged,
+          businessDate,
+          roundingMode,
+          terms,
+          taxGroups,
+          Map.of());
+    }
+
     public Inputs(
         Request request,
         Version version,
@@ -101,6 +129,11 @@ public final class CreditFinancingPreviewCalculator {
     }
 
     Inputs withTerms(Terms selectedTerms) {
+      return withTerms(selectedTerms, Map.of());
+    }
+
+    Inputs withTerms(
+        Terms selectedTerms, Map<String, CreditBonusAssessment.Applied> selectedBonuses) {
       return new Inputs(
           request,
           version,
@@ -112,7 +145,8 @@ public final class CreditFinancingPreviewCalculator {
           businessDate,
           roundingMode,
           selectedTerms,
-          taxGroups);
+          taxGroups,
+          selectedBonuses);
     }
   }
 
@@ -538,6 +572,11 @@ public final class CreditFinancingPreviewCalculator {
       boolean percentage = isPercentage(charge);
       boolean excluded = occurrence.collection() == EXCLUDED;
       BigDecimal net = excluded ? zero() : nativeAmount(i, charge, base);
+      var bonus = excluded ? null : in.bonuses().get(fee.code());
+      BigDecimal original = net;
+      if (bonus != null && net != null) net = net.subtract(percent(net, bonus.percentage()));
+      BigDecimal originalNet = original;
+      BigDecimal originalVat = original == null ? null : zero();
       BigDecimal tax = net == null ? null : zero();
       BigDecimal rate = null;
       Long groupId = policy.vat() == null ? null : policy.vat().taxGroupId();
@@ -551,6 +590,8 @@ public final class CreditFinancingPreviewCalculator {
               "The published fee must specify whether the native amount includes VAT.");
           net = null;
           tax = null;
+          originalNet = null;
+          originalVat = null;
         } else if (group == null
             || group.activeComponents() == 0
             || group.activePercentage() == null
@@ -565,13 +606,18 @@ public final class CreditFinancingPreviewCalculator {
                   + ".");
           net = null;
           tax = null;
+          originalNet = null;
+          originalVat = null;
         } else {
           rate = group.activePercentage();
           if (net != null && fee.vatAmountMode() == VatAmountMode.TAX_INCLUSIVE) {
             tax = net.multiply(rate).divide(HUNDRED.add(rate), digits, mode);
             net = net.subtract(tax);
+            originalVat = original.multiply(rate).divide(HUNDRED.add(rate), digits, mode);
+            originalNet = original.subtract(originalVat);
           } else if (net != null) {
             tax = percent(net, rate);
+            originalVat = percent(original, rate);
           }
         }
       }
@@ -592,7 +638,11 @@ public final class CreditFinancingPreviewCalculator {
               taxable ? fee.vatAmountMode() : null,
               net,
               tax,
-              add(net, tax));
+              add(net, tax),
+              bonus,
+              bonus == null ? null : originalNet,
+              bonus == null ? null : originalVat,
+              bonus == null ? null : add(originalNet, originalVat));
       assessments.add(result);
       return result;
     }
@@ -707,7 +757,10 @@ public final class CreditFinancingPreviewCalculator {
               "Native Fineract did not provide an available balance.",
               null);
           verified = null;
-        } else if (verified != null) verified = verified.add(scaled(account.availableBalance()));
+        } else if (verified != null)
+          verified =
+              verified.add(
+                  account.availableBalance().max(zero()).setScale(digits, RoundingMode.DOWN));
       }
       if (c == null || c.liquidCollateralPercentage().signum() == 0)
         return new BigDecimal[] {zero(), verified, zero()};

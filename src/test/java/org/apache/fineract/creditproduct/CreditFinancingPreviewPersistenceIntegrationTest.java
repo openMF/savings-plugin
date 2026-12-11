@@ -55,7 +55,7 @@ class CreditFinancingPreviewPersistenceIntegrationTest extends CreditProductPoli
       var j = new JdbcTemplate(entry.getValue());
       j.execute("CREATE TABLE m_office(id bigint PRIMARY KEY,hierarchy varchar(100))");
       j.execute(
-          "CREATE TABLE m_client(id bigint PRIMARY KEY,office_id bigint REFERENCES m_office(id))");
+          "CREATE TABLE m_client(id bigint PRIMARY KEY,office_id bigint REFERENCES m_office(id), status_enum int DEFAULT 300, legal_form_enum int DEFAULT 1)");
       j.execute(
           "CREATE TABLE m_loan(id bigint PRIMARY KEY,client_id bigint,product_id bigint,"
               + "currency_code varchar(3),loan_status_id smallint)");
@@ -63,8 +63,10 @@ class CreditFinancingPreviewPersistenceIntegrationTest extends CreditProductPoli
           "CREATE TABLE m_savings_account(id bigint PRIMARY KEY,client_id bigint,product_id bigint,"
               + "currency_code varchar(3),status_enum smallint,deposit_type_enum smallint)");
       j.update("INSERT INTO m_office VALUES (1,'.'),(2,'.2.'),(3,'.3.')");
-      migrate110(entry.getValue());
-      migrate110(entry.getValue());
+      migrate(entry.getValue(), "110-credit-financing-preview.xml");
+      migrate(entry.getValue(), "110-credit-financing-preview.xml");
+      migrate(entry.getValue(), "114-credit-origination-readiness.xml");
+      migrate(entry.getValue(), "114-credit-origination-readiness.xml");
       assertEquals(
           1,
           j.queryForObject(
@@ -74,14 +76,14 @@ class CreditFinancingPreviewPersistenceIntegrationTest extends CreditProductPoli
     }
   }
 
-  static void migrate110(DataSource ds) throws Exception {
+  static void migrate(DataSource ds, String file) throws Exception {
     try (var connection = ds.getConnection()) {
       var db =
           DatabaseFactory.getInstance()
               .findCorrectDatabaseImplementation(new JdbcConnection(connection));
       try (var lb =
           new Liquibase(
-              "db/changelog/tenant/module/savings/parts/110-credit-financing-preview.xml",
+              "db/changelog/tenant/module/savings/parts/" + file,
               new ClassLoaderResourceAccessor(),
               db)) {
         lb.update(new Contexts(), new LabelExpression());
@@ -135,7 +137,11 @@ class CreditFinancingPreviewPersistenceIntegrationTest extends CreditProductPoli
     ineligibleTcg = product + 83;
     for (var ds : sources.values()) {
       var j = new JdbcTemplate(ds);
-      j.update("INSERT INTO m_client VALUES (?,2),(?,3),(?,2)", client, branchClient, otherClient);
+      j.update(
+          "INSERT INTO m_client(id,office_id) VALUES (?,2),(?,3),(?,2)",
+          client,
+          branchClient,
+          otherClient);
       j.update(
           "INSERT INTO m_loan VALUES (?,?,?,'MXN',300),(?,?,?,'MXN',600),(?,?,?,'MXN',300),"
               + "(?,?,?,'MXN',300)",
@@ -344,5 +350,56 @@ class CreditFinancingPreviewPersistenceIntegrationTest extends CreditProductPoli
     assertThrows(
         CreditProductPolicyService.VersionNotFound.class,
         () -> preview.preview(quotation(Map.of())));
+  }
+
+  @Test
+  void approvedOriginationEvidenceCannotCrossTenantsWithIdenticalNativeIds() {
+    publishReferencePolicy();
+    var quote = preview.preview(quotation(Map.of()));
+    var evidence = new CreditOriginationEvidence(jdbc);
+    var selection =
+        new CreditBonusAssessment.Selection(
+            "COMMISSION_DISCOUNT",
+            "ORIGINATION_COMMISSION",
+            new BigDecimal("10"),
+            "APP-" + product);
+    String appraisal = "PROPERTY-" + product;
+    String termsHash = CreditProductJson.sha256("fixture terms");
+    jdbc.update(
+        """
+        INSERT INTO m_credit_property_valuation
+          (reference,client_id,loan_product_id,currency_code,appraised_value,effective_from,valid_through,approved_by)
+        VALUES(?,?,?,'MXN',550000,?,?,1)
+        """,
+        appraisal,
+        client,
+        product,
+        TODAY,
+        TODAY);
+    jdbc.update(
+        """
+        INSERT INTO m_credit_bonus_approval
+          (reference,client_id,loan_product_id,financing_hash,terms_hash,bonus_code,fee_code,
+           percentage,effective_from,valid_through,approved_by)
+        VALUES(?,?,?,?,?,?,?,?,?,?,1)
+        """,
+        selection.approvalReference(),
+        client,
+        product,
+        quote.previewHash(),
+        termsHash,
+        selection.bonusCode(),
+        selection.feeCode(),
+        selection.percentage(),
+        TODAY,
+        TODAY);
+    assertNotNull(evidence.valuation(appraisal, quote));
+    assertEquals(
+        1L,
+        evidence.bonusApprover(selection.approvalReference(), quote, termsHash, selection, TODAY));
+    tenant("two");
+    assertNull(evidence.valuation(appraisal, quote));
+    assertNull(
+        evidence.bonusApprover(selection.approvalReference(), quote, termsHash, selection, TODAY));
   }
 }

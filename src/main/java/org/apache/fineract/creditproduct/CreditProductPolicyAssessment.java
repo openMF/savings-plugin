@@ -83,7 +83,11 @@ public final class CreditProductPolicyAssessment {
             false,
             "Native guarantee hold is compared; collateral is never reserved here."),
         new Capability("LTV_RULES", true, false, "No native loan-to-value enforcement."),
-        new Capability("COMMISSION_AND_INSURANCE_BONUSES", true, false, "Reference codes only."),
+        new Capability(
+            "COMMISSION_AND_INSURANCE_BONUSES",
+            true,
+            false,
+            "Supported charge reductions are priced in quotations. Native posting is unverified."),
         new Capability(
             "ACCOUNT_LEVEL_OVERRIDES",
             true,
@@ -368,7 +372,11 @@ public final class CreditProductPolicyAssessment {
             b, "LTV_LIMIT_NOT_ENFORCED_NATIVELY", "collateral.maximumLoanToValuePercentage", null);
     }
     for (var bonus : p.bonuses())
-      execution(b, "BONUS_APPLICATION_NOT_IMPLEMENTED:" + bonus.code(), "bonuses", null);
+      execution(
+          b,
+          "BONUS_APPLICATION_NOT_IMPLEMENTED:" + bonus.code(),
+          "bonuses",
+          "Native posting of this quotation bonus is unverified.");
   }
 
   /** Native Fineract treats a missing override row as "not verifiable", never as allowed. */

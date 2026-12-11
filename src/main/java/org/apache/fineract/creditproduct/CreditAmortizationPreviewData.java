@@ -82,7 +82,37 @@ public final class CreditAmortizationPreviewData {
       GraceMode graceMode,
       DeferredInterestTreatment deferredInterestTreatment,
       LocalDate expectedDisbursementDate,
-      LocalDate firstRepaymentDate) {}
+      LocalDate firstRepaymentDate,
+      List<CreditBonusAssessment.Selection> bonuses) {
+    public Request(
+        CreditFinancingPreviewData.Request financing,
+        String financingPreviewHash,
+        AmortizationType amortizationType,
+        BigDecimal annualInterestRate,
+        Integer numberOfRepayments,
+        Integer repaymentEvery,
+        RepaymentFrequency repaymentFrequency,
+        Integer principalGracePeriods,
+        GraceMode graceMode,
+        DeferredInterestTreatment deferredInterestTreatment,
+        LocalDate expectedDisbursementDate,
+        LocalDate firstRepaymentDate) {
+      this(
+          financing,
+          financingPreviewHash,
+          amortizationType,
+          annualInterestRate,
+          numberOfRepayments,
+          repaymentEvery,
+          repaymentFrequency,
+          principalGracePeriods,
+          graceMode,
+          deferredInterestTreatment,
+          expectedDisbursementDate,
+          firstRepaymentDate,
+          null);
+    }
+  }
 
   /** The terms the schedule was calculated with, after policy defaults and bounds. */
   public record Terms(
@@ -193,9 +223,34 @@ public final class CreditAmortizationPreviewData {
       List<String> reasons,
       int comparedPeriods,
       int differenceCount,
-      List<Difference> differences) {
+      List<Difference> differences,
+      FullComparison fullComparison) {
+    public NativeComparison(
+        NativeComparisonStatus status,
+        int nativeAmortizationMethod,
+        List<String> reasons,
+        int comparedPeriods,
+        int differenceCount,
+        List<Difference> differences) {
+      this(
+          status,
+          nativeAmortizationMethod,
+          reasons,
+          comparedPeriods,
+          differenceCount,
+          differences,
+          null);
+    }
+
     public static final int MAXIMUM_DIFFERENCES = 20;
   }
+
+  public record FullComparison(
+      NativeComparisonStatus status,
+      String nativeScheduleHash,
+      List<String> reasons,
+      int differenceCount,
+      List<Difference> differences) {}
 
   public record CapabilityStatus(
       ExecutionCapability capability, boolean satisfied, List<String> reasons) {}
@@ -240,8 +295,23 @@ public final class CreditAmortizationPreviewData {
       LocalDate firstRepaymentDate) {}
 
   public record NativePeriod(
-      int period, LocalDate dueDate, BigDecimal principal, BigDecimal interest) {}
+      int period,
+      LocalDate dueDate,
+      BigDecimal principal,
+      BigDecimal interest,
+      BigDecimal fees,
+      BigDecimal totalPayment,
+      BigDecimal closingPrincipal) {
+    public NativePeriod(int period, LocalDate dueDate, BigDecimal principal, BigDecimal interest) {
+      this(period, dueDate, principal, interest, null, null, null);
+    }
+  }
 
   /** periods is null when native Fineract could not calculate; detail then says why. */
-  public record NativeSchedule(List<NativePeriod> periods, String detail) {}
+  public record NativeSchedule(
+      List<NativePeriod> periods, String detail, BigDecimal disbursedPrincipal) {
+    public NativeSchedule(List<NativePeriod> periods, String detail) {
+      this(periods, detail, null);
+    }
+  }
 }

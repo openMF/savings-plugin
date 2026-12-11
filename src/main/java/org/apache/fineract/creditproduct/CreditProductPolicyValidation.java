@@ -77,6 +77,19 @@ public class CreditProductPolicyValidation {
     vat(p.vat());
     collateral(p.collateral());
     bonuses(p.bonuses());
+    if (p.creditLineLimits() != null) {
+      Set<CreditLine> lines = new HashSet<>();
+      for (var limit : p.creditLineLimits()) {
+        if (limit == null
+            || !p.applicability().contains(limit.creditLine())
+            || !lines.add(limit.creditLine())
+            || limit.maximumFinancedPrincipal() == null
+            || limit.maximumFinancedPrincipal().signum() <= 0)
+          throw invalid(
+              "creditLineLimits",
+              "Each applicable credit line can have one positive principal cap.");
+      }
+    }
   }
 
   private static void amortization(Policy p) {
@@ -309,8 +322,11 @@ public class CreditProductPolicyValidation {
     var ltv = c.maximumLoanToValuePercentage();
     if (ltv != null && (ltv.signum() <= 0 || ltv.compareTo(HUNDRED) > 0))
       throw invalid("collateral.maximumLoanToValuePercentage", "A percentage in (0, 100].");
+    if (ltv == null && c.ltvExposureBasis() != null)
+      throw invalid(
+          "collateral.ltvExposureBasis", "An LTV basis requires a maximum LTV percentage.");
     var liquid = require(c.liquidCollateralPercentage(), "collateral.liquidCollateralPercentage");
-    if (liquid.compareTo(HUNDRED) > 0)
+    if (liquid.signum() < 0 || liquid.compareTo(HUNDRED) > 0)
       throw invalid("collateral.liquidCollateralPercentage", "A percentage in [0, 100].");
     var products = c.eligibleCollateralSavingsProductIds();
     if (liquid.signum() == 0) {
@@ -351,6 +367,12 @@ public class CreditProductPolicyValidation {
       throw invalid("currencyCode", "Native precision is outside the supported monetary range.");
     money(p.downPayment().minimumAmount(), "downPayment.minimumAmount", product.currencyDigits());
     money(p.downPayment().maximumAmount(), "downPayment.maximumAmount", product.currencyDigits());
+    if (p.creditLineLimits() != null)
+      for (var limit : p.creditLineLimits())
+        money(
+            limit.maximumFinancedPrincipal(),
+            "creditLineLimits.maximumFinancedPrincipal",
+            product.currencyDigits());
   }
 
   static void money(BigDecimal value, String field, int digits) {

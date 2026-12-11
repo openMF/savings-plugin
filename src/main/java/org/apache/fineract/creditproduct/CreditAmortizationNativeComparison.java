@@ -10,10 +10,12 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
 import org.apache.fineract.creditproduct.CreditAmortizationPreviewData.ComponentStatus;
 import org.apache.fineract.creditproduct.CreditAmortizationPreviewData.Difference;
+import org.apache.fineract.creditproduct.CreditAmortizationPreviewData.FullComparison;
 import org.apache.fineract.creditproduct.CreditAmortizationPreviewData.NativeComparison;
 import org.apache.fineract.creditproduct.CreditAmortizationPreviewData.NativeComparisonStatus;
 import org.apache.fineract.creditproduct.CreditAmortizationPreviewData.NativePeriod;
@@ -181,6 +183,136 @@ public final class CreditAmortizationNativeComparison {
         compared,
         count,
         List.copyOf(differences));
+  }
+
+  /**
+   * The original comparison is retained for existing preview callers. Origination also requires
+   * native values for every remaining financial column and reproducible charge terms.
+   */
+  static NativeComparison compareFinancialColumns(
+      Schedule schedule,
+      NativeTerms terms,
+      NativeSchedule nativeSchedule,
+      CreditFinancingPreviewData.Preview financing,
+      NativeLoanProduct product) {
+    var core = compare(schedule, terms, nativeSchedule);
+    if (nativeSchedule.periods() == null) return core;
+    var differences = new ArrayList<>(core.differences());
+    var reasons = new LinkedHashSet<>(core.reasons());
+    int count =
+        core.differenceCount()
+            + compareColumn(
+                differences,
+                reasons,
+                0,
+                "grossDisbursement",
+                financing.amounts().grossDisbursement(),
+                nativeSchedule.disbursedPrincipal());
+    if (!"CUMULATIVE".equals(product.loanScheduleType())
+        || product.interestRecalculationEnabled()
+        || product.multipleDisbursals()
+        || product.nativeDownPaymentEnabled()
+        || product.floatingInterestRate()
+        || product.equalAmortization()) reasons.add("NATIVE_PRODUCT_FEATURES_UNVERIFIED");
+    if (!Objects.equals(
+            product.daysInMonth(), schedule.terms().dayCountConvention().nativeDaysInMonth())
+        || !Objects.equals(
+            product.daysInYear(), schedule.terms().dayCountConvention().nativeDaysInYear()))
+      reasons.add("NATIVE_DAY_COUNT_MISMATCH");
+    if (financing.feeAssessments().stream()
+        .anyMatch(
+            f ->
+                f.total() != null
+                    && f.total().signum() != 0
+                    && f.collection() != CreditFinancingPreviewData.FeeCollection.EXCLUDED))
+      reasons.add("NATIVE_QUOTED_CHARGE_TERMS_UNVERIFIED");
+    if (financing.blockers().stream()
+        .anyMatch(b -> b.code().equals("NATIVE_CONFIGURATION_CHANGED_SINCE_PUBLICATION")))
+      reasons.add("NATIVE_PRODUCT_CONFIGURATION_CHANGED");
+    var feeVat = new java.util.HashMap<LocalDate, BigDecimal>();
+    for (var fee : financing.feeAssessments())
+      if (fee.collection() == CreditFinancingPreviewData.FeeCollection.REPAYMENT_INSTALLMENT)
+        feeVat.merge(fee.collectionDate(), fee.feeVat(), BigDecimal::add);
+    for (int i = 0; i < core.comparedPeriods(); i++) {
+      var q = schedule.periods().get(i);
+      var p = nativeSchedule.periods().get(i);
+      if (q.period() != p.period()) {
+        count++;
+        add(
+            differences,
+            q.period(),
+            "period",
+            String.valueOf(q.period()),
+            String.valueOf(p.period()));
+      }
+      if (q.deferredInterest().signum() != 0 || q.deferredInterestBalance().signum() != 0) {
+        reasons.add("NATIVE_GRACE_INTEREST_BREAKDOWN_UNAVAILABLE");
+        count +=
+            compareColumn(
+                differences, reasons, q.period(), "graceInterest", q.deferredInterest(), null);
+      }
+      var taxOnFees = feeVat.getOrDefault(q.dueDate(), BigDecimal.ZERO);
+      var vat = q.interestVat().add(taxOnFees);
+      if (vat.signum() != 0) {
+        reasons.add("NATIVE_INSTALLMENT_VAT_UNAVAILABLE");
+        count += compareColumn(differences, reasons, q.period(), "vat", vat, null);
+      }
+      count +=
+          compareColumn(
+              differences,
+              reasons,
+              q.period(),
+              "fees",
+              q.otherCharges().subtract(taxOnFees),
+              p.fees());
+      count +=
+          compareColumn(
+              differences, reasons, q.period(), "totalPayment", q.totalPayment(), p.totalPayment());
+      count +=
+          compareColumn(
+              differences,
+              reasons,
+              q.period(),
+              "closingBalance",
+              q.closingPrincipal(),
+              p.closingPrincipal());
+    }
+    var full =
+        new FullComparison(
+            count != 0
+                ? NativeComparisonStatus.MISMATCHED
+                : reasons.isEmpty()
+                    ? NativeComparisonStatus.MATCHED
+                    : NativeComparisonStatus.NOT_EQUIVALENT,
+            CreditProductJson.sha256(CreditProductJson.JSON.toJson(nativeSchedule)),
+            List.copyOf(reasons),
+            count,
+            List.copyOf(differences));
+    return new NativeComparison(
+        core.status(),
+        core.nativeAmortizationMethod(),
+        core.reasons(),
+        core.comparedPeriods(),
+        core.differenceCount(),
+        core.differences(),
+        full);
+  }
+
+  private static int compareColumn(
+      List<Difference> differences,
+      java.util.Set<String> reasons,
+      int period,
+      String field,
+      BigDecimal quoted,
+      BigDecimal nativeValue) {
+    if (nativeValue == null) {
+      reasons.add("NATIVE_PERIOD_COLUMN_UNAVAILABLE:" + field);
+      add(differences, period, field, quoted.toPlainString(), null);
+      return 1;
+    }
+    if (quoted.compareTo(nativeValue) == 0) return 0;
+    add(differences, period, field, quoted.toPlainString(), nativeValue.toPlainString());
+    return 1;
   }
 
   private static void add(

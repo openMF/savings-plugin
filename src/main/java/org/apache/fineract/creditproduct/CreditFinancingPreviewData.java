@@ -139,7 +139,11 @@ public final class CreditFinancingPreviewData {
       VatAmountMode vatAmountMode,
       BigDecimal feeAmount,
       BigDecimal feeVat,
-      BigDecimal total) {}
+      BigDecimal total,
+      CreditBonusAssessment.Applied bonus,
+      BigDecimal originalFeeAmount,
+      BigDecimal originalFeeVat,
+      BigDecimal originalTotal) {}
 
   /** An explicit arithmetic step; result is the running total after the step. */
   public record ReconciliationLine(

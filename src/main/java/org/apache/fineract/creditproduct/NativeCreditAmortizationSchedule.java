@@ -44,7 +44,15 @@ public class NativeCreditAmortizationSchedule implements CreditAmortizationNativ
       var model =
           schedules.calculateLoanSchedule(
               JsonQuery.from(json, fromJsonHelper.parse(json), fromJsonHelper), false);
-      return new NativeSchedule(periods(model.toData().getPeriods()), null);
+      var rows = model.toData().getPeriods();
+      var disbursements =
+          rows.stream()
+              .filter(p -> p.getPeriod() == null)
+              .map(LoanSchedulePeriodData::getPrincipalDisbursed)
+              .filter(java.util.Objects::nonNull)
+              .toList();
+      return new NativeSchedule(
+          periods(rows), null, disbursements.size() == 1 ? disbursements.getFirst() : null);
     } catch (RuntimeException e) {
       String detail =
           "NATIVE_SCHEDULE_FAILED:"
@@ -64,7 +72,13 @@ public class NativeCreditAmortizationSchedule implements CreditAmortizationNativ
       if (p.getPeriod() != null && !p.isDownPaymentPeriod())
         periods.add(
             new NativePeriod(
-                p.getPeriod(), p.getDueDate(), p.getPrincipalDue(), p.getInterestDue()));
+                p.getPeriod(),
+                p.getDueDate(),
+                p.getPrincipalDue(),
+                p.getInterestDue(),
+                p.getFeeChargesDue(),
+                p.getTotalDueForPeriod(),
+                p.getPrincipalLoanBalanceOutstanding()));
     return List.copyOf(periods);
   }
 

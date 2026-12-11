@@ -181,6 +181,16 @@ public final class CreditProductPolicyData {
     TOTAL_FINANCED_PRINCIPAL
   }
 
+  public enum LtvExposureBasis {
+    QUOTATION_AMOUNT,
+    BASE_AMOUNT_TO_FINANCE,
+    TOTAL_FINANCED_PRINCIPAL,
+    GROSS_DISBURSEMENT,
+    NET_CUSTOMER_PROCEEDS
+  }
+
+  public record CreditLineLimit(CreditLine creditLine, BigDecimal maximumFinancedPrincipal) {}
+
   public enum BonusType {
     COMMISSION_DISCOUNT,
     LIFE_INSURANCE_BONUS
@@ -284,7 +294,21 @@ public final class CreditProductPolicyData {
       BigDecimal maximumLoanToValuePercentage,
       BigDecimal liquidCollateralPercentage,
       LiquidCollateralBasis liquidCollateralBasis,
-      List<Long> eligibleCollateralSavingsProductIds) {}
+      List<Long> eligibleCollateralSavingsProductIds,
+      LtvExposureBasis ltvExposureBasis) {
+    public CollateralPolicy(
+        BigDecimal maximumLoanToValuePercentage,
+        BigDecimal liquidCollateralPercentage,
+        LiquidCollateralBasis liquidCollateralBasis,
+        List<Long> eligibleCollateralSavingsProductIds) {
+      this(
+          maximumLoanToValuePercentage,
+          liquidCollateralPercentage,
+          liquidCollateralBasis,
+          eligibleCollateralSavingsProductIds,
+          null);
+    }
+  }
 
   public record BonusPolicy(
       String code, BonusType type, BigDecimal maximumPercentage, Boolean requiresAuthorization) {}
@@ -315,7 +339,49 @@ public final class CreditProductPolicyData {
       CollateralPolicy collateral,
       List<BonusPolicy> bonuses,
       AccountOverrides accountOverrides,
-      TirConvention tirConvention) {
+      TirConvention tirConvention,
+      List<CreditLineLimit> creditLineLimits) {
+    public Policy(
+        String productCode,
+        String displayName,
+        List<CreditLine> applicability,
+        List<CustomerType> targetCustomerTypes,
+        String currencyCode,
+        List<AmortizationType> supportedAmortizationTypes,
+        AmortizationType defaultAmortizationType,
+        InterestRatePolicy interestRate,
+        TermPolicy term,
+        List<GracePolicy> gracePolicies,
+        DownPaymentPolicy downPayment,
+        RenewalPolicy renewal,
+        List<FeePolicy> fees,
+        VatPolicy vat,
+        CollateralPolicy collateral,
+        List<BonusPolicy> bonuses,
+        AccountOverrides accountOverrides,
+        TirConvention tirConvention) {
+      this(
+          productCode,
+          displayName,
+          applicability,
+          targetCustomerTypes,
+          currencyCode,
+          supportedAmortizationTypes,
+          defaultAmortizationType,
+          interestRate,
+          term,
+          gracePolicies,
+          downPayment,
+          renewal,
+          fees,
+          vat,
+          collateral,
+          bonuses,
+          accountOverrides,
+          tirConvention,
+          null);
+    }
+
     public Policy(
         String productCode,
         String displayName,

@@ -211,11 +211,28 @@ class CreditCostAccounting {
   private RepaymentEvidence renewalEvidence(long loanId, java.time.LocalDate businessDate) {
     // The financing preview verified visibility and loan ownership before returning this ID.
     return jdbc.queryForObject(
-        "SELECT COUNT(*) AS total, COUNT(CASE WHEN is_reversed=true THEN 1 END) AS reversed"
-            + " FROM m_loan_transaction WHERE loan_id=? AND transaction_type_enum=? AND transaction_date<=?",
+        """
+        SELECT COUNT(*) AS total,
+          COUNT(CASE WHEN t.is_reversed=true THEN 1 END) AS reversed,
+          COALESCE(SUM(CASE WHEN t.is_reversed=false THEN j.entries ELSE 0 END),0) AS journal_rows,
+          COALESCE(SUM(CASE WHEN t.is_reversed=true THEN j.entries ELSE 0 END),0) AS reversed_journal_rows
+        FROM m_loan_transaction t
+        LEFT JOIN (
+          SELECT e.loan_transaction_id, COUNT(*) AS entries
+          FROM acc_gl_journal_entry e JOIN m_loan_transaction l ON l.id=e.loan_transaction_id
+          WHERE l.loan_id=? AND e.entry_date<=? GROUP BY e.loan_transaction_id
+        ) j ON j.loan_transaction_id=t.id
+        WHERE t.loan_id=? AND t.transaction_type_enum=? AND t.transaction_date<=?
+        """,
         (rs, row) ->
             new RepaymentEvidence(
-                loanId, rs.getLong("total") - rs.getLong("reversed"), rs.getLong("reversed")),
+                loanId,
+                rs.getLong("total") - rs.getLong("reversed"),
+                rs.getLong("reversed"),
+                rs.getLong("journal_rows"),
+                rs.getLong("reversed_journal_rows")),
+        loanId,
+        java.sql.Date.valueOf(businessDate),
         loanId,
         LoanTransactionType.REPAYMENT.getValue(),
         java.sql.Date.valueOf(businessDate));

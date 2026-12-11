@@ -44,9 +44,18 @@ public class NativeCreditFinancingEvidence implements CreditFinancingEvidence {
   public BigDecimal availableBalance(long savingsAccountId) {
     try {
       var account = savings.retrieveOne(savingsAccountId);
-      return account == null || account.getSummary() == null
-          ? null
-          : account.getSummary().getAvailableBalance();
+      if (account == null
+          || account.getStatus() == null
+          || !account.getStatus().isActive()
+          || account.getSummary() == null
+          || account.getSubStatus() == null
+          || (!account.getSubStatus().isNone() && !account.getSubStatus().isBlockCredit()))
+        return null;
+      var available = account.getSummary().getAvailableBalance();
+      if (available == null) return null;
+      if (account.isEnforceMinRequiredBalance() && account.getMinRequiredBalance() != null)
+        available = available.subtract(account.getMinRequiredBalance());
+      return available.max(BigDecimal.ZERO);
     } catch (RuntimeException e) {
       log.warn(
           "Native balance unavailable for savings account {}: {}",
