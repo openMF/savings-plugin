@@ -329,8 +329,9 @@ class CreditProductPolicyNativeHttpIntegrationTest extends SavingsIntegrationTes
             .getBoolean("publishable"));
     call("PUT", ROOT + "/" + product, json, 409);
 
-    var audit = call("GET", ROOT + "/" + product + "/history", null, 200).jsonPath();
-    LocalDate effective = LocalDate.parse(audit.getString("[0].businessDate")).plusDays(1);
+    var history = call("GET", ROOT + "/" + product + "/history", null, 200).jsonPath();
+    LocalDate businessDate = LocalDate.parse(history.getString("[0].businessDate"));
+    LocalDate effective = businessDate.plusWeeks(1);
     var version =
         call(
                 "POST",
@@ -340,6 +341,7 @@ class CreditProductPolicyNativeHttpIntegrationTest extends SavingsIntegrationTes
             .jsonPath();
     assertEquals(1, version.getInt("version"));
     assertEquals("SCHEDULED", version.getString("status"));
+    call("GET", ROOT + "/" + product + "/effective", null, 404);
     assertEquals(
         1,
         call("GET", ROOT + "/" + product + "/effective?asOf=" + effective, null, 200)
