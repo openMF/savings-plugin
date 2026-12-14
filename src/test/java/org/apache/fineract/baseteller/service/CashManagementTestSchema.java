@@ -71,6 +71,9 @@ final class CashManagementTestSchema {
             + "currency_code VARCHAR(3),funding_type VARCHAR(20),status VARCHAR(30),"
             + "amount NUMERIC(19,6),created_on_utc TIMESTAMP,savings_transaction_id BIGINT)");
     jdbc.execute(
+        "CREATE TABLE m_base_teller_deposit_session(id BIGINT PRIMARY KEY,cashier_id BIGINT,"
+            + "business_date DATE,currency_code VARCHAR(3),status VARCHAR(30))");
+    jdbc.execute(
         "CREATE TABLE m_base_teller_savings_opening(id BIGINT PRIMARY KEY,cashier_id"
             + " BIGINT,currency_code VARCHAR(3),funding_type VARCHAR(20),status VARCHAR(30),amount"
             + " NUMERIC(19,6),created_on_utc TIMESTAMP,initial_deposit_transaction_id BIGINT)");

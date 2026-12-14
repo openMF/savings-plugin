@@ -640,6 +640,22 @@ public class CashManagementPlatformServiceImpl
             request.currencyCode()))) {
       throw invalid("closing.already.completed", "Cashier closing is already completed.");
     }
+    // WEB-1566: customer cash of an open multi-deposit session is in the drawer but not yet
+    // settled into deposits or change, so the drawer cannot be counted and closed.
+    if (Boolean.TRUE.equals(
+        jdbcTemplate.queryForObject(
+            "SELECT COUNT(*)>0 FROM m_base_teller_deposit_session WHERE cashier_id=?"
+                + " AND business_date=? AND (? OR LOWER(currency_code)=LOWER(?)) AND status IN"
+                + " ('OPEN','AWAITING_ADDITIONAL_CASH','RECONCILIATION_REQUIRED')",
+            Boolean.class,
+            request.cashierId(),
+            request.businessDate(),
+            registerWide,
+            request.currencyCode()))) {
+      throw invalid(
+          "closing.multi.deposit.session.active",
+          "Complete or cancel the active multi-deposit session before closing the drawer.");
+    }
     if (!hasOpening(
         cashier, request.businessDate(), registerWide ? null : request.currencyCode(), true)) {
       throw invalid(
