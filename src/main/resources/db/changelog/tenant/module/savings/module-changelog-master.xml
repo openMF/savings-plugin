@@ -138,5 +138,6 @@
   <include file="parts/113-credit-financial-analysis.xml" relativeToChangelogFile="true"/>
   <include file="parts/114-credit-origination-readiness.xml" relativeToChangelogFile="true"/>
   <include file="parts/115-base-teller-multi-deposit-session.xml" relativeToChangelogFile="true"/>
+  <include file="parts/116-legal-figure.xml" relativeToChangelogFile="true"/>
 
 </databaseChangeLog>

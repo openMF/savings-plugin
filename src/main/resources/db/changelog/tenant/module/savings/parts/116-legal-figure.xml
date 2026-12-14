@@ -1,0 +1,285 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.3.xsd">
+  <changeSet author="fineract" id="ss-116-legal-figure-schema">
+    <addColumn tableName="m_client">
+      <column name="total_shares" type="BIGINT"/>
+    </addColumn>
+    <createTable tableName="m_client_legal_figure">
+      <column name="id" type="BIGINT" autoIncrement="true"><constraints nullable="false" primaryKey="true"/></column>
+      <column name="company_client_id" type="BIGINT"><constraints nullable="false" foreignKeyName="fk_lf_company" references="m_client(id)"/></column>
+      <column name="person_type" type="VARCHAR(7)"><constraints nullable="false"/></column>
+      <column name="linked_client_id" type="BIGINT"><constraints foreignKeyName="fk_lf_linked" references="m_client(id)"/></column>
+      <column name="first_name" type="VARCHAR(60)"/>
+      <column name="last_name" type="VARCHAR(60)"/>
+      <column name="second_last_name" type="VARCHAR(60)"/>
+      <column name="legal_name" type="VARCHAR(150)"/>
+      <column name="rfc" type="VARCHAR(13)"><constraints nullable="false"/></column>
+      <column name="active_rfc" type="VARCHAR(13)"/>
+      <column name="curp" type="VARCHAR(18)"/>
+      <column name="nationality_cv_id" type="INT"><constraints nullable="false" foreignKeyName="fk_lf_nationality" references="m_code_value(id)"/></column>
+      <column name="constitution_date" type="DATE"/>
+      <column name="email" type="VARCHAR(254)"/>
+      <column name="phone" type="VARCHAR(10)"/>
+      <column name="address_id" type="BIGINT"><constraints foreignKeyName="fk_lf_address" references="m_address(id)"/></column>
+      <column name="address_settlement_id" type="CHAR(12)"><constraints foreignKeyName="fk_lf_address_settlement" references="m_geo_settlement(id)"/></column>
+      <column name="gender_cv_id" type="INT"><constraints foreignKeyName="fk_lf_gender" references="m_code_value(id)"/></column>
+      <column name="status" type="VARCHAR(7)"><constraints nullable="false"/></column>
+      <column name="removal_reason_cv_id" type="INT"><constraints foreignKeyName="fk_lf_removal_reason" references="m_code_value(id)"/></column>
+      <column name="removal_note" type="VARCHAR(500)"/>
+      <column name="removed_by" type="BIGINT"><constraints foreignKeyName="fk_lf_removed_by" references="m_appuser(id)"/></column>
+      <column name="removed_on" type="DATETIME"/>
+      <column name="created_by" type="BIGINT"><constraints nullable="false" foreignKeyName="fk_lf_created_by" references="m_appuser(id)"/></column>
+      <column name="created_on" type="DATETIME"><constraints nullable="false"/></column>
+      <column name="updated_by" type="BIGINT"><constraints nullable="false" foreignKeyName="fk_lf_updated_by" references="m_appuser(id)"/></column>
+      <column name="updated_on" type="DATETIME"><constraints nullable="false"/></column>
+      <column name="version" type="BIGINT" defaultValueNumeric="0"><constraints nullable="false"/></column>
+    </createTable>
+    <createTable tableName="m_client_legal_figure_role">
+      <column name="figure_id" type="BIGINT"><constraints nullable="false" foreignKeyName="fk_lf_role_figure" references="m_client_legal_figure(id)"/></column>
+      <column name="role" type="VARCHAR(24)"><constraints nullable="false"/></column>
+    </createTable>
+    <!-- WEB-1571 adds the foreign keys once the SCIAN and SINCO tables are available. -->
+    <createTable tableName="m_legal_figure_shareholding">
+      <column name="figure_id" type="BIGINT"><constraints nullable="false" primaryKey="true" foreignKeyName="fk_lf_shares_figure" references="m_client_legal_figure(id)"/></column>
+      <column name="shares" type="BIGINT"><constraints nullable="false"/></column>
+      <column name="industry_class_id" type="BIGINT"><constraints nullable="false"/></column>
+      <column name="occupation_id" type="BIGINT"/>
+    </createTable>
+    <createTable tableName="m_legal_figure_control_criterion">
+      <column name="figure_id" type="BIGINT"><constraints nullable="false" foreignKeyName="fk_lf_criterion_figure" references="m_client_legal_figure(id)"/></column>
+      <column name="criterion" type="VARCHAR(24)"><constraints nullable="false"/></column>
+      <column name="is_derived" type="BOOLEAN"><constraints nullable="false"/></column>
+    </createTable>
+    <createTable tableName="m_legal_figure_power_of_attorney">
+      <column name="figure_id" type="BIGINT"><constraints nullable="false" primaryKey="true" foreignKeyName="fk_lf_power_figure" references="m_client_legal_figure(id)"/></column>
+      <column name="deed_number" type="VARCHAR(10)"><constraints nullable="false"/></column>
+      <column name="volume" type="VARCHAR(10)"><constraints nullable="false"/></column>
+      <column name="registration_date" type="DATE"><constraints nullable="false"/></column>
+      <column name="mercantile_folio" type="VARCHAR(30)"/>
+      <column name="notary_name" type="VARCHAR(120)"><constraints nullable="false"/></column>
+      <column name="notary_number" type="INT"><constraints nullable="false"/></column>
+      <column name="city_id" type="CHAR(8)"><constraints nullable="false" foreignKeyName="fk_lf_power_city" references="m_geo_city(id)"/></column>
+      <column name="status" type="VARCHAR(7)"><constraints nullable="false"/></column>
+      <column name="revoked_on" type="DATE"/>
+    </createTable>
+    <createTable tableName="m_legal_figure_position">
+      <column name="figure_id" type="BIGINT"><constraints nullable="false" primaryKey="true" foreignKeyName="fk_lf_position_figure" references="m_client_legal_figure(id)"/></column>
+      <column name="board_position_cv_id" type="INT"><constraints foreignKeyName="fk_lf_board" references="m_code_value(id)"/></column>
+      <column name="executive_position_cv_id" type="INT"><constraints foreignKeyName="fk_lf_executive" references="m_code_value(id)"/></column>
+      <column name="executive_position_other" type="VARCHAR(120)"/>
+    </createTable>
+    <createTable tableName="m_legal_figure_identification">
+      <column name="figure_id" type="BIGINT"><constraints nullable="false" primaryKey="true" foreignKeyName="fk_lf_id_figure" references="m_client_legal_figure(id)"/></column>
+      <column name="id_type_cv_id" type="INT"><constraints nullable="false" foreignKeyName="fk_lf_id_type" references="m_code_value(id)"/></column>
+      <column name="folio" type="VARCHAR(30)"><constraints nullable="false"/></column>
+      <column name="expiry_date" type="DATE"/>
+    </createTable>
+    <createTable tableName="m_legal_figure_history">
+      <column name="id" type="BIGINT" autoIncrement="true"><constraints nullable="false" primaryKey="true"/></column>
+      <column name="figure_id" type="BIGINT"><constraints nullable="false" foreignKeyName="fk_lf_history_figure" references="m_client_legal_figure(id)"/></column>
+      <column name="action" type="VARCHAR(7)"><constraints nullable="false"/></column>
+      <column name="changes_json" type="CLOB"><constraints nullable="false"/></column>
+      <column name="user_id" type="BIGINT"><constraints nullable="false" foreignKeyName="fk_lf_history_user" references="m_appuser(id)"/></column>
+      <column name="created_on" type="DATETIME"><constraints nullable="false"/></column>
+    </createTable>
+    <addPrimaryKey tableName="m_client_legal_figure_role" columnNames="figure_id, role" constraintName="pk_lf_role"/>
+    <addPrimaryKey tableName="m_legal_figure_control_criterion" columnNames="figure_id, criterion" constraintName="pk_lf_criterion"/>
+    <createIndex tableName="m_client_legal_figure" indexName="idx_lf_company_status">
+      <column name="company_client_id"/>
+      <column name="status"/>
+    </createIndex>
+    <createIndex tableName="m_client_legal_figure" indexName="idx_lf_linked_client">
+      <column name="linked_client_id"/>
+    </createIndex>
+    <createIndex tableName="m_legal_figure_history" indexName="idx_lf_history_figure">
+      <column name="figure_id"/>
+      <column name="id"/>
+    </createIndex>
+  </changeSet>
+
+  <changeSet author="fineract" id="ss-116-rfc-collation" dbms="mysql,mariadb">
+    <sql>
+      ALTER TABLE m_client_legal_figure
+        MODIFY rfc VARCHAR(13) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+        MODIFY active_rfc VARCHAR(13) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NULL;
+    </sql>
+  </changeSet>
+
+  <changeSet author="fineract" id="ss-116-legal-figure-constraints">
+    <addUniqueConstraint tableName="m_client_legal_figure" columnNames="company_client_id, active_rfc" constraintName="uq_lf_company_active_rfc"/>
+    <sql>
+      ALTER TABLE m_client ADD CONSTRAINT ck_lf_total_shares CHECK (total_shares IS NULL OR total_shares > 0);
+      ALTER TABLE m_client_legal_figure ADD CONSTRAINT ck_lf_identity CHECK (
+        (person_type = 'NATURAL' AND first_name IS NOT NULL AND last_name IS NOT NULL AND CHAR_LENGTH(rfc) = 13
+          AND legal_name IS NULL AND constitution_date IS NULL AND email IS NULL AND phone IS NULL AND address_id IS NULL AND address_settlement_id IS NULL)
+        OR (person_type = 'LEGAL' AND legal_name IS NOT NULL AND constitution_date IS NOT NULL AND CHAR_LENGTH(rfc) = 12
+          AND email IS NOT NULL AND phone IS NOT NULL AND address_id IS NOT NULL AND address_settlement_id IS NOT NULL AND first_name IS NULL
+          AND last_name IS NULL AND second_last_name IS NULL AND curp IS NULL AND gender_cv_id IS NULL)
+      );
+      ALTER TABLE m_client_legal_figure ADD CONSTRAINT ck_lf_status CHECK (
+        (status = 'ACTIVE' AND active_rfc IS NOT NULL AND active_rfc = rfc AND removal_reason_cv_id IS NULL
+          AND removal_note IS NULL AND removed_by IS NULL AND removed_on IS NULL)
+        OR (status = 'REMOVED' AND active_rfc IS NULL AND removal_reason_cv_id IS NOT NULL
+          AND removed_by IS NOT NULL AND removed_on IS NOT NULL)
+      );
+      ALTER TABLE m_client_legal_figure ADD CONSTRAINT ck_lf_rfc_normalized CHECK (rfc = UPPER(TRIM(rfc)));
+      ALTER TABLE m_client_legal_figure_role ADD CONSTRAINT ck_lf_role CHECK
+        (role IN ('SHAREHOLDER', 'BENEFICIAL_OWNER', 'ATTORNEY', 'LEGAL_REPRESENTATIVE', 'BOARD_MEMBER', 'EXECUTIVE'));
+      ALTER TABLE m_legal_figure_shareholding ADD CONSTRAINT ck_lf_positive_shares CHECK (shares > 0);
+      ALTER TABLE m_legal_figure_control_criterion ADD CONSTRAINT ck_lf_criterion CHECK (
+        (criterion = 'CAPITAL_25' AND is_derived = true)
+        OR (criterion IN ('ASSEMBLY_DECISIONS', 'APPOINTS_BOARD', 'VOTING_OVER_50', 'DIRECTS_MANAGEMENT') AND is_derived = false)
+      );
+      ALTER TABLE m_legal_figure_power_of_attorney ADD CONSTRAINT ck_lf_power CHECK (
+        (status = 'VALID' AND revoked_on IS NULL)
+        OR (status = 'REVOKED' AND revoked_on IS NOT NULL AND revoked_on >= registration_date)
+      );
+      ALTER TABLE m_legal_figure_position ADD CONSTRAINT ck_lf_position CHECK
+        (board_position_cv_id IS NOT NULL OR executive_position_cv_id IS NOT NULL);
+      ALTER TABLE m_legal_figure_history ADD CONSTRAINT ck_lf_history_action CHECK (action IN ('CREATED', 'UPDATED', 'REMOVED'));
+    </sql>
+  </changeSet>
+
+  <changeSet author="fineract" id="ss-116-history-immutable-postgres" dbms="postgresql">
+    <sql splitStatements="false">
+      CREATE FUNCTION reject_legal_figure_history_change() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        RAISE EXCEPTION 'Legal figure history is append-only';
+      END;
+      $$
+    </sql>
+    <sql>
+      CREATE TRIGGER lf_history_immutable BEFORE UPDATE OR DELETE OR TRUNCATE
+      ON m_legal_figure_history FOR EACH STATEMENT EXECUTE FUNCTION reject_legal_figure_history_change();
+    </sql>
+  </changeSet>
+  <changeSet author="fineract" id="ss-116-history-immutable-mysql" dbms="mysql,mariadb">
+    <sql>
+      CREATE TRIGGER lf_history_no_update BEFORE UPDATE ON m_legal_figure_history
+      FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Legal figure history is append-only';
+      CREATE TRIGGER lf_history_no_delete BEFORE DELETE ON m_legal_figure_history
+      FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Legal figure history is append-only';
+    </sql>
+  </changeSet>
+
+  <changeSet author="fineract" id="ss-116-legal-figure-codes">
+    <sql>
+      INSERT INTO m_code (code_name, is_system_defined) SELECT 'LEGAL_FIGURE_REMOVAL_REASON', true
+      WHERE NOT EXISTS (SELECT 1 FROM m_code WHERE code_name = 'LEGAL_FIGURE_REMOVAL_REASON');
+      INSERT INTO m_code_value (code_id, code_value, code_description, order_position, is_active)
+      SELECT c.id, 'SALE_OF_SHARES', 'Sale of shares', 1, true FROM m_code c
+      WHERE c.code_name = 'LEGAL_FIGURE_REMOVAL_REASON' AND NOT EXISTS
+        (SELECT 1 FROM m_code_value cv WHERE cv.code_id = c.id AND cv.code_value = 'SALE_OF_SHARES')
+      UNION ALL
+      SELECT c.id, 'RESIGNATION', 'Resignation', 2, true FROM m_code c
+      WHERE c.code_name = 'LEGAL_FIGURE_REMOVAL_REASON' AND NOT EXISTS
+        (SELECT 1 FROM m_code_value cv WHERE cv.code_id = c.id AND cv.code_value = 'RESIGNATION')
+      UNION ALL
+      SELECT c.id, 'POWER_REVOKED', 'Revocation of power', 3, true FROM m_code c
+      WHERE c.code_name = 'LEGAL_FIGURE_REMOVAL_REASON' AND NOT EXISTS
+        (SELECT 1 FROM m_code_value cv WHERE cv.code_id = c.id AND cv.code_value = 'POWER_REVOKED')
+      UNION ALL
+      SELECT c.id, 'DEATH', 'Death', 4, true FROM m_code c
+      WHERE c.code_name = 'LEGAL_FIGURE_REMOVAL_REASON' AND NOT EXISTS
+        (SELECT 1 FROM m_code_value cv WHERE cv.code_id = c.id AND cv.code_value = 'DEATH')
+      UNION ALL
+      SELECT c.id, 'DATA_ENTRY_ERROR', 'Data-entry error', 5, true FROM m_code c
+      WHERE c.code_name = 'LEGAL_FIGURE_REMOVAL_REASON' AND NOT EXISTS
+        (SELECT 1 FROM m_code_value cv WHERE cv.code_id = c.id AND cv.code_value = 'DATA_ENTRY_ERROR')
+      UNION ALL
+      SELECT c.id, 'OTHER', 'Other', 6, true FROM m_code c
+      WHERE c.code_name = 'LEGAL_FIGURE_REMOVAL_REASON' AND NOT EXISTS
+        (SELECT 1 FROM m_code_value cv WHERE cv.code_id = c.id AND cv.code_value = 'OTHER');
+      INSERT INTO m_code (code_name, is_system_defined) SELECT 'BOARD_POSITION', true
+      WHERE NOT EXISTS (SELECT 1 FROM m_code WHERE code_name = 'BOARD_POSITION');
+      INSERT INTO m_code_value (code_id, code_value, code_description, order_position, is_active)
+      SELECT c.id, 'PRESIDENT', 'President', 1, true FROM m_code c
+      WHERE c.code_name = 'BOARD_POSITION' AND NOT EXISTS
+        (SELECT 1 FROM m_code_value cv WHERE cv.code_id = c.id AND cv.code_value = 'PRESIDENT')
+      UNION ALL
+      SELECT c.id, 'SECRETARY', 'Secretary', 2, true FROM m_code c
+      WHERE c.code_name = 'BOARD_POSITION' AND NOT EXISTS
+        (SELECT 1 FROM m_code_value cv WHERE cv.code_id = c.id AND cv.code_value = 'SECRETARY')
+      UNION ALL
+      SELECT c.id, 'TREASURER', 'Treasurer', 3, true FROM m_code c
+      WHERE c.code_name = 'BOARD_POSITION' AND NOT EXISTS
+        (SELECT 1 FROM m_code_value cv WHERE cv.code_id = c.id AND cv.code_value = 'TREASURER')
+      UNION ALL
+      SELECT c.id, 'MEMBER', 'Board member', 4, true FROM m_code c
+      WHERE c.code_name = 'BOARD_POSITION' AND NOT EXISTS
+        (SELECT 1 FROM m_code_value cv WHERE cv.code_id = c.id AND cv.code_value = 'MEMBER')
+      UNION ALL
+      SELECT c.id, 'STATUTORY_AUDITOR', 'Statutory auditor', 5, true FROM m_code c
+      WHERE c.code_name = 'BOARD_POSITION' AND NOT EXISTS
+        (SELECT 1 FROM m_code_value cv WHERE cv.code_id = c.id AND cv.code_value = 'STATUTORY_AUDITOR');
+      INSERT INTO m_code (code_name, is_system_defined) SELECT 'EXECUTIVE_POSITION', true
+      WHERE NOT EXISTS (SELECT 1 FROM m_code WHERE code_name = 'EXECUTIVE_POSITION');
+      INSERT INTO m_code_value (code_id, code_value, code_description, order_position, is_active)
+      SELECT c.id, 'GENERAL_DIRECTOR', 'General director', 1, true FROM m_code c
+      WHERE c.code_name = 'EXECUTIVE_POSITION' AND NOT EXISTS
+        (SELECT 1 FROM m_code_value cv WHERE cv.code_id = c.id AND cv.code_value = 'GENERAL_DIRECTOR')
+      UNION ALL
+      SELECT c.id, 'FINANCE_DIRECTOR', 'Finance director', 2, true FROM m_code c
+      WHERE c.code_name = 'EXECUTIVE_POSITION' AND NOT EXISTS
+        (SELECT 1 FROM m_code_value cv WHERE cv.code_id = c.id AND cv.code_value = 'FINANCE_DIRECTOR')
+      UNION ALL
+      SELECT c.id, 'OTHER', 'Other', 3, true FROM m_code c
+      WHERE c.code_name = 'EXECUTIVE_POSITION' AND NOT EXISTS
+        (SELECT 1 FROM m_code_value cv WHERE cv.code_id = c.id AND cv.code_value = 'OTHER');
+    </sql>
+  </changeSet>
+
+  <changeSet author="fineract" id="ss-116-customer-identifiers">
+    <sql>
+      INSERT INTO m_code_value (code_id, code_value, code_description, order_position, is_active)
+      SELECT c.id, d.code_value, d.code_value, d.order_position, true FROM m_code c
+      CROSS JOIN (
+        SELECT 'INE' AS code_value, 'INE' AS alias_value, 90 AS order_position
+        UNION ALL SELECT 'PASAPORTE', 'PASSPORT', 91
+        UNION ALL SELECT 'CEDULA PROFESIONAL', 'CÉDULA PROFESIONAL', 92
+        UNION ALL SELECT 'CARTILLA MILITAR', 'CARTILLA MILITAR', 93
+        UNION ALL SELECT 'MATRICULA CONSULAR', 'MATRÍCULA CONSULAR', 94
+        UNION ALL SELECT 'RFC', 'REGISTRO FEDERAL DE CONTRIBUYENTES', 95
+        UNION ALL SELECT 'CURP', 'CLAVE ÚNICA DE REGISTRO DE POBLACIÓN', 96
+      ) d
+      WHERE c.code_name = 'Customer Identifier' AND NOT EXISTS (
+        SELECT 1 FROM m_code_value cv WHERE cv.code_id = c.id
+          AND UPPER(cv.code_value) IN (d.code_value, d.alias_value)
+      );
+    </sql>
+  </changeSet>
+
+  <changeSet author="fineract" id="ss-116-legal-figure-permissions">
+    <sql>
+      INSERT INTO m_permission (grouping, code, entity_name, action_name, can_maker_checker)
+      SELECT 'portfolio', 'READ_LEGALFIGURE', 'LEGALFIGURE', 'READ', false
+      WHERE NOT EXISTS (SELECT 1 FROM m_permission WHERE code = 'READ_LEGALFIGURE')
+      UNION ALL
+      SELECT 'portfolio', 'CREATE_LEGALFIGURE', 'LEGALFIGURE', 'CREATE', true
+      WHERE NOT EXISTS (SELECT 1 FROM m_permission WHERE code = 'CREATE_LEGALFIGURE')
+      UNION ALL
+      SELECT 'portfolio', 'CREATE_LEGALFIGURE_CHECKER', 'LEGALFIGURE', 'CREATE', true
+      WHERE NOT EXISTS (SELECT 1 FROM m_permission WHERE code = 'CREATE_LEGALFIGURE_CHECKER')
+      UNION ALL
+      SELECT 'portfolio', 'UPDATE_LEGALFIGURE', 'LEGALFIGURE', 'UPDATE', true
+      WHERE NOT EXISTS (SELECT 1 FROM m_permission WHERE code = 'UPDATE_LEGALFIGURE')
+      UNION ALL
+      SELECT 'portfolio', 'UPDATE_LEGALFIGURE_CHECKER', 'LEGALFIGURE', 'UPDATE', true
+      WHERE NOT EXISTS (SELECT 1 FROM m_permission WHERE code = 'UPDATE_LEGALFIGURE_CHECKER')
+      UNION ALL
+      SELECT 'portfolio', 'DELETE_LEGALFIGURE', 'LEGALFIGURE', 'DELETE', true
+      WHERE NOT EXISTS (SELECT 1 FROM m_permission WHERE code = 'DELETE_LEGALFIGURE')
+      UNION ALL
+      SELECT 'portfolio', 'DELETE_LEGALFIGURE_CHECKER', 'LEGALFIGURE', 'DELETE', true
+      WHERE NOT EXISTS (SELECT 1 FROM m_permission WHERE code = 'DELETE_LEGALFIGURE_CHECKER')
+      UNION ALL
+      SELECT 'portfolio', 'UPDATE_LEGALFIGURECAPITAL', 'LEGALFIGURECAPITAL', 'UPDATE', true
+      WHERE NOT EXISTS (SELECT 1 FROM m_permission WHERE code = 'UPDATE_LEGALFIGURECAPITAL')
+      UNION ALL
+      SELECT 'portfolio', 'UPDATE_LEGALFIGURECAPITAL_CHECKER', 'LEGALFIGURECAPITAL', 'UPDATE', true
+      WHERE NOT EXISTS (SELECT 1 FROM m_permission WHERE code = 'UPDATE_LEGALFIGURECAPITAL_CHECKER');
+    </sql>
+  </changeSet>
+</databaseChangeLog>
