@@ -97,6 +97,10 @@ public abstract class SavingsIntegrationTestBase {
 
             // Enable the self-service module (matches Fineract docker-compose.override.yml)
             .withEnv("FINERACT_MODULE_SAVINGS_ENABLED", "true")
+            .withEnv("FINERACT_MODULE_LEGAL_FIGURES_ENABLED", "true")
+            .withEnv(
+                "FINERACT_MODULE_LEGAL_FIGURES_COMMAND_KEY",
+                "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=")
             .withEnv("SPRING_MAIN_ALLOW_BEAN_DEFINITION_OVERRIDING", "true")
             .withEnv("FINERACT_MODULES_SAVINGS_RUNREPORTS_ALLOWLIST", "Client Details")
 
@@ -111,9 +115,13 @@ public abstract class SavingsIntegrationTestBase {
 
             // Mount the compiled Plugin JAR into the auto-scanned /app/plugins directory
             .withCopyFileToContainer(
-                MountableFile.forHostPath(PLUGIN_JAR, 0644),
-                "/app/plugins/savings-plugin.jar")
-
+                MountableFile.forHostPath(PLUGIN_JAR, 0644), "/app/plugins/savings-plugin.jar")
+            .withCopyFileToContainer(
+                MountableFile.forHostPath(
+                    Path.of(
+                        "target/test-classes/org/apache/fineract/legalfigure/LegalFigureTestCatalog.class"),
+                    0644),
+                "/app/test-fixtures/org/apache/fineract/legalfigure/LegalFigureTestCatalog.class")
             // Prepend the plugin JAR to the JIB container's classpath.
             .withCreateContainerCmdModifier(
                 cmd -> {
@@ -123,7 +131,7 @@ public abstract class SavingsIntegrationTestBase {
                       "CLASSPATH=$(cat /app/jib-classpath-file) && "
                           + "exec java $JAVA_TOOL_OPTIONS "
                           + "-Duser.home=/tmp -Dfile.encoding=UTF-8 -Duser.timezone=UTC -Djava.security.egd=file:/dev/./urandom "
-                          + "-cp /app/plugins/savings-plugin.jar:$CLASSPATH "
+                          + "-cp /app/test-fixtures:/app/plugins/savings-plugin.jar:$CLASSPATH "
                           + "org.apache.fineract.ServerApplication");
                   cmd.withCmd();
                 })
