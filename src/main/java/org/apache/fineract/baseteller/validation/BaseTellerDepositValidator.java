@@ -1,7 +1,10 @@
 package org.apache.fineract.baseteller.validation;
 
 import java.math.BigDecimal;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.fineract.baseteller.data.BaseTellerCheckClearingStatus;
@@ -61,7 +64,12 @@ public class BaseTellerDepositValidator {
       throw invalid("check.details.required", "At least one check is required.");
     }
     BigDecimal total = BigDecimal.ZERO;
+    final Set<String> identities = new HashSet<>();
+    final Set<BaseTellerCheckClearingStatus> statuses = new HashSet<>();
     for (BaseTellerDepositCheckRequest check : checks) {
+      if (check == null) {
+        throw invalid("check.details.required", "Every check must be described.");
+      }
       if (StringUtils.isBlank(check.checkNumber())) {
         throw invalid("check.number.required", "checkNumber is required.");
       }
@@ -79,11 +87,36 @@ public class BaseTellerDepositValidator {
           && check.clearingStatus() != BaseTellerCheckClearingStatus.CLEARED) {
         throw invalid("check.clearing.status.invalid", "Check clearing status is invalid.");
       }
+      // The same physical check may be presented only once per deposit.
+      if (!identities.add(
+          String.join(
+              "|",
+              normalized(check.bank()),
+              normalized(check.checkNumber()),
+              normalized(check.accountNumber()),
+              normalized(check.routingCode())))) {
+        throw invalid("check.duplicate", "The same check appears more than once.");
+      }
+      statuses.add(
+          check.clearingStatus() == null
+              ? BaseTellerCheckClearingStatus.SUBJECT_TO_COLLECTION
+              : check.clearingStatus());
       total = total.add(check.amount());
+    }
+    // One deposit has one posting outcome; a mixed batch would either release pending funds or
+    // hold cleared ones, so cleared and pending checks are deposited separately.
+    if (statuses.size() > 1) {
+      throw invalid(
+          "check.clearing.mixed",
+          "Checks subject to collection and cleared checks must be deposited separately.");
     }
     if (total.compareTo(amount) != 0) {
       throw invalid("check.total.mismatch", "Check total must match funding amount.");
     }
+  }
+
+  private static String normalized(final String value) {
+    return StringUtils.defaultString(value).trim().toUpperCase(Locale.ROOT);
   }
 
   private GeneralPlatformDomainRuleException invalid(final String code, final String message) {

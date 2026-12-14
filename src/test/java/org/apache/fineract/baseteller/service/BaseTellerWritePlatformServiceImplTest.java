@@ -166,11 +166,17 @@ class BaseTellerWritePlatformServiceImplTest {
   }
 
   private static SavingsAccountData activeSavingsAccount() {
+    return savingsAccount(null, null);
+  }
+
+  private static SavingsAccountData savingsAccount(
+      final org.apache.fineract.infrastructure.core.data.EnumOptionData depositType,
+      final org.apache.fineract.portfolio.savings.data.SavingsAccountSubStatusEnumData subStatus) {
     var active = SavingsEnumerations.status(SavingsAccountStatusType.ACTIVE);
     return SavingsAccountData.instance(
         33L,
         "test-account",
-        null,
+        depositType,
         null,
         null,
         null,
@@ -181,7 +187,7 @@ class BaseTellerWritePlatformServiceImplTest {
         null,
         null,
         active,
-        null,
+        subStatus,
         null,
         null,
         new CurrencyData("MXN"),
@@ -246,5 +252,66 @@ class BaseTellerWritePlatformServiceImplTest {
                         null))));
 
     assertThrows(GeneralPlatformDomainRuleException.class, () -> service.deposit(request));
+  }
+
+  @ParameterizedTest
+  @ValueSource(longs = {200L, 300L})
+  void termAndRecurringDepositAccountsAreNotTellerDepositTargets(long depositType) {
+    when(savings.retrieveOne(33L))
+        .thenReturn(
+            savingsAccount(
+                new org.apache.fineract.infrastructure.core.data.EnumOptionData(
+                    depositType, "depositAccountType", "term"),
+                null));
+    var error =
+        assertThrows(
+            GeneralPlatformDomainRuleException.class, () -> service.deposit(cashRequest()));
+    org.junit.jupiter.api.Assertions.assertEquals(
+        "error.msg.base.teller.deposit.account.type.unsupported",
+        error.getGlobalisationMessageCode());
+    verifyNoInteractions(jdbcTemplate, commands, aml);
+  }
+
+  @Test
+  void creditBlockedAccountsCannotReceiveTellerDeposits() {
+    when(savings.retrieveOne(33L))
+        .thenReturn(
+            savingsAccount(
+                null,
+                new org.apache.fineract.portfolio.savings.data.SavingsAccountSubStatusEnumData(
+                    500L,
+                    "blockCredit",
+                    "Block credit",
+                    false,
+                    false,
+                    false,
+                    false,
+                    false,
+                    true,
+                    false)));
+    var error =
+        assertThrows(
+            GeneralPlatformDomainRuleException.class, () -> service.deposit(cashRequest()));
+    org.junit.jupiter.api.Assertions.assertEquals(
+        "error.msg.base.teller.deposit.account.blocked", error.getGlobalisationMessageCode());
+    verifyNoInteractions(jdbcTemplate, commands, aml);
+  }
+
+  private static BaseTellerDepositRequest cashRequest() {
+    var amount = new BigDecimal("50.00");
+    return new BaseTellerDepositRequest(
+        "type-check",
+        11L,
+        33L,
+        "en",
+        "yyyy-MM-dd",
+        DATE.toString(),
+        new BaseTellerDepositFundingData(
+            BaseTellerFundingType.CASH,
+            amount,
+            "MXN",
+            2L,
+            List.of(new BaseTellerDenominationData("fifty", amount, 1L)),
+            null));
   }
 }

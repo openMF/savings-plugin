@@ -6,6 +6,7 @@ import java.sql.Timestamp;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -35,7 +36,12 @@ import org.apache.fineract.infrastructure.security.service.PlatformSecurityConte
 import org.apache.fineract.organisation.monetary.data.CurrencyData;
 import org.apache.fineract.portfolio.client.domain.Client;
 import org.apache.fineract.portfolio.client.domain.ClientRepositoryWrapper;
+import org.apache.fineract.portfolio.client.domain.LegalForm;
+import org.apache.fineract.portfolio.client.exception.ClientNotFoundException;
+import org.apache.fineract.portfolio.savings.DepositAccountType;
 import org.apache.fineract.portfolio.savings.data.SavingsProductData;
+import org.apache.fineract.portfolio.savings.domain.SavingsAccountStatusType;
+import org.apache.fineract.portfolio.savings.domain.SavingsAccountSubStatusEnum;
 import org.apache.fineract.portfolio.savings.service.SavingsProductReadPlatformService;
 import org.apache.fineract.useradministration.domain.AppUser;
 import org.springframework.jdbc.core.RowMapper;
@@ -78,8 +84,18 @@ public class BaseTellerReadPlatformServiceImpl implements BaseTellerReadPlatform
       params.put("accountNo", accountNo);
     }
     if (StringUtils.isNotBlank(query)) {
-      sql.append(" AND LOWER(COALESCE(c.display_name, '')) LIKE :query");
-      params.put("query", "%" + query.toLowerCase(Locale.ROOT) + "%");
+      String text = query.trim();
+      // WEB-1566: a leading '*' searches corporate customers (legal form ENTITY) by name.
+      if (text.startsWith("*")) {
+        text = text.substring(1).trim();
+        sql.append(" AND c.legal_form_enum = :entityLegalForm");
+        params.put("entityLegalForm", LegalForm.ENTITY.getValue());
+      }
+      if (!text.isEmpty()) {
+        // User text is matched literally: LIKE wildcards in it are escaped.
+        sql.append(" AND LOWER(COALESCE(c.display_name, '')) LIKE :query ESCAPE '\\'");
+        params.put("query", "%" + escapeLike(text.toLowerCase(Locale.ROOT)) + "%");
+      }
     }
     sql.append(" ORDER BY c.display_name, c.id LIMIT :limit");
     params.put("limit", Math.min(limit == null || limit <= 0 ? DEFAULT_LIMIT : limit, MAX_LIMIT));
@@ -88,10 +104,17 @@ public class BaseTellerReadPlatformServiceImpl implements BaseTellerReadPlatform
 
   @Override
   public BaseTellerCustomerPositionData retrieveCustomerPosition(final Long clientId) {
-    context.authenticatedUser().validateHasReadPermission("CLIENT");
-    context.authenticatedUser().validateHasReadPermission("savingsaccount");
-    context.authenticatedUser().validateHasReadPermission("loan");
+    final AppUser user = context.authenticatedUser();
+    user.validateHasReadPermission("CLIENT");
+    user.validateHasReadPermission("savingsaccount");
+    user.validateHasReadPermission("loan");
     final Client client = clientRepository.findOneWithNotFoundDetection(clientId);
+    if (client.getOffice() == null
+        || client.getOffice().getHierarchy() == null
+        || user.getOffice() == null
+        || !client.getOffice().getHierarchy().startsWith(user.getOffice().getHierarchy())) {
+      throw new ClientNotFoundException(clientId);
+    }
     final BaseTellerCustomerData customer =
         new BaseTellerCustomerData(
             client.getId(),
@@ -137,11 +160,19 @@ public class BaseTellerReadPlatformServiceImpl implements BaseTellerReadPlatform
 
   @Override
   public BaseTellerDepositReceiptData retrieveDepositReceipt(final String receiptNumber) {
-    context.authenticatedUser().validateHasReadPermission("BASE_TELLER_DEPOSIT");
-    final Map<String, Object> params = Map.of("receiptNumber", receiptNumber);
+    final AppUser user = context.authenticatedUser();
+    user.validateHasReadPermission("BASE_TELLER_DEPOSIT");
+    final Map<String, Object> params =
+        Map.of(
+            "receiptNumber",
+            receiptNumber,
+            "officeHierarchy",
+            (user.getOffice() == null ? "" : user.getOffice().getHierarchy()) + "%");
     final List<BaseTellerDepositReceiptData> receipts =
         namedParameterJdbcTemplate.query(
-            depositReceiptSql() + " WHERE d.receipt_number = :receiptNumber",
+            depositReceiptSql()
+                + " WHERE d.receipt_number = :receiptNumber"
+                + " AND (d.office_id IS NULL OR off.hierarchy LIKE :officeHierarchy)",
             params,
             new DepositReceiptMapper(this::depositDenominations, this::depositChecks));
     if (receipts.isEmpty()) {
@@ -168,8 +199,7 @@ public class BaseTellerReadPlatformServiceImpl implements BaseTellerReadPlatform
     user.validateHasReadPermission("BASE_TELLER_RETURNED_CHECK_PAYMENT");
     final Map<String, Object> params = new HashMap<>();
     params.put("officeHierarchy", user.getOffice().getHierarchy() + "%");
-    final StringBuilder where =
-        new StringBuilder(" WHERE off.hierarchy LIKE :officeHierarchy");
+    final StringBuilder where = new StringBuilder(" WHERE off.hierarchy LIKE :officeHierarchy");
     if (StringUtils.isNotBlank(returnedOnDate)) {
       where.append(" AND rc.returned_on_date = :returnedOnDate");
       params.put("returnedOnDate", LocalDate.parse(returnedOnDate));
@@ -235,8 +265,10 @@ public class BaseTellerReadPlatformServiceImpl implements BaseTellerReadPlatform
     user.validateHasReadPermission("BASE_TELLER_RETURNED_CHECK_PAYMENT");
     final Map<String, Object> params =
         Map.of(
-            "returnedCheckId", returnedCheckId,
-            "officeHierarchy", user.getOffice().getHierarchy() + "%");
+            "returnedCheckId",
+            returnedCheckId,
+            "officeHierarchy",
+            user.getOffice().getHierarchy() + "%");
     final List<BaseTellerReturnedCheckDetailData> checks =
         namedParameterJdbcTemplate.query(
             returnedCheckDetailSql()
@@ -257,8 +289,10 @@ public class BaseTellerReadPlatformServiceImpl implements BaseTellerReadPlatform
     user.validateHasReadPermission("BASE_TELLER_RETURNED_CHECK_PAYMENT");
     final Map<String, Object> params =
         Map.of(
-            "receiptNumber", receiptNumber,
-            "officeHierarchy", user.getOffice().getHierarchy() + "%");
+            "receiptNumber",
+            receiptNumber,
+            "officeHierarchy",
+            user.getOffice().getHierarchy() + "%");
     final List<BaseTellerReturnedCheckReceiptData> receipts =
         namedParameterJdbcTemplate.query(
             returnedCheckReceiptSql()
@@ -278,11 +312,12 @@ public class BaseTellerReadPlatformServiceImpl implements BaseTellerReadPlatform
     return namedParameterJdbcTemplate.query(
         "SELECT sa.id AS account_id, sa.account_no, sa.product_id, sp.name AS product_name,"
             + " sa.currency_code, sa.status_enum AS status,"
-            + " COALESCE(sa.account_balance_derived, 0) AS balance"
+            + " COALESCE(sa.account_balance_derived, 0) AS balance,"
+            + " sa.deposit_type_enum, sa.sub_status_enum"
             + " FROM m_savings_account sa JOIN m_savings_product sp ON sp.id = sa.product_id"
             + " WHERE sa.client_id = :clientId ORDER BY sa.id",
         params,
-        new AccountMapper());
+        new AccountMapper(true));
   }
 
   private List<BaseTellerAccountSummaryData> loanAccounts(final Map<String, Object> params) {
@@ -293,7 +328,7 @@ public class BaseTellerReadPlatformServiceImpl implements BaseTellerReadPlatform
             + " FROM m_loan l JOIN m_product_loan lp ON lp.id = l.product_id"
             + " WHERE l.client_id = :clientId ORDER BY l.id",
         params,
-        new AccountMapper());
+        new AccountMapper(false));
   }
 
   private BaseTellerSavingsProductData toProductData(final SavingsProductData product) {
@@ -471,8 +506,7 @@ public class BaseTellerReadPlatformServiceImpl implements BaseTellerReadPlatform
   private static final class CustomerMapper implements RowMapper<BaseTellerCustomerData> {
 
     @Override
-    public BaseTellerCustomerData mapRow(final ResultSet rs, final int rowNum)
-        throws SQLException {
+    public BaseTellerCustomerData mapRow(final ResultSet rs, final int rowNum) throws SQLException {
       return new BaseTellerCustomerData(
           rs.getLong("client_id"),
           rs.getString("account_no"),
@@ -486,9 +520,44 @@ public class BaseTellerReadPlatformServiceImpl implements BaseTellerReadPlatform
 
   private static final class AccountMapper implements RowMapper<BaseTellerAccountSummaryData> {
 
+    private final boolean savings;
+
+    private AccountMapper(final boolean savings) {
+      this.savings = savings;
+    }
+
     @Override
     public BaseTellerAccountSummaryData mapRow(final ResultSet rs, final int rowNum)
         throws SQLException {
+      final List<String> restrictions = new ArrayList<>();
+      final String accountType;
+      if (!savings) {
+        // Loans are shown for information only; they are never deposit targets.
+        accountType = "LOAN";
+        restrictions.add("LOAN_NOT_DEPOSIT_TARGET");
+      } else {
+        final Integer depositType = rs.getObject("deposit_type_enum", Integer.class);
+        final Integer subStatus = rs.getObject("sub_status_enum", Integer.class);
+        accountType =
+            depositType == null
+                ? "SAVINGS"
+                : switch (DepositAccountType.fromInt(depositType)) {
+                  case FIXED_DEPOSIT -> "FIXED_DEPOSIT";
+                  case RECURRING_DEPOSIT -> "RECURRING_DEPOSIT";
+                  default -> "SAVINGS";
+                };
+        if (!"SAVINGS".equals(accountType)) {
+          restrictions.add("TELLER_DEPOSIT_UNSUPPORTED_FOR_" + accountType);
+        }
+        if (rs.getInt("status") != SavingsAccountStatusType.ACTIVE.getValue()) {
+          restrictions.add("ACCOUNT_INACTIVE");
+        }
+        if (subStatus != null
+            && (subStatus.equals(SavingsAccountSubStatusEnum.BLOCK.getValue())
+                || subStatus.equals(SavingsAccountSubStatusEnum.BLOCK_CREDIT.getValue()))) {
+          restrictions.add("CREDITS_BLOCKED");
+        }
+      }
       return new BaseTellerAccountSummaryData(
           rs.getLong("account_id"),
           rs.getString("account_no"),
@@ -496,8 +565,15 @@ public class BaseTellerReadPlatformServiceImpl implements BaseTellerReadPlatform
           rs.getString("product_name"),
           rs.getString("currency_code"),
           rs.getString("status"),
-          rs.getBigDecimal("balance"));
+          rs.getBigDecimal("balance"),
+          accountType,
+          restrictions.isEmpty(),
+          List.copyOf(restrictions));
     }
+  }
+
+  static String escapeLike(final String value) {
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
   }
 
   private static final class DepositReceiptMapper

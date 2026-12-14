@@ -13,9 +13,9 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
+import org.apache.commons.lang3.StringUtils;
 import org.apache.fineract.baseteller.aml.TellerAmlData;
 import org.apache.fineract.baseteller.aml.TellerAmlTransactionGuard;
-import org.apache.commons.lang3.StringUtils;
 import org.apache.fineract.baseteller.data.BaseTellerCheckClearingStatus;
 import org.apache.fineract.baseteller.data.BaseTellerDenominationData;
 import org.apache.fineract.baseteller.data.BaseTellerDepositCheckRequest;
@@ -48,6 +48,7 @@ import org.apache.fineract.organisation.teller.service.TellerManagementReadPlatf
 import org.apache.fineract.portfolio.client.domain.ClientRepositoryWrapper;
 import org.apache.fineract.portfolio.paymenttype.data.PaymentTypeData;
 import org.apache.fineract.portfolio.paymenttype.service.PaymentTypeReadService;
+import org.apache.fineract.portfolio.savings.DepositAccountType;
 import org.apache.fineract.portfolio.savings.data.SavingsAccountData;
 import org.apache.fineract.portfolio.savings.data.SavingsAccountStatusEnumData;
 import org.apache.fineract.portfolio.savings.service.SavingsAccountReadPlatformService;
@@ -249,8 +250,7 @@ public class BaseTellerWritePlatformServiceImpl implements BaseTellerWritePlatfo
     final ReturnedCheckForSettlement returnedCheck = lockReturnedCheck(returnedCheckId, user);
     if (returnedCheck.status() != BaseTellerReturnedCheckStatus.RETURNED) {
       throw new GeneralPlatformDomainRuleException(
-          "error.msg.base.teller.returned.check.not.payable",
-          "Returned check is not payable.");
+          "error.msg.base.teller.returned.check.not.payable", "Returned check is not payable.");
     }
     if (!"SAVINGS".equals(returnedCheck.originType())) {
       throw new GeneralPlatformDomainRuleException(
@@ -396,7 +396,8 @@ public class BaseTellerWritePlatformServiceImpl implements BaseTellerWritePlatfo
         check(request) == null ? null : check(request).routingCode());
     if (request.initialFunding() != null
         && request.initialFunding().type() == BaseTellerFundingType.CASH) {
-      insertOpeningDenominations(request.idempotencyKey(), request.initialFunding().denominations());
+      insertOpeningDenominations(
+          request.idempotencyKey(), request.initialFunding().denominations());
     }
   }
 
@@ -439,9 +440,7 @@ public class BaseTellerWritePlatformServiceImpl implements BaseTellerWritePlatfo
   }
 
   private void updateOpeningDeposit(
-      final String idempotencyKey,
-      final Long transactionId,
-      final BaseTellerOpeningStatus status) {
+      final String idempotencyKey, final Long transactionId, final BaseTellerOpeningStatus status) {
     jdbcTemplate.update(
         "UPDATE m_base_teller_savings_opening SET status = ?,"
             + " initial_deposit_transaction_id = ? WHERE idempotency_key = ?",
@@ -463,8 +462,7 @@ public class BaseTellerWritePlatformServiceImpl implements BaseTellerWritePlatfo
       final BaseTellerDepositRequest request, final SavingsAccountData account) {
     if (account == null || account.getId() == null) {
       throw new GeneralPlatformDomainRuleException(
-          "error.msg.base.teller.deposit.account.not.found",
-          "Savings account was not found.");
+          "error.msg.base.teller.deposit.account.not.found", "Savings account was not found.");
     }
     if (!request.clientId().equals(account.getClientId())) {
       throw new GeneralPlatformDomainRuleException(
@@ -475,6 +473,20 @@ public class BaseTellerWritePlatformServiceImpl implements BaseTellerWritePlatfo
       throw new GeneralPlatformDomainRuleException(
           "error.msg.base.teller.deposit.account.not.active",
           "Savings account must be active to receive deposits.");
+    }
+    // Native fixed deposit top-ups reuse the generic savings deposit without recomputing the term
+    // deposit, and recurring deposits have their own native command: neither is a teller target.
+    if (account.getDepositTypeId() != null
+        && !DepositAccountType.SAVINGS_DEPOSIT.getValue().equals(account.getDepositTypeId())) {
+      throw new GeneralPlatformDomainRuleException(
+          "error.msg.base.teller.deposit.account.type.unsupported",
+          "Teller deposits are supported only for savings deposit accounts.");
+    }
+    if (account.getSubStatus() != null
+        && (account.getSubStatus().isBlock() || account.getSubStatus().isBlockCredit())) {
+      throw new GeneralPlatformDomainRuleException(
+          "error.msg.base.teller.deposit.account.blocked",
+          "Savings account is blocked for credits.");
     }
     final String accountCurrency =
         account.getCurrency() == null ? null : account.getCurrency().getCode();
@@ -585,9 +597,7 @@ public class BaseTellerWritePlatformServiceImpl implements BaseTellerWritePlatfo
   }
 
   private void updateDepositTransaction(
-      final String idempotencyKey,
-      final Long transactionId,
-      final BaseTellerDepositStatus status) {
+      final String idempotencyKey, final Long transactionId, final BaseTellerDepositStatus status) {
     updateDepositStatus(idempotencyKey, status, transactionId, null);
   }
 
@@ -845,7 +855,7 @@ public class BaseTellerWritePlatformServiceImpl implements BaseTellerWritePlatfo
       user.validateHasPermissionTo(CHECK_CLEARING_PERMISSION);
     }
   }
-  
+
   private CashierData resolveCashier(final AppUser user) {
     if (user.getStaffId() == null || user.getOffice() == null) {
       throw new GeneralPlatformDomainRuleException(
