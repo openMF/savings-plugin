@@ -1,0 +1,159 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  WEB-1566 multi-deposit sessions. One physical cash tender (plus verified additional tenders) funds
+  several native savings deposits; the remainder is returned as confirmed change.
+
+  These tables hold custody and audit metadata only. Native savings transactions remain the only
+  account postings, and Fineract derives the cashier cash-in from them. No balance here is a ledger:
+  cash_received_total, allocated_total, reserved_total and change_delivered_total describe the
+  customer's physical cash during the session and are checked against native evidence.
+-->
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.3.xsd">
+  <changeSet author="fineract" id="ss-115-multi-deposit-session-schema">
+    <createTable tableName="m_base_teller_deposit_session">
+      <column name="id" type="BIGINT" autoIncrement="true"><constraints nullable="false" primaryKey="true"/></column>
+      <column name="reference" type="VARCHAR(64)"><constraints nullable="false" unique="true" uniqueConstraintName="uk_mds_reference"/></column>
+      <column name="idempotency_key" type="VARCHAR(100)"><constraints nullable="false" unique="true" uniqueConstraintName="uk_mds_idempotency_key"/></column>
+      <column name="request_fingerprint" type="VARCHAR(64)"><constraints nullable="false"/></column>
+      <column name="status" type="VARCHAR(30)"><constraints nullable="false"/></column>
+      <column name="version" type="BIGINT" defaultValueNumeric="0"><constraints nullable="false"/></column>
+      <column name="client_id" type="BIGINT"><constraints nullable="false" referencedTableName="m_client" referencedColumnNames="id" foreignKeyName="fk_mds_client"/></column>
+      <column name="office_id" type="BIGINT"><constraints nullable="false" referencedTableName="m_office" referencedColumnNames="id" foreignKeyName="fk_mds_office"/></column>
+      <column name="teller_id" type="BIGINT"><constraints nullable="false" referencedTableName="m_tellers" referencedColumnNames="id" foreignKeyName="fk_mds_teller"/></column>
+      <column name="cashier_id" type="BIGINT"><constraints nullable="false" referencedTableName="m_cashiers" referencedColumnNames="id" foreignKeyName="fk_mds_cashier"/></column>
+      <column name="staff_id" type="BIGINT"><constraints nullable="false" referencedTableName="m_staff" referencedColumnNames="id" foreignKeyName="fk_mds_staff"/></column>
+      <column name="created_by" type="BIGINT"><constraints nullable="false" referencedTableName="m_appuser" referencedColumnNames="id" foreignKeyName="fk_mds_created_by"/></column>
+      <column name="business_date" type="DATE"><constraints nullable="false"/></column>
+      <column name="currency_code" type="VARCHAR(3)"><constraints nullable="false"/></column>
+      <column name="decimal_places" type="INT"><constraints nullable="false"/></column>
+      <column name="payment_type_id" type="BIGINT"><constraints nullable="false" referencedTableName="m_payment_type" referencedColumnNames="id" foreignKeyName="fk_mds_payment_type"/></column>
+      <column name="cash_received_total" type="DECIMAL(19,6)" defaultValueNumeric="0"><constraints nullable="false"/></column>
+      <column name="allocated_total" type="DECIMAL(19,6)" defaultValueNumeric="0"><constraints nullable="false"/></column>
+      <column name="reserved_total" type="DECIMAL(19,6)" defaultValueNumeric="0"><constraints nullable="false"/></column>
+      <column name="change_delivered_total" type="DECIMAL(19,6)" defaultValueNumeric="0"><constraints nullable="false"/></column>
+      <column name="shortfall_account_id" type="BIGINT"><constraints nullable="true" referencedTableName="m_savings_account" referencedColumnNames="id" foreignKeyName="fk_mds_shortfall_account"/></column>
+      <column name="shortfall_requested_amount" type="DECIMAL(19,6)"/>
+      <column name="shortfall_amount" type="DECIMAL(19,6)"/>
+      <column name="closing_idempotency_key" type="VARCHAR(100)"><constraints nullable="true" unique="true" uniqueConstraintName="uk_mds_closing_key"/></column>
+      <column name="closing_fingerprint" type="VARCHAR(64)"/>
+      <column name="closed_by" type="BIGINT"><constraints nullable="true" referencedTableName="m_appuser" referencedColumnNames="id" foreignKeyName="fk_mds_closed_by"/></column>
+      <column name="closing_reason" type="VARCHAR(500)"/>
+      <column name="reconciliation_reason" type="VARCHAR(1000)"/>
+      <column name="created_on_utc" type="TIMESTAMP WITH TIME ZONE"><constraints nullable="false"/></column>
+      <column name="updated_on_utc" type="TIMESTAMP WITH TIME ZONE"><constraints nullable="false"/></column>
+      <column name="completed_on_utc" type="TIMESTAMP WITH TIME ZONE"/>
+      <column name="cancelled_on_utc" type="TIMESTAMP WITH TIME ZONE"/>
+    </createTable>
+    <createIndex tableName="m_base_teller_deposit_session" indexName="idx_mds_custody">
+      <column name="cashier_id"/><column name="business_date"/><column name="currency_code"/><column name="status"/>
+    </createIndex>
+    <createIndex tableName="m_base_teller_deposit_session" indexName="idx_mds_client"><column name="client_id"/></createIndex>
+    <createIndex tableName="m_base_teller_deposit_session" indexName="idx_mds_created_by"><column name="created_by"/><column name="status"/></createIndex>
+
+    <createTable tableName="m_base_teller_deposit_session_tender">
+      <column name="id" type="BIGINT" autoIncrement="true"><constraints nullable="false" primaryKey="true"/></column>
+      <column name="session_id" type="BIGINT"><constraints nullable="false" referencedTableName="m_base_teller_deposit_session" referencedColumnNames="id" foreignKeyName="fk_mds_tender_session"/></column>
+      <column name="sequence_no" type="INT"><constraints nullable="false"/></column>
+      <column name="tender_type" type="VARCHAR(20)"><constraints nullable="false"/></column>
+      <column name="idempotency_key" type="VARCHAR(100)"><constraints nullable="false" unique="true" uniqueConstraintName="uk_mds_tender_key"/></column>
+      <column name="request_fingerprint" type="VARCHAR(64)"><constraints nullable="false"/></column>
+      <column name="amount" type="DECIMAL(19,6)"><constraints nullable="false"/></column>
+      <column name="created_by" type="BIGINT"><constraints nullable="false" referencedTableName="m_appuser" referencedColumnNames="id" foreignKeyName="fk_mds_tender_created_by"/></column>
+      <column name="created_on_utc" type="TIMESTAMP WITH TIME ZONE"><constraints nullable="false"/></column>
+    </createTable>
+    <addUniqueConstraint tableName="m_base_teller_deposit_session_tender" columnNames="session_id,sequence_no" constraintName="uk_mds_tender_sequence"/>
+
+    <createTable tableName="m_base_teller_deposit_session_change">
+      <column name="id" type="BIGINT" autoIncrement="true"><constraints nullable="false" primaryKey="true"/></column>
+      <!-- One confirmed change delivery per session: a second payout is impossible. -->
+      <column name="session_id" type="BIGINT"><constraints nullable="false" unique="true" uniqueConstraintName="uk_mds_change_session" referencedTableName="m_base_teller_deposit_session" referencedColumnNames="id" foreignKeyName="fk_mds_change_session"/></column>
+      <column name="idempotency_key" type="VARCHAR(100)"><constraints nullable="false" unique="true" uniqueConstraintName="uk_mds_change_key"/></column>
+      <column name="request_fingerprint" type="VARCHAR(64)"><constraints nullable="false"/></column>
+      <column name="amount" type="DECIMAL(19,6)"><constraints nullable="false"/></column>
+      <column name="confirmed_by" type="BIGINT"><constraints nullable="false" referencedTableName="m_appuser" referencedColumnNames="id" foreignKeyName="fk_mds_change_confirmed_by"/></column>
+      <column name="confirmed_on_utc" type="TIMESTAMP WITH TIME ZONE"><constraints nullable="false"/></column>
+    </createTable>
+
+    <!-- Denomination evidence: RECEIVED per tender, DELIVERED per change. Drawer inventory reads it. -->
+    <createTable tableName="m_base_teller_deposit_session_cash">
+      <column name="id" type="BIGINT" autoIncrement="true"><constraints nullable="false" primaryKey="true"/></column>
+      <column name="session_id" type="BIGINT"><constraints nullable="false" referencedTableName="m_base_teller_deposit_session" referencedColumnNames="id" foreignKeyName="fk_mds_cash_session"/></column>
+      <column name="tender_id" type="BIGINT"><constraints nullable="true" referencedTableName="m_base_teller_deposit_session_tender" referencedColumnNames="id" foreignKeyName="fk_mds_cash_tender"/></column>
+      <column name="change_id" type="BIGINT"><constraints nullable="true" referencedTableName="m_base_teller_deposit_session_change" referencedColumnNames="id" foreignKeyName="fk_mds_cash_change"/></column>
+      <column name="direction" type="VARCHAR(10)"><constraints nullable="false"/></column>
+      <column name="denomination_identifier" type="VARCHAR(100)"><constraints nullable="false"/></column>
+      <column name="denomination_type" type="VARCHAR(10)"><constraints nullable="false"/></column>
+      <column name="denomination_value" type="DECIMAL(19,6)"><constraints nullable="false"/></column>
+      <column name="quantity" type="BIGINT"><constraints nullable="false"/></column>
+      <column name="line_total" type="DECIMAL(19,6)"><constraints nullable="false"/></column>
+    </createTable>
+    <createIndex tableName="m_base_teller_deposit_session_cash" indexName="idx_mds_cash_session"><column name="session_id"/><column name="direction"/></createIndex>
+    <addUniqueConstraint tableName="m_base_teller_deposit_session_cash" columnNames="tender_id,denomination_identifier" constraintName="uk_mds_cash_tender_denomination"/>
+    <addUniqueConstraint tableName="m_base_teller_deposit_session_cash" columnNames="change_id,denomination_identifier" constraintName="uk_mds_cash_change_denomination"/>
+
+    <!-- One row per deposit operation; links the session to the existing deposit record. -->
+    <createTable tableName="m_base_teller_deposit_session_allocation">
+      <column name="id" type="BIGINT" autoIncrement="true"><constraints nullable="false" primaryKey="true"/></column>
+      <column name="session_id" type="BIGINT"><constraints nullable="false" referencedTableName="m_base_teller_deposit_session" referencedColumnNames="id" foreignKeyName="fk_mds_alloc_session"/></column>
+      <column name="sequence_no" type="INT"><constraints nullable="false"/></column>
+      <column name="reference" type="VARCHAR(64)"><constraints nullable="false" unique="true" uniqueConstraintName="uk_mds_alloc_reference"/></column>
+      <column name="idempotency_key" type="VARCHAR(100)"><constraints nullable="false" unique="true" uniqueConstraintName="uk_mds_alloc_key"/></column>
+      <column name="request_fingerprint" type="VARCHAR(64)"><constraints nullable="false"/></column>
+      <column name="native_idempotency_key" type="VARCHAR(100)"><constraints nullable="false" unique="true" uniqueConstraintName="uk_mds_alloc_native_key"/></column>
+      <column name="funding_type" type="VARCHAR(10)"><constraints nullable="false"/></column>
+      <column name="savings_account_id" type="BIGINT"><constraints nullable="false" referencedTableName="m_savings_account" referencedColumnNames="id" foreignKeyName="fk_mds_alloc_account"/></column>
+      <column name="amount" type="DECIMAL(19,6)"><constraints nullable="false"/></column>
+      <column name="status" type="VARCHAR(30)"><constraints nullable="false"/></column>
+      <column name="deposit_id" type="BIGINT"><constraints nullable="true" unique="true" uniqueConstraintName="uk_mds_alloc_deposit" referencedTableName="m_base_teller_deposit" referencedColumnNames="id" foreignKeyName="fk_mds_alloc_deposit"/></column>
+      <column name="savings_transaction_id" type="BIGINT"><constraints nullable="true" unique="true" uniqueConstraintName="uk_mds_alloc_native_txn" referencedTableName="m_savings_account_transaction" referencedColumnNames="id" foreignKeyName="fk_mds_alloc_native_txn"/></column>
+      <column name="failure_message" type="VARCHAR(1000)"/>
+      <column name="created_by" type="BIGINT"><constraints nullable="false" referencedTableName="m_appuser" referencedColumnNames="id" foreignKeyName="fk_mds_alloc_created_by"/></column>
+      <column name="created_on_utc" type="TIMESTAMP WITH TIME ZONE"><constraints nullable="false"/></column>
+      <column name="resolved_on_utc" type="TIMESTAMP WITH TIME ZONE"/>
+    </createTable>
+    <addUniqueConstraint tableName="m_base_teller_deposit_session_allocation" columnNames="session_id,sequence_no" constraintName="uk_mds_alloc_sequence"/>
+    <createIndex tableName="m_base_teller_deposit_session_allocation" indexName="idx_mds_alloc_session_status"><column name="session_id"/><column name="status"/></createIndex>
+
+    <!-- Append-only audit trail of every accepted session command. -->
+    <createTable tableName="m_base_teller_deposit_session_event">
+      <column name="id" type="BIGINT" autoIncrement="true"><constraints nullable="false" primaryKey="true"/></column>
+      <column name="session_id" type="BIGINT"><constraints nullable="false" referencedTableName="m_base_teller_deposit_session" referencedColumnNames="id" foreignKeyName="fk_mds_event_session"/></column>
+      <column name="event_type" type="VARCHAR(40)"><constraints nullable="false"/></column>
+      <column name="idempotency_key" type="VARCHAR(100)"><constraints nullable="true" unique="true" uniqueConstraintName="uk_mds_event_key"/></column>
+      <column name="request_fingerprint" type="VARCHAR(64)"/>
+      <column name="actor_id" type="BIGINT"><constraints nullable="false" referencedTableName="m_appuser" referencedColumnNames="id" foreignKeyName="fk_mds_event_actor"/></column>
+      <column name="amount" type="DECIMAL(19,6)"/>
+      <column name="version_after" type="BIGINT"><constraints nullable="false"/></column>
+      <column name="detail" type="VARCHAR(1000)"/>
+      <column name="created_on_utc" type="TIMESTAMP WITH TIME ZONE"><constraints nullable="false"/></column>
+    </createTable>
+    <createIndex tableName="m_base_teller_deposit_session_event" indexName="idx_mds_event_session"><column name="session_id"/><column name="id"/></createIndex>
+
+    <sql>
+      ALTER TABLE m_base_teller_deposit_session ADD CONSTRAINT ck_mds_status CHECK (status IN ('OPEN','AWAITING_ADDITIONAL_CASH','RECONCILIATION_REQUIRED','COMPLETED','CANCELLED'));
+      ALTER TABLE m_base_teller_deposit_session ADD CONSTRAINT ck_mds_balance CHECK (version &gt;= 0 AND decimal_places BETWEEN 0 AND 6 AND cash_received_total &gt; 0 AND allocated_total &gt;= 0 AND reserved_total &gt;= 0 AND change_delivered_total &gt;= 0 AND cash_received_total - allocated_total - reserved_total - change_delivered_total &gt;= 0);
+      ALTER TABLE m_base_teller_deposit_session ADD CONSTRAINT ck_mds_completed CHECK (status &lt;&gt; 'COMPLETED' OR (completed_on_utc IS NOT NULL AND reserved_total = 0 AND cash_received_total = allocated_total + change_delivered_total));
+      ALTER TABLE m_base_teller_deposit_session ADD CONSTRAINT ck_mds_cancelled CHECK (status &lt;&gt; 'CANCELLED' OR (cancelled_on_utc IS NOT NULL AND reserved_total = 0 AND allocated_total = 0 AND change_delivered_total = 0));
+      ALTER TABLE m_base_teller_deposit_session_tender ADD CONSTRAINT ck_mds_tender CHECK (amount &gt; 0 AND sequence_no &gt; 0 AND tender_type IN ('INITIAL','ADDITIONAL') AND (tender_type = 'INITIAL') = (sequence_no = 1));
+      ALTER TABLE m_base_teller_deposit_session_change ADD CONSTRAINT ck_mds_change CHECK (amount &gt; 0);
+      ALTER TABLE m_base_teller_deposit_session_cash ADD CONSTRAINT ck_mds_cash CHECK (quantity &gt; 0 AND denomination_value &gt; 0 AND line_total = quantity * denomination_value AND denomination_type IN ('BANKNOTE','COIN') AND ((direction = 'RECEIVED' AND tender_id IS NOT NULL AND change_id IS NULL) OR (direction = 'DELIVERED' AND change_id IS NOT NULL AND tender_id IS NULL)));
+      ALTER TABLE m_base_teller_deposit_session_allocation ADD CONSTRAINT ck_mds_allocation CHECK (amount &gt; 0 AND sequence_no &gt; 0 AND funding_type IN ('CASH','CHECK') AND status IN ('RESERVED','UNCERTAIN','POSTED','PENDING_COLLECTION','FAILED','REVERSED') AND (status &lt;&gt; 'POSTED' OR deposit_id IS NOT NULL) AND (status &lt;&gt; 'POSTED' OR funding_type &lt;&gt; 'CASH' OR savings_transaction_id IS NOT NULL) AND (status &lt;&gt; 'PENDING_COLLECTION' OR funding_type = 'CHECK'));
+    </sql>
+  </changeSet>
+
+  <changeSet author="fineract" id="ss-115-multi-deposit-session-permissions">
+    <sql>
+      INSERT INTO m_permission(grouping,code,entity_name,action_name,can_maker_checker)
+      SELECT 'portfolio',x.code,'BASE_TELLER_DEPOSIT_SESSION',x.action,false FROM (VALUES
+        ('READ_BASE_TELLER_DEPOSIT_SESSION','READ'),
+        ('CREATE_BASE_TELLER_DEPOSIT_SESSION','CREATE'),
+        ('ADDCASH_BASE_TELLER_DEPOSIT_SESSION','ADDCASH'),
+        ('DELIVERCHANGE_BASE_TELLER_DEPOSIT_SESSION','DELIVERCHANGE'),
+        ('COMPLETE_BASE_TELLER_DEPOSIT_SESSION','COMPLETE'),
+        ('CANCEL_BASE_TELLER_DEPOSIT_SESSION','CANCEL'),
+        ('RECONCILE_BASE_TELLER_DEPOSIT_SESSION','RECONCILE')) x(code,action)
+      WHERE NOT EXISTS(SELECT 1 FROM m_permission p WHERE p.code=x.code);
+      INSERT INTO m_role_permission(role_id,permission_id) SELECT r.id,p.id FROM m_role r JOIN m_permission p ON p.entity_name='BASE_TELLER_DEPOSIT_SESSION' WHERE r.name='Super user' AND NOT EXISTS(SELECT 1 FROM m_role_permission rp WHERE rp.role_id=r.id AND rp.permission_id=p.id);
+    </sql>
+  </changeSet>
+</databaseChangeLog>

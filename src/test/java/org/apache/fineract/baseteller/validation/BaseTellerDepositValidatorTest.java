@@ -1,6 +1,7 @@
 package org.apache.fineract.baseteller.validation;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.math.BigDecimal;
@@ -55,12 +56,7 @@ class BaseTellerDepositValidatorTest {
     final BaseTellerDepositRequest request =
         request(
             new BaseTellerDepositFundingData(
-                BaseTellerFundingType.CASH,
-                new BigDecimal("125.00"),
-                "USD",
-                1L,
-                List.of(),
-                null));
+                BaseTellerFundingType.CASH, new BigDecimal("125.00"), "USD", 1L, List.of(), null));
 
     assertThrows(GeneralPlatformDomainRuleException.class, () -> validator.validate(request));
   }
@@ -175,6 +171,82 @@ class BaseTellerDepositValidatorTest {
                         BaseTellerCheckClearingStatus.CLEARED))));
 
     assertDoesNotThrow(() -> validator.validate(request));
+  }
+
+  @Test
+  void checkDepositRejectsTheSameCheckTwice() {
+    final BaseTellerDepositRequest request =
+        request(
+            new BaseTellerDepositFundingData(
+                BaseTellerFundingType.CHECK,
+                new BigDecimal("200.00"),
+                "USD",
+                1L,
+                null,
+                List.of(
+                    check("ABC", "7", new BigDecimal("100.00"), null),
+                    check(" abc ", "7", new BigDecimal("100.00"), null))));
+
+    final var error =
+        assertThrows(GeneralPlatformDomainRuleException.class, () -> validator.validate(request));
+    assertEquals("error.msg.base.teller.check.duplicate", error.getGlobalisationMessageCode());
+  }
+
+  @Test
+  void checkDepositRejectsMixedClearingStatuses() {
+    final BaseTellerDepositRequest request =
+        request(
+            new BaseTellerDepositFundingData(
+                BaseTellerFundingType.CHECK,
+                new BigDecimal("200.00"),
+                "USD",
+                1L,
+                null,
+                List.of(
+                    check("ABC", "7", new BigDecimal("100.00"), null),
+                    check(
+                        "ABC",
+                        "8",
+                        new BigDecimal("100.00"),
+                        BaseTellerCheckClearingStatus.CLEARED))));
+
+    final var error =
+        assertThrows(GeneralPlatformDomainRuleException.class, () -> validator.validate(request));
+    assertEquals("error.msg.base.teller.check.clearing.mixed", error.getGlobalisationMessageCode());
+  }
+
+  @Test
+  void checkDepositAcceptsSeveralChecksWithOneClearingStatus() {
+    final BaseTellerDepositRequest request =
+        request(
+            new BaseTellerDepositFundingData(
+                BaseTellerFundingType.CHECK,
+                new BigDecimal("300.00"),
+                "USD",
+                1L,
+                null,
+                List.of(
+                    check("ABC", "7", new BigDecimal("100.00"), null),
+                    check(
+                        "ABC",
+                        "8",
+                        new BigDecimal("100.00"),
+                        BaseTellerCheckClearingStatus.SUBJECT_TO_COLLECTION),
+                    check("XYZ", "7", new BigDecimal("100.00"), null))));
+
+    assertDoesNotThrow(() -> validator.validate(request));
+  }
+
+  @Test
+  void checkDepositRejectsMissingCheckEntries() {
+    final List<BaseTellerDepositCheckRequest> checks = new java.util.ArrayList<>();
+    checks.add(null);
+    final BaseTellerDepositRequest request =
+        request(
+            new BaseTellerDepositFundingData(
+                BaseTellerFundingType.CHECK, new BigDecimal("1.00"), "USD", 1L, null, checks));
+
+    assertThrows(GeneralPlatformDomainRuleException.class, () -> validator.validate(request));
   }
 
   private static BaseTellerDepositRequest request(final BaseTellerDepositFundingData funding) {

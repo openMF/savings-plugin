@@ -42,9 +42,32 @@ public class CashExchangeInventory {
               "(SELECT st.transaction_date FROM m_savings_account_transaction st WHERE"
                   + " st.id=h.savings_transaction_id )",
               "h.amount",
-              "h.cashier_id=:cashier AND h.funding_type='CASH'",
+              // WEB-1566 session deposits carry no denominations of their own: the session's
+              // tenders and change hold the physical evidence (sources below).
+              "h.cashier_id=:cashier AND h.funding_type='CASH' AND NOT EXISTS(SELECT 1 FROM"
+                  + " m_base_teller_deposit_session_allocation x WHERE x.deposit_id=h.id)",
               1,
               "false"),
+          new Source(
+              "m_base_teller_deposit_session",
+              "m_base_teller_deposit_session_cash",
+              "session_id",
+              "h.business_date",
+              "h.cash_received_total",
+              "h.cashier_id=:cashier",
+              1,
+              "false",
+              "d.direction='RECEIVED'"),
+          new Source(
+              "m_base_teller_deposit_session",
+              "m_base_teller_deposit_session_cash",
+              "session_id",
+              "h.business_date",
+              "h.change_delivered_total",
+              "h.cashier_id=:cashier",
+              -1,
+              "false",
+              "d.direction='DELIVERED'"),
           new Source(
               "m_base_teller_savings_opening",
               "m_base_teller_savings_opening_cash_detail",
@@ -166,6 +189,11 @@ public class CashExchangeInventory {
         rs -> {
           if (rs.getBoolean("closed"))
             throw invalid("drawer.closed", "The drawer is reconciled for this date and currency.");
+          if (rs.getBoolean("active_session"))
+            throw invalid(
+                "multi.deposit.session.active",
+                "A multi-deposit session holds customer cash in this drawer. Complete or cancel it"
+                    + " before other cash operations.");
           if (!rs.getBoolean("valid"))
             throw invalid(
                 "inventory.unknown",
@@ -207,6 +235,8 @@ public class CashExchangeInventory {
         + """
         SELECT q.identifier,q.quantity,
           EXISTS(SELECT 1 FROM m_cashier_reconciliation WHERE cashier_id=:cashier AND business_date=:date AND UPPER(currency_code)=:currency) closed,
+          EXISTS(SELECT 1 FROM m_base_teller_deposit_session WHERE cashier_id=:cashier AND business_date=:date AND UPPER(currency_code)=:currency
+            AND status IN ('OPEN','AWAITING_ADDITIONAL_CASH','RECONCILIATION_REQUIRED')) active_session,
           NOT EXISTS(SELECT 1 FROM m_base_teller_withdrawal w JOIN m_savings_account_transaction st ON st.id=w.savings_transaction_id
             WHERE w.cashier_id=:cashier AND w.business_date=:date AND w.currency_code=:currency AND st.is_reversed)
           AND NOT EXISTS(SELECT 1 FROM headers h WHERE h.unexplained OR h.expected<>COALESCE((SELECT SUM(m.value*m.quantity) FROM movements m WHERE m.source_key=h.source_key),0))

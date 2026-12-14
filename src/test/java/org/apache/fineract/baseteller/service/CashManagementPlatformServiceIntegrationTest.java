@@ -329,6 +329,36 @@ class CashManagementPlatformServiceIntegrationTest {
     concurrent(true);
   }
 
+  @ParameterizedTest
+  @ValueSource(strings = {"OPEN", "AWAITING_ADDITIONAL_CASH", "RECONCILIATION_REQUIRED"})
+  void activeMultiDepositSessionBlocksTheClosing(String status) {
+    open();
+    jdbc.update(
+        "INSERT INTO m_base_teller_deposit_session(id,cashier_id,business_date,currency_code,status)"
+            + " VALUES(1,1,?,'AAA',?)",
+        date,
+        status);
+    var error = assertThrows(GeneralPlatformDomainRuleException.class, () -> close("session", 100));
+    assertEquals(
+        "error.msg.base.teller.closing.multi.deposit.session.active",
+        error.getGlobalisationMessageCode());
+    noSideEffects();
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"COMPLETED", "CANCELLED"})
+  void closedMultiDepositSessionsAndOtherDrawersDoNotBlockTheClosing(String status) {
+    open();
+    jdbc.update(
+        "INSERT INTO m_base_teller_deposit_session(id,cashier_id,business_date,currency_code,status)"
+            + " VALUES(1,1,?,'AAA',?),(2,2,?,'AAA','OPEN'),(3,1,?,'BBB','OPEN')",
+        date,
+        status,
+        date,
+        date.minusDays(1));
+    assertEquals(CashManagementStatus.COMPLETED, close("session-closed", 100).status());
+  }
+
   @Test
   void authorizedHistoricalReplayPreservesTheCompletedReceipt() {
     open();
