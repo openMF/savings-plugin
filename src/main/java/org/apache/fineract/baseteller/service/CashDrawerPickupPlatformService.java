@@ -30,6 +30,7 @@ import org.apache.fineract.infrastructure.core.domain.FineractRequestContextHold
 import org.apache.fineract.infrastructure.core.exception.GeneralPlatformDomainRuleException;
 import org.apache.fineract.infrastructure.core.service.DateUtils;
 import org.apache.fineract.infrastructure.security.service.PlatformSecurityContext;
+import org.apache.fineract.office.service.OfficeOperationalGuard;
 import org.apache.fineract.useradministration.domain.AppUser;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -135,6 +136,7 @@ public class CashDrawerPickupPlatformService {
       if (!old.get(0).fingerprint().equals(fingerprint)) throw invalid("idempotency.conflict", "Idempotency key belongs to a different pickup.");
       return stored(old.get(0).id(), actor);
     }
+    OfficeOperationalGuard.requireActive(jdbc, source.officeId());
     Prepared prepared = prepare(request, actor);
     String reference = "PU-" + date + "-" + hash(request.idempotencyKey()).substring(0, 20).toUpperCase(Locale.ROOT);
     String authorizedAt = OffsetDateTime.now(ZoneOffset.UTC).toString();

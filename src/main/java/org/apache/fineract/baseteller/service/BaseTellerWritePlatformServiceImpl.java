@@ -42,6 +42,7 @@ import org.apache.fineract.infrastructure.core.exception.GeneralPlatformDomainRu
 import org.apache.fineract.infrastructure.core.serialization.JsonParserHelper;
 import org.apache.fineract.infrastructure.core.service.DateUtils;
 import org.apache.fineract.infrastructure.security.service.PlatformSecurityContext;
+import org.apache.fineract.office.service.OfficeOperationalGuard;
 import org.apache.fineract.organisation.teller.data.CashierData;
 import org.apache.fineract.organisation.teller.data.TellerData;
 import org.apache.fineract.organisation.teller.service.TellerManagementReadPlatformService;
@@ -108,6 +109,7 @@ public class BaseTellerWritePlatformServiceImpl implements BaseTellerWritePlatfo
     clientRepository.findOneWithNotFoundDetection(request.clientId());
     validatePaymentType(request.initialFunding());
     final CashierData cashier = resolveCashier(user);
+    OfficeOperationalGuard.requireActive(jdbcTemplate, cashier.getOfficeId());
     final String receiptNumber = openingReceiptNumber(request.idempotencyKey());
 
     try {
@@ -174,6 +176,7 @@ public class BaseTellerWritePlatformServiceImpl implements BaseTellerWritePlatfo
     validateDepositAccount(request, account);
     validatePaymentType(request.funding());
     final CashierData cashier = resolveCashier(user);
+    OfficeOperationalGuard.requireActive(jdbcTemplate, cashier.getOfficeId());
     if (aml.isHolding()) {
       aml.beforePosting(
           new TellerAmlData.Transaction(
@@ -270,6 +273,7 @@ public class BaseTellerWritePlatformServiceImpl implements BaseTellerWritePlatfo
     }
     validatePaymentType(request);
     final LocalDate transactionDate = returnedCheckTransactionDate(request);
+    OfficeOperationalGuard.requireActive(jdbcTemplate, returnedCheck.officeId());
     final CashierData cashier = resolveCashier(user);
     if (!returnedCheck.officeId().equals(user.getOffice().getId())
         || !returnedCheck.officeId().equals(cashier.getOfficeId())) {

@@ -106,7 +106,8 @@ class ServicePaymentCatalogApiHttpIntegrationTest extends SavingsIntegrationTest
         FROM m_currency WHERE code=%s;
         """,
         noDenominationCurrency);
-    seedTellerAndCashier();
+    long office = seedCashier("WEB1495 Service Office", CASHIER);
+    seedTeller(office);
   }
 
   @AfterAll
@@ -214,6 +215,53 @@ class ServicePaymentCatalogApiHttpIntegrationTest extends SavingsIntegrationTest
   }
 
   @Test
+  void disabledOfficeRejectsServicePaymentsWithoutPosting() {
+    long serviceId =
+        ok("mifos", "POST", SERVICES, body("mx743-disabled-payment-service", true))
+            .jsonPath()
+            .getLong("id");
+    String disabledCashier = "mx743-disabled-service-cashier";
+    long officeId = seedCashier("MX743 Empty Service Office", disabledCashier);
+    String branch = "/v2/offices/" + officeId;
+    ok(
+        "mifos",
+        "POST",
+        branch + "?command=disable",
+        """
+        {"reason":"Seasonal closure","effectiveFrom":"%s","dateFormat":"yyyy-MM-dd","locale":"en"}
+        """
+            .formatted(date));
+    try {
+      String journalBefore = count("acc_gl_journal_entry");
+      String cashierBefore = count("m_cashier_transactions");
+      Response denied =
+          call(
+              disabledCashier,
+              "POST",
+              "/v2/base-teller/service-payments",
+              """
+              {"idempotencyKey":"mx743-disabled-payment","payerType":"NON_CLIENT",
+               "payerName":"MX743 Payer","serviceId":%s,"serviceReference":"INV-MX743",
+               "baseAmount":1000,"currencyCode":"%s","businessDate":"%s","paymentTypeId":%s,
+               "denominations":[{"denominationId":"%s","quantity":11}]}
+              """
+                  .formatted(serviceId, currency, date, cashType, note));
+      assertEquals(403, denied.statusCode(), denied.asString());
+      assertEquals(
+          "error.msg.office.disabled", denied.jsonPath().getString("userMessageGlobalisationCode"));
+      assertEquals(journalBefore, count("acc_gl_journal_entry"));
+      assertEquals(cashierBefore, count("m_cashier_transactions"));
+      assertEquals(
+          "0",
+          querySingleValueInDefaultTenant(
+              "SELECT COUNT(*) FROM m_service_payment WHERE"
+                  + " idempotency_key='mx743-disabled-payment'"));
+    } finally {
+      ok("mifos", "POST", branch + "?command=enable", "{}");
+    }
+  }
+
+  @Test
   void ordinaryTellerKeepsPaymentAccessButCannotRegister() {
     assertEquals(200, call(TELLER, "GET", SERVICES, null).statusCode());
 
@@ -228,8 +276,8 @@ class ServicePaymentCatalogApiHttpIntegrationTest extends SavingsIntegrationTest
 
   @Test
   void inactiveServiceIsStoredButExcludedFromTheTellerCatalog() {
-    final long id = ok("mifos", "POST", SERVICES, body("web1495-inactive", false)).jsonPath()
-        .getLong("id");
+    final long id =
+        ok("mifos", "POST", SERVICES, body("web1495-inactive", false)).jsonPath().getLong("id");
 
     assertEquals(
         "f",
@@ -400,14 +448,16 @@ class ServicePaymentCatalogApiHttpIntegrationTest extends SavingsIntegrationTest
         + "}";
   }
 
-  private static void seedTellerAndCashier() {
+  private static long seedCashier(String officeName, String username) {
     final long office =
         resource(
             ok(
                 "mifos",
                 "POST",
                 "/v1/offices",
-                "{\"name\":\"WEB1495 Service Office\",\"parentId\":1,\"openingDate\":\""
+                "{\"name\":\""
+                    + officeName
+                    + "\",\"parentId\":1,\"openingDate\":\""
                     + date
                     + "\",\"dateFormat\":\"yyyy-MM-dd\",\"locale\":\"en\"}"));
     final long staff =
@@ -418,7 +468,9 @@ class ServicePaymentCatalogApiHttpIntegrationTest extends SavingsIntegrationTest
                 "/v1/staff",
                 "{\"officeId\":"
                     + office
-                    + ",\"firstname\":\"WEB1495\",\"lastname\":\"Cashier\",\"isLoanOfficer\":false}"));
+                    + ",\"firstname\":\"WEB1495\",\"lastname\":\""
+                    + username
+                    + "\",\"isLoanOfficer\":false}"));
     final long teller =
         resource(
             ok(
@@ -427,7 +479,9 @@ class ServicePaymentCatalogApiHttpIntegrationTest extends SavingsIntegrationTest
                 "/v1/tellers",
                 "{\"officeId\":"
                     + office
-                    + ",\"name\":\"WEB1495 Window\",\"description\":\"Service payments\","
+                    + ",\"name\":\""
+                    + officeName
+                    + " Window\",\"description\":\"Service payments\","
                     + "\"status\":300,\"startDate\":\""
                     + LocalDate.parse(date).minusDays(1)
                     + "\",\"dateFormat\":\"yyyy-MM-dd\",\"locale\":\"en\"}"));
@@ -442,8 +496,26 @@ class ServicePaymentCatalogApiHttpIntegrationTest extends SavingsIntegrationTest
             + "\",\"endDate\":\""
             + LocalDate.parse(date).plusDays(1)
             + "\",\"dateFormat\":\"yyyy-MM-dd\",\"locale\":\"en\"}");
-    // The cashier posts the payment with the administrator role, as the WEB-1259 suite does. The
-    // teller only holds the WEB-1236 payment permissions, never the catalog permission.
+    // The cashier posts payments with the administrator role, as in the WEB-1259 suite.
+    executeSqlInDefaultTenant(
+        """
+        INSERT INTO m_appuser (
+          office_id,staff_id,username,firstname,lastname,password,email,firsttime_login_remaining,
+          nonexpired,nonlocked,nonexpired_credentials,enabled,last_time_password_updated,
+          password_never_expires
+        ) SELECT %s,%s,%s,'WEB1495','Cashier',password,%s,false,
+                 true,true,true,true,CURRENT_DATE,true FROM m_appuser WHERE username='mifos';
+        INSERT INTO m_appuser_role (appuser_id,role_id)
+        SELECT u.id,ar.role_id FROM m_appuser u,m_appuser_role ar JOIN m_appuser m
+          ON m.id=ar.appuser_id AND m.username='mifos'
+        WHERE u.username=%s ON CONFLICT DO NOTHING;
+        """,
+        office, staff, username, username + "@example.test", username);
+    return office;
+  }
+
+  private static void seedTeller(long office) {
+    // The teller only holds the WEB-1236 payment permissions.
     executeSqlInDefaultTenant(
         """
         INSERT INTO m_role (name,description,is_disabled)
@@ -461,32 +533,14 @@ class ServicePaymentCatalogApiHttpIntegrationTest extends SavingsIntegrationTest
         ) SELECT %s,NULL,%s,'WEB1495','Teller',password,'web1495-teller@example.test',false,
                  true,true,true,true,CURRENT_DATE,true FROM m_appuser WHERE username='mifos'
         ON CONFLICT (username) DO NOTHING;
-        INSERT INTO m_appuser (
-          office_id,staff_id,username,firstname,lastname,password,email,firsttime_login_remaining,
-          nonexpired,nonlocked,nonexpired_credentials,enabled,last_time_password_updated,
-          password_never_expires
-        ) SELECT %s,%s,%s,'WEB1495','Cashier',password,'web1495-cashier@example.test',false,
-                 true,true,true,true,CURRENT_DATE,true FROM m_appuser WHERE username='mifos'
-        ON CONFLICT (username) DO NOTHING;
         INSERT INTO m_appuser_role (appuser_id,role_id)
         SELECT u.id,r.id FROM m_appuser u,m_role r
         WHERE u.username=%s AND r.name='WEB-1495 teller' ON CONFLICT DO NOTHING;
-        INSERT INTO m_appuser_role (appuser_id,role_id)
-        SELECT u.id,ar.role_id FROM m_appuser u,m_appuser_role ar JOIN m_appuser m
-          ON m.id=ar.appuser_id AND m.username='mifos'
-        WHERE u.username=%s ON CONFLICT DO NOTHING;
         """,
-        office,
-        TELLER,
-        office,
-        staff,
-        CASHIER,
-        TELLER,
-        CASHIER);
+        office, TELLER, TELLER);
   }
 
-  private static long gl(
-      final String name, final int type, final int usage, final boolean manual) {
+  private static long gl(final String name, final int type, final int usage, final boolean manual) {
     return resource(
         ok(
             "mifos",

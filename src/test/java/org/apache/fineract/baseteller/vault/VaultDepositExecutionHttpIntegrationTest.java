@@ -137,6 +137,35 @@ class VaultDepositExecutionHttpIntegrationTest {
   }
 
   @Test
+  void disabledOfficeRejectsVaultDepositBeforeRecordingAnAttempt() throws Exception {
+    String branch = "/v2/offices/" + office;
+    ok(
+        "mifos",
+        "POST",
+        branch + "?command=disable",
+        Map.of(
+            "reason",
+            "Seasonal closure",
+            "effectiveFrom",
+            date,
+            "dateFormat",
+            "yyyy-MM-dd",
+            "locale",
+            "en"));
+    try {
+      var request = body(office);
+      var response = execute(operator, request);
+      assertEquals(403, response.statusCode(), response.asString());
+      assertEquals(
+          "error.msg.office.disabled",
+          response.jsonPath().getString("userMessageGlobalisationCode"));
+      assertEquals(0, count(runtime.primary(), request.get("idempotencyKey").getAsString()));
+    } finally {
+      ok("mifos", "POST", branch + "?command=enable", Map.of());
+    }
+  }
+
+  @Test
   void authorizedAttemptIsDurablyBlockedAndCanonicalReplayUsesOneAuditRow() throws Exception {
     var body = body(office);
     String key = body.get("idempotencyKey").getAsString();

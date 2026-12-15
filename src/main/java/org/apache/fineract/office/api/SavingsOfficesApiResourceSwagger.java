@@ -15,8 +15,8 @@ final class SavingsOfficesApiResourceSwagger {
 
   private SavingsOfficesApiResourceSwagger() {}
 
-  @Schema(description = "GetOfficesResponse")
-  public static final class GetOfficesResponse {
+  @Schema(name = "SavingsGetOfficesResponse", description = "GetOfficesResponse")
+  public static class GetOfficesResponse {
 
     @Schema(example = "1")
     public Long id;
@@ -42,10 +42,29 @@ final class SavingsOfficesApiResourceSwagger {
     @Schema(example = "en")
     public String locale;
 
+    @Schema(example = "1")
+    public Long parentId;
+
+    @Schema(example = "Head Office")
+    public String parentName;
+
     public Collection<GetOfficesResponse> allowedParents;
   }
 
-  @Schema(description = "GetOfficesTemplateResponse")
+  @Schema(description = "Office list item with operational status")
+  public static final class OfficeListItem extends GetOfficesResponse {
+    @Schema(
+        example = "FIXED",
+        allowableValues = {"FIXED", "MOBILE"})
+    public String officeType;
+
+    @Schema(
+        example = "ACTIVE",
+        allowableValues = {"ACTIVE", "DISABLED"})
+    public String status;
+  }
+
+  @Schema(name = "SavingsGetOfficesTemplateResponse", description = "GetOfficesTemplateResponse")
   public static final class GetOfficesTemplateResponse {
 
     private GetOfficesTemplateResponse() {}

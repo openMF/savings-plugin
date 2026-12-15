@@ -52,7 +52,11 @@ public class CashierClosingsApiResource {
   }
 
   @POST
-  @Operation(summary = "Finalize and authorize a cashier closing")
+  @Operation(
+      summary = "Finalize and authorize a cashier closing",
+      description =
+          "Use the drawer's business date. An overdue drawer can be closed while its accounting"
+              + " period is open.")
   public CashierClosingReceiptData close(final String json) {
     context.authenticatedUser().validateHasPermissionTo("CREATE_CASHIER_CLOSING");
     return writeService.close(GSON.fromJson(json, CashierClosingRequest.class));
@@ -83,7 +87,8 @@ public class CashierClosingsApiResource {
   private static final class LocalDateAdapter extends TypeAdapter<LocalDate> {
     @Override
     public void write(final JsonWriter out, final LocalDate value) throws IOException {
-      if (value == null) out.nullValue(); else out.value(value.toString());
+      if (value == null) out.nullValue();
+      else out.value(value.toString());
     }
 
     @Override

@@ -40,6 +40,7 @@ import org.apache.fineract.infrastructure.core.exception.PlatformDataIntegrityEx
 import org.apache.fineract.infrastructure.core.service.DateUtils;
 import org.apache.fineract.infrastructure.core.service.Page;
 import org.apache.fineract.infrastructure.security.service.PlatformSecurityContext;
+import org.apache.fineract.office.service.OfficeOperationalGuard;
 import org.apache.fineract.organisation.teller.data.CashierData;
 import org.apache.fineract.organisation.teller.data.TellerData;
 import org.apache.fineract.organisation.teller.service.TellerManagementReadPlatformService;
@@ -104,7 +105,12 @@ public class CashManagementPlatformServiceImpl
       return closing(existing.id(), authorizer);
     }
 
-    validateBusinessDate(request.businessDate());
+    final LocalDate date = request.businessDate();
+    final LocalDate today = DateUtils.getBusinessLocalDate();
+    if (date.isAfter(today)) {
+      throw invalid("business.date.invalid", "Cashier closing date cannot be in the future.");
+    }
+    final boolean overdue = date.isBefore(today);
     CashierData cashier = cashier(request.cashierId(), request.businessDate(), authorizer);
     jdbcTemplate.queryForObject(
         "SELECT id FROM m_cash_exchange_mutex WHERE id=1 FOR UPDATE", Long.class);
@@ -116,11 +122,26 @@ public class CashManagementPlatformServiceImpl
       validateFingerprint(existing, fingerprint);
       return closing(existing.id(), authorizer);
     }
+    OfficeOperationalGuard.requireActive(jdbcTemplate, cashier.getOfficeId());
     cashier = cashier(request.cashierId(), request.businessDate(), authorizer);
     if (authorizer.getStaffId() != null && authorizer.getStaffId().equals(cashier.getStaffId())) {
       throw invalid(
           "closing.self.authorization.forbidden",
           "A cashier closing must be authorized by a different user.");
+    }
+    if (overdue) {
+      // Hold the accounting period open until the dated settlement is committed.
+      jdbcTemplate.execute("LOCK TABLE acc_gl_closure IN SHARE MODE");
+      if (Boolean.TRUE.equals(
+          jdbcTemplate.queryForObject(
+              "SELECT EXISTS(SELECT 1 FROM acc_gl_closure WHERE office_id=? AND is_deleted=false"
+                  + " AND closing_date>=?)",
+              Boolean.class,
+              cashier.getOfficeId(),
+              date))) {
+        throw invalid(
+            "closing.accounting.period.closed", "The accounting period for this drawer is closed.");
+      }
     }
     final CashierClosingContextData position =
         context(
@@ -130,11 +151,36 @@ public class CashManagementPlatformServiceImpl
         validator.validateDenominations(request.denominations(), decimalPlaces);
     final List<CashierCheckData> checks =
         selectedChecks(
-            request.checkIds(), request.cashierId(), request.currencyCode(), authorizer, true);
+            request.checkIds(),
+            request.cashierId(),
+            request.currencyCode(),
+            authorizer,
+            true,
+            overdue ? date : null);
     final BigDecimal checkTotal = sumChecks(checks);
     final BigDecimal actual = cashTotal.add(checkTotal);
+    // The historical position includes cash returned after the drawer's business date.
+    final BigDecimal settledCash =
+        overdue
+            ? position.expectedAmount().subtract(sumChecks(position.eligibleChecks()))
+            : cashTotal;
+    if (settledCash.signum() < 0) {
+      throw invalid(
+          "closing.balance.negative",
+          "The drawer ledger balance must be corrected before closing.");
+    }
     return postClosing(
-        request, position, cashier, checks, cashTotal, checkTotal, actual, authorizer, authorizer);
+        request,
+        position,
+        cashier,
+        checks,
+        cashTotal,
+        checkTotal,
+        actual,
+        authorizer,
+        authorizer,
+        settledCash,
+        false);
   }
 
   /** Common WEB-1232 posting path. Caller must validate, authorize and lock custody first. */
@@ -379,6 +425,7 @@ public class CashManagementPlatformServiceImpl
     final CashierData cashier = cashier(request.cashierId(), request.businessDate(), user);
     jdbcTemplate.queryForObject(
         "SELECT id FROM m_cash_exchange_mutex WHERE id=1 FOR UPDATE", Long.class);
+    OfficeOperationalGuard.requireActive(jdbcTemplate, cashier.getOfficeId());
     jdbcTemplate.queryForObject(
         "SELECT id FROM m_cashiers WHERE id=? FOR UPDATE", Long.class, request.cashierId());
     final CashierClosingContextData position =
@@ -562,40 +609,50 @@ public class CashManagementPlatformServiceImpl
         (org.springframework.jdbc.core.RowCallbackHandler)
             rs -> totals.put(rs.getInt("txn_type"), rs.getBigDecimal("total")));
     final BigDecimal opening = totals.getOrDefault(ALLOCATION, BigDecimal.ZERO);
-    final BigDecimal unlinkedSavings =
+    final BigDecimal projectedInflow =
         namedJdbcTemplate.queryForObject(
-            "SELECT COALESCE(SUM(amount),0) FROM (SELECT d.amount FROM m_base_teller_deposit d JOIN"
-                + " m_savings_account_transaction st ON st.id=d.savings_transaction_id WHERE"
-                + " d.cashier_id=:cashierId AND d.status='COMPLETED' AND d.funding_type='CASH' AND"
-                + " st.transaction_date=:date AND LOWER(d.currency_code)=:currency AND NOT"
-                + " EXISTS(SELECT 1 FROM m_cashier_transactions ct WHERE"
-                + " ct.entity_type='BASE_TELLER_DEPOSIT' AND ct.entity_id=d.id) UNION ALL SELECT"
-                + " d.amount FROM m_base_teller_savings_opening d JOIN"
-                + " m_savings_account_transaction st ON st.id=d.initial_deposit_transaction_id"
-                + " WHERE d.cashier_id=:cashierId AND d.status='COMPLETED' AND"
-                + " d.funding_type='CASH' AND st.transaction_date=:date AND"
-                + " LOWER(d.currency_code)=:currency AND NOT EXISTS(SELECT 1 FROM"
-                + " m_cashier_transactions ct WHERE ct.entity_type='BASE_TELLER_SAVINGS_OPENING'"
-                + " AND ct.entity_id=d.id)) custody",
+            """
+            WITH drawers AS (SELECT :cashierId AS id)
+            SELECT COALESCE(SUM(amount),0) FROM (
+              SELECT amount FROM (%s) savings_cash
+              WHERE movement_date=:date AND currency=UPPER(:currency)
+              UNION ALL
+              SELECT cash_effect FROM m_transaction_reversal WHERE cashier_id=:cashierId
+                AND business_date=:date AND LOWER(currency_code)=:currency AND cash_effect>0
+            ) custody
+            """
+                .formatted(CashierCashLedger.UNLINKED_SAVINGS_CASH),
             params,
             BigDecimal.class);
-    final BigDecimal inflows = totals.getOrDefault(CASH_IN, BigDecimal.ZERO).add(unlinkedSavings);
-    final BigDecimal reversalOutflow =
+    final BigDecimal inflows = totals.getOrDefault(CASH_IN, BigDecimal.ZERO).add(projectedInflow);
+    final BigDecimal projectedOutflow =
         namedJdbcTemplate.queryForObject(
-            "SELECT COALESCE(SUM(-cash_effect),0) FROM m_transaction_reversal WHERE"
-                + " cashier_id=:cashierId AND business_date=:date AND"
-                + " LOWER(currency_code)=:currency AND cash_effect<0",
+            """
+            SELECT COALESCE(SUM(amount),0) FROM (
+              SELECT amount FROM m_base_teller_withdrawal WHERE cashier_id=:cashierId
+                AND business_date=:date AND LOWER(currency_code)=:currency
+                AND method='CASH' AND status='COMPLETED'
+              UNION ALL
+              SELECT -cash_effect FROM m_transaction_reversal WHERE cashier_id=:cashierId
+                AND business_date=:date AND LOWER(currency_code)=:currency AND cash_effect<0
+            ) outflow
+            """,
             params,
             BigDecimal.class);
-    final BigDecimal outflows = totals.getOrDefault(CASH_OUT, BigDecimal.ZERO).add(reversalOutflow);
-    final BigDecimal settlements = totals.getOrDefault(SETTLEMENT, BigDecimal.ZERO);
-    final List<CashierCheckData> eligibleChecks = eligibleChecks(cashierId, currencyCode, user);
-    final BigDecimal expected =
-        opening
-            .add(inflows)
-            .subtract(outflows)
-            .subtract(settlements)
-            .add(sumChecks(eligibleChecks));
+    final BigDecimal outflows =
+        totals.getOrDefault(CASH_OUT, BigDecimal.ZERO).add(projectedOutflow);
+    final LocalDate today = DateUtils.getBusinessLocalDate();
+    final boolean overdue = date.isBefore(today);
+    final BigDecimal postedSettlements = totals.getOrDefault(SETTLEMENT, BigDecimal.ZERO);
+    final BigDecimal cashBeforeSettlements = opening.add(inflows).subtract(outflows);
+    final BigDecimal cashBalance =
+        date.isAfter(today)
+            ? cashBeforeSettlements.subtract(postedSettlements)
+            : CashierCashLedger.balanceOn(namedJdbcTemplate, cashierId, currencyCode, date, today);
+    final BigDecimal settlements = cashBeforeSettlements.subtract(cashBalance);
+    final List<CashierCheckData> eligibleChecks =
+        selectedChecks(null, cashierId, currencyCode, user, false, overdue ? date : null);
+    final BigDecimal expected = cashBalance.add(sumChecks(eligibleChecks));
     final List<Long> completed =
         namedJdbcTemplate.queryForList(
             "SELECT id FROM m_cashier_reconciliation WHERE cashier_id=:cashierId AND"
@@ -629,7 +686,7 @@ public class CashManagementPlatformServiceImpl
   /** Validate the opening record, independently of balances and reconciliation absence. */
   void validateClosingOpening(
       CashierClosingRequest request, CashierData cashier, boolean registerWide) {
-    validateBusinessDate(request.businessDate());
+    if (registerWide) validateBusinessDate(request.businessDate());
     if (Boolean.TRUE.equals(
         jdbcTemplate.queryForObject(
             "SELECT COUNT(*)>0 FROM m_cashier_reconciliation WHERE cashier_id=?"
@@ -660,7 +717,8 @@ public class CashManagementPlatformServiceImpl
         cashier, request.businessDate(), registerWide ? null : request.currencyCode(), true)) {
       throw invalid(
           "closing.not.opened",
-          "The cash register cannot be closed because it has not been opened for the selected business date.");
+          "The cash register cannot be closed because it has not been opened for the selected"
+              + " business date.");
     }
   }
 
@@ -676,15 +734,14 @@ public class CashManagementPlatformServiceImpl
     params.put("tellerId", cashier.getTellerId());
     params.put("date", date);
     String sql =
-        "SELECT a.id FROM m_cash_allocation a"
-            + " JOIN m_cashiers c ON c.id=a.destination_cashier_id"
-            + " JOIN m_tellers t ON t.id=c.teller_id AND t.office_id=a.office_id"
-            + " JOIN m_cashier_transactions ct ON ct.id=a.destination_cashier_transaction_id"
-            + " AND ct.cashier_id=c.id AND ct.txn_type=101 AND ct.txn_date=a.business_date"
-            + " AND LOWER(ct.currency_code)=LOWER(a.currency_code)"
-            + " WHERE a.destination_cashier_id=:cashierId AND a.office_id=:officeId"
-            + " AND t.id=:tellerId AND a.business_date=:date AND a.status='COMPLETED'"
-            + " AND a.operation_type IN ('HEAD_CASHIER_ALLOCATION','OPERATIONAL_TELLER_ALLOCATION')";
+        "SELECT a.id FROM m_cash_allocation a JOIN m_cashiers c ON c.id=a.destination_cashier_id"
+            + " JOIN m_tellers t ON t.id=c.teller_id AND t.office_id=a.office_id JOIN"
+            + " m_cashier_transactions ct ON ct.id=a.destination_cashier_transaction_id AND"
+            + " ct.cashier_id=c.id AND ct.txn_type=101 AND ct.txn_date=a.business_date AND"
+            + " LOWER(ct.currency_code)=LOWER(a.currency_code) WHERE"
+            + " a.destination_cashier_id=:cashierId AND a.office_id=:officeId AND t.id=:tellerId"
+            + " AND a.business_date=:date AND a.status='COMPLETED' AND a.operation_type IN"
+            + " ('HEAD_CASHIER_ALLOCATION','OPERATIONAL_TELLER_ALLOCATION')";
     if (currency != null) {
       params.put("currency", currency.toLowerCase(Locale.ROOT));
       sql += " AND LOWER(a.currency_code)=:currency";
@@ -732,9 +789,13 @@ public class CashManagementPlatformServiceImpl
     return cashier;
   }
 
-  private List<CashierCheckData> eligibleChecks(
-      final Long cashierId, final String currency, final AppUser user) {
-    return selectedChecks(null, cashierId, currency, user, false);
+  private List<CashierCheckData> selectedChecks(
+      final List<Long> ids,
+      final Long cashierId,
+      final String currency,
+      final AppUser user,
+      final boolean lock) {
+    return selectedChecks(ids, cashierId, currency, user, lock, null);
   }
 
   private List<CashierCheckData> selectedChecks(
@@ -742,7 +803,8 @@ public class CashManagementPlatformServiceImpl
       final Long cashierId,
       final String currency,
       final AppUser user,
-      final boolean lock) {
+      final boolean lock,
+      final LocalDate cutoff) {
     if (ids != null && ids.isEmpty()) return List.of();
     final Map<String, Object> params = new HashMap<>();
     params.put("cashierId", cashierId);
@@ -751,13 +813,13 @@ public class CashManagementPlatformServiceImpl
     String sql =
         "SELECT cd.id,cd.check_bank,cd.check_number,cd.amount FROM"
             + " m_base_teller_deposit_check_detail cd JOIN m_base_teller_deposit d ON"
-            + " d.id=cd.deposit_id JOIN m_office o ON o.id=d.office_id"
-            + " LEFT JOIN m_cash_drawer_pickup_check pc ON pc.source_type='DEPOSIT' AND pc.source_id=cd.id WHERE"
-            + " COALESCE(pc.destination_cashier_id,d.cashier_id)=:cashierId AND LOWER(d.currency_code)=:currency AND"
-            + " ((d.status='COMPLETED' AND cd.clearing_status='CLEARED') OR"
-            + " (pc.id IS NOT NULL AND d.status IN ('COMPLETED','PENDING_COLLECTION')))"
-            + " AND o.hierarchy LIKE"
-            + " :hierarchy AND NOT EXISTS (SELECT 1 FROM m_cashier_reconciliation_check rc WHERE"
+            + " d.id=cd.deposit_id JOIN m_office o ON o.id=d.office_id LEFT JOIN"
+            + " m_cash_drawer_pickup_check pc ON pc.source_type='DEPOSIT' AND pc.source_id=cd.id"
+            + " WHERE COALESCE(pc.destination_cashier_id,d.cashier_id)=:cashierId AND"
+            + " LOWER(d.currency_code)=:currency AND ((d.status='COMPLETED' AND"
+            + " cd.clearing_status='CLEARED') OR (pc.id IS NOT NULL AND d.status IN"
+            + " ('COMPLETED','PENDING_COLLECTION'))) AND o.hierarchy LIKE :hierarchy AND NOT EXISTS"
+            + " (SELECT 1 FROM m_cashier_reconciliation_check rc WHERE"
             + " rc.deposit_check_detail_id=cd.id) AND NOT EXISTS (SELECT 1 FROM"
             + " m_cash_operation_check oc WHERE oc.deposit_check_detail_id=cd.id) AND NOT"
             + " EXISTS(SELECT 1 FROM m_transaction_reversal_check r WHERE"
@@ -765,6 +827,13 @@ public class CashManagementPlatformServiceImpl
     if (ids != null) {
       sql += " AND cd.id IN (:ids)";
       params.put("ids", ids);
+    }
+    if (cutoff != null) {
+      sql +=
+          " AND CAST(d.created_on_utc AS date)<=:cutoff AND (pc.id IS NULL OR EXISTS"
+              + " (SELECT 1 FROM m_cash_drawer_pickup_currency p WHERE p.id=pc.pickup_currency_id"
+              + " AND p.business_date<=:cutoff))";
+      params.put("cutoff", cutoff);
     }
     sql += " ORDER BY cd.id" + (lock ? " FOR UPDATE OF cd,d" : "");
     final List<CashierCheckData> result =

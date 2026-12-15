@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.3.xsd">
+    <changeSet author="fineract" id="mx-743-office-mobile-stop">
+        <preConditions onFail="MARK_RAN"><not><tableExists tableName="m_office_mobile_stop"/></not></preConditions>
+        <createTable tableName="m_office_mobile_stop">
+            <column name="id" type="bigint" autoIncrement="true"><constraints primaryKey="true" nullable="false"/></column>
+            <column name="office_id" type="bigint"><constraints nullable="false" foreignKeyName="fk_office_mobile_stop_office" references="m_office(id)"/></column>
+            <column name="stop_name" type="varchar(255)"><constraints nullable="false"/></column>
+            <column name="address" type="text"/>
+            <column name="latitude" type="decimal(16,13)"/>
+            <column name="longitude" type="decimal(16,13)"/>
+            <column name="weekday" type="smallint"><constraints nullable="false"/></column>
+            <column name="arrival_time" type="time"><constraints nullable="false"/></column>
+            <column name="departure_time" type="time"><constraints nullable="false"/></column>
+            <column name="is_active" type="boolean" defaultValueBoolean="true"><constraints nullable="false"/></column>
+            <column name="created_by" type="varchar(100)"><constraints nullable="false"/></column>
+            <column name="created_on" type="timestamp" defaultValueComputed="CURRENT_TIMESTAMP"><constraints nullable="false"/></column>
+            <column name="updated_by" type="varchar(100)"><constraints nullable="false"/></column>
+            <column name="updated_on" type="timestamp" defaultValueComputed="CURRENT_TIMESTAMP"><constraints nullable="false"/></column>
+            <column name="deleted_on" type="timestamp"/>
+        </createTable>
+        <createIndex tableName="m_office_mobile_stop" indexName="idx_office_mobile_stop_schedule">
+            <column name="office_id"/>
+            <column name="weekday"/>
+            <column name="arrival_time"/>
+        </createIndex>
+        <sql>
+            ALTER TABLE m_office_mobile_stop
+            ADD CONSTRAINT ck_office_mobile_stop_weekday CHECK (weekday BETWEEN 1 AND 7),
+            ADD CONSTRAINT ck_office_mobile_stop_times CHECK (arrival_time &lt; departure_time),
+            ADD CONSTRAINT ck_office_mobile_stop_coordinates CHECK (
+                (latitude IS NULL AND longitude IS NULL)
+                OR (latitude IS NOT NULL AND longitude IS NOT NULL
+                    AND latitude BETWEEN -90 AND 90 AND longitude BETWEEN -180 AND 180)
+            );
+        </sql>
+    </changeSet>
+</databaseChangeLog>

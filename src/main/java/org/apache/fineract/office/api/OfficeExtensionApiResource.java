@@ -11,6 +11,7 @@ import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.media.ArraySchema;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.parameters.RequestBody;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.ws.rs.Consumes;
@@ -33,6 +34,7 @@ import org.apache.fineract.office.data.OfficeServiceData;
 import org.apache.fineract.office.data.OfficeWorkingHoursData;
 import org.apache.fineract.office.service.OfficeExtensionReadPlatformService;
 import org.apache.fineract.office.service.OfficeExtensionWritePlatformService;
+import org.apache.fineract.office.service.OfficeOperationalService;
 import org.springframework.stereotype.Component;
 
 /**
@@ -44,8 +46,9 @@ import org.springframework.stereotype.Component;
 @Tag(
     name = "Office Extensions",
     description =
-        "Admin endpoints for managing office services and geolocation data. These endpoints populate"
-            + " the data consumed by the self-service office endpoints in the selfservice-plugin.")
+        "Admin endpoints for managing office services and geolocation data. These endpoints"
+            + " populate the data consumed by the self-service office endpoints in the"
+            + " selfservice-plugin.")
 @RequiredArgsConstructor
 public class OfficeExtensionApiResource {
 
@@ -54,6 +57,7 @@ public class OfficeExtensionApiResource {
   private final PlatformSecurityContext context;
   private final OfficeExtensionReadPlatformService readService;
   private final OfficeExtensionWritePlatformService writeService;
+  private final OfficeOperationalService operationalService;
   private final DefaultToApiJsonSerializer<OfficeServiceData> serviceSerializer;
   private final DefaultToApiJsonSerializer<OfficeGeolocationData> geolocationSerializer;
   private final DefaultToApiJsonSerializer<OfficeWorkingHoursData> workingHoursSerializer;
@@ -79,6 +83,7 @@ public class OfficeExtensionApiResource {
   public String retrieveOfficeServices(
       @PathParam("officeId") @Parameter(description = "officeId") final Long officeId) {
     this.context.authenticatedUser().validateHasReadPermission(RESOURCE_NAME_FOR_PERMISSIONS);
+    operationalService.checkOfficeScope(officeId);
     final Collection<OfficeServiceData> data = readService.retrieveOfficeServices(officeId);
     return serviceSerializer.serializeResult(data);
   }
@@ -96,12 +101,14 @@ public class OfficeExtensionApiResource {
   @Produces({MediaType.APPLICATION_JSON})
   @Operation(
       summary = "Create Office Service",
-      description = "Adds a new service to the specified office.")
+      description = "Adds a standalone service or assigns a catalog service to the office.",
+      requestBody =
+          @RequestBody(
+              content = @Content(schema = @Schema(implementation = OfficeServiceRequest.class))))
   @ApiResponse(responseCode = "200", description = "OK")
   public String createOfficeService(
       @PathParam("officeId") @Parameter(description = "officeId") final Long officeId,
       @Parameter(hidden = true) final String jsonBody) {
-    this.context.authenticatedUser().validateHasCreatePermission(RESOURCE_NAME_FOR_PERMISSIONS);
     final CommandProcessingResult result = writeService.createOfficeService(officeId, jsonBody);
     return serviceSerializer.serializeResult(result);
   }
@@ -120,17 +127,29 @@ public class OfficeExtensionApiResource {
   @Produces({MediaType.APPLICATION_JSON})
   @Operation(
       summary = "Update Office Service",
-      description = "Updates a specific service for the office.")
+      description = "Updates the supplied fields of an office service.",
+      requestBody =
+          @RequestBody(
+              content = @Content(schema = @Schema(implementation = OfficeServiceRequest.class))))
   @ApiResponse(responseCode = "200", description = "OK")
   public String updateOfficeService(
       @PathParam("officeId") @Parameter(description = "officeId") final Long officeId,
       @PathParam("serviceId") @Parameter(description = "serviceId") final Long serviceId,
       @Parameter(hidden = true) final String jsonBody) {
-    this.context.authenticatedUser().validateHasUpdatePermission(RESOURCE_NAME_FOR_PERMISSIONS);
     final CommandProcessingResult result =
         writeService.updateOfficeService(officeId, serviceId, jsonBody);
     return serviceSerializer.serializeResult(result);
   }
+
+  public record OfficeServiceRequest(
+      @Schema(
+              example = "Apply for a loan",
+              description = "Optional when assigning a catalog service.")
+          String serviceName,
+      @Schema(example = "LN-01") String serviceExternalId,
+      @Schema(example = "Monday to Friday, 09:00–17:00") String workingHours,
+      @Schema(example = "12") Long catalogServiceId,
+      @Schema(example = "true") Boolean active) {}
 
   /**
    * Deletes an office service.
@@ -149,7 +168,6 @@ public class OfficeExtensionApiResource {
   public String deleteOfficeService(
       @PathParam("officeId") @Parameter(description = "officeId") final Long officeId,
       @PathParam("serviceId") @Parameter(description = "serviceId") final Long serviceId) {
-    this.context.authenticatedUser().validateHasDeletePermission(RESOURCE_NAME_FOR_PERMISSIONS);
     final CommandProcessingResult result = writeService.deleteOfficeService(officeId, serviceId);
     return serviceSerializer.serializeResult(result);
   }

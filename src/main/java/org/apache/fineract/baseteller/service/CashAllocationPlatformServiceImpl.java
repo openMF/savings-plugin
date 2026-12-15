@@ -38,6 +38,7 @@ import org.apache.fineract.infrastructure.core.exception.GeneralPlatformDomainRu
 import org.apache.fineract.infrastructure.core.exception.PlatformDataIntegrityException;
 import org.apache.fineract.infrastructure.core.service.DateUtils;
 import org.apache.fineract.infrastructure.security.service.PlatformSecurityContext;
+import org.apache.fineract.office.service.OfficeOperationalGuard;
 import org.apache.fineract.useradministration.domain.AppUser;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -110,6 +111,8 @@ public class CashAllocationPlatformServiceImpl
     // Use the same lock order as closing and EOD so opening cannot race reconciliation.
     jdbcTemplate.queryForObject(
         "SELECT id FROM m_cash_exchange_mutex WHERE id=1 FOR UPDATE", Long.class);
+    OfficeOperationalGuard.requireActive(
+        jdbcTemplate, office(request.officeId(), user, false).id());
     final PreparedAllocation prepared = prepare(request, user, true, true);
     existing = existing(request.idempotencyKey());
     if (existing != null) {

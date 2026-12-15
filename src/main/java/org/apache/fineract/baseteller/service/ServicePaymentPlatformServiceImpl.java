@@ -36,6 +36,7 @@ import org.apache.fineract.infrastructure.core.exception.GeneralPlatformDomainRu
 import org.apache.fineract.infrastructure.core.exception.PlatformDataIntegrityException;
 import org.apache.fineract.infrastructure.core.service.DateUtils;
 import org.apache.fineract.infrastructure.security.service.PlatformSecurityContext;
+import org.apache.fineract.office.service.OfficeOperationalGuard;
 import org.apache.fineract.organisation.teller.data.CashierData;
 import org.apache.fineract.organisation.teller.data.TellerData;
 import org.apache.fineract.organisation.teller.service.TellerManagementReadPlatformService;
@@ -139,6 +140,7 @@ public class ServicePaymentPlatformServiceImpl
             user);
     validateCashPaymentType(request.paymentTypeId());
     final CashierData cashier = resolveCashier(user);
+    OfficeOperationalGuard.requireActive(jdbcTemplate, cashier.getOfficeId());
     final List<BaseTellerDenominationData> tender =
         authoritativeTender(
             request.denominations(),

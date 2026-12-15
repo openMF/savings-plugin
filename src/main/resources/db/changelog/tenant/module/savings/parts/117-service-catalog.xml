@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.3.xsd">
+    <changeSet author="fineract" id="mx-743-service-catalog">
+        <preConditions onFail="MARK_RAN"><not><tableExists tableName="m_service_catalog"/></not></preConditions>
+        <createTable tableName="m_service_catalog">
+            <column name="id" type="bigint" autoIncrement="true"><constraints primaryKey="true" nullable="false"/></column>
+            <column name="code" type="varchar(100)"><constraints nullable="false"/></column>
+            <column name="name" type="varchar(255)"><constraints nullable="false"/></column>
+            <column name="description" type="text"/>
+            <column name="category_cv_id" type="bigint"><constraints foreignKeyName="fk_service_catalog_category" references="m_code_value(id)"/></column>
+            <column name="customer_instructions" type="text"/>
+            <column name="is_active" type="boolean" defaultValueBoolean="true"><constraints nullable="false"/></column>
+            <column name="code_locked" type="boolean" defaultValueBoolean="false"><constraints nullable="false"/></column>
+            <column name="created_by" type="varchar(100)"><constraints nullable="false"/></column>
+            <column name="created_on" type="timestamp" defaultValueComputed="CURRENT_TIMESTAMP"><constraints nullable="false"/></column>
+            <column name="updated_by" type="varchar(100)"><constraints nullable="false"/></column>
+            <column name="updated_on" type="timestamp" defaultValueComputed="CURRENT_TIMESTAMP"><constraints nullable="false"/></column>
+            <column name="deleted_on" type="timestamp"/>
+        </createTable>
+        <sql>CREATE UNIQUE INDEX uq_service_catalog_code ON m_service_catalog (code) WHERE deleted_on IS NULL</sql>
+    </changeSet>
+
+    <changeSet author="fineract" id="mx-743-service-requirement">
+        <preConditions onFail="MARK_RAN"><not><tableExists tableName="m_service_requirement"/></not></preConditions>
+        <createTable tableName="m_service_requirement">
+            <column name="id" type="bigint" autoIncrement="true"><constraints primaryKey="true" nullable="false"/></column>
+            <column name="service_id" type="bigint"><constraints nullable="false" foreignKeyName="fk_service_requirement_catalog" references="m_service_catalog(id)"/></column>
+            <column name="requirement_type" type="varchar(100)"><constraints nullable="false"/></column>
+            <column name="name" type="varchar(255)"><constraints nullable="false"/></column>
+            <column name="description" type="text"/>
+            <column name="is_mandatory" type="boolean" defaultValueBoolean="true"><constraints nullable="false"/></column>
+            <column name="display_order" type="int" defaultValueNumeric="0"><constraints nullable="false"/></column>
+            <column name="created_by" type="varchar(100)"><constraints nullable="false"/></column>
+            <column name="created_on" type="timestamp" defaultValueComputed="CURRENT_TIMESTAMP"><constraints nullable="false"/></column>
+            <column name="updated_by" type="varchar(100)"><constraints nullable="false"/></column>
+            <column name="updated_on" type="timestamp" defaultValueComputed="CURRENT_TIMESTAMP"><constraints nullable="false"/></column>
+            <column name="deleted_on" type="timestamp"/>
+        </createTable>
+        <createIndex tableName="m_service_requirement" indexName="idx_service_requirement_order">
+            <column name="service_id"/>
+            <column name="display_order"/>
+        </createIndex>
+    </changeSet>
+
+    <changeSet author="fineract" id="mx-743-service-requirement-doc-type">
+        <preConditions onFail="MARK_RAN"><not><tableExists tableName="m_service_requirement_doc_type"/></not></preConditions>
+        <createTable tableName="m_service_requirement_doc_type">
+            <column name="requirement_id" type="bigint"><constraints nullable="false" foreignKeyName="fk_service_req_doc_requirement" references="m_service_requirement(id)"/></column>
+            <column name="code_value_id" type="bigint"><constraints nullable="false" foreignKeyName="fk_service_req_doc_code" references="m_code_value(id)"/></column>
+        </createTable>
+        <addPrimaryKey tableName="m_service_requirement_doc_type" columnNames="requirement_id,code_value_id" constraintName="pk_service_requirement_doc_type"/>
+    </changeSet>
+
+    <changeSet author="fineract" id="mx-743-office-service-link">
+        <preConditions onFail="MARK_RAN"><not><columnExists tableName="m_selfservice_office_service" columnName="catalog_service_id"/></not></preConditions>
+        <addColumn tableName="m_selfservice_office_service">
+            <column name="catalog_service_id" type="bigint"><constraints foreignKeyName="fk_office_service_catalog" references="m_service_catalog(id)"/></column>
+            <column name="is_active" type="boolean" defaultValueBoolean="true"><constraints nullable="false"/></column>
+            <column name="use_catalog_name" type="boolean" defaultValueBoolean="false"><constraints nullable="false"/></column>
+            <column name="created_by" type="varchar(100)"/>
+            <column name="created_on" type="timestamp"/>
+            <column name="updated_by" type="varchar(100)"/>
+            <column name="updated_on" type="timestamp"/>
+        </addColumn>
+        <createIndex tableName="m_selfservice_office_service" indexName="idx_office_service_catalog">
+            <column name="catalog_service_id"/>
+        </createIndex>
+    </changeSet>
+
+    <changeSet author="fineract" id="mx-743-service-catalog-permissions">
+        <preConditions><tableExists tableName="m_permission"/></preConditions>
+        <sql>
+            INSERT INTO m_permission (grouping, code, entity_name, action_name, can_maker_checker)
+            SELECT 'organisation', a.action || '_SERVICECATALOG', 'SERVICECATALOG', a.action, false
+            FROM (VALUES ('READ'), ('CREATE'), ('UPDATE'), ('DELETE')) AS a(action)
+            WHERE NOT EXISTS (SELECT 1 FROM m_permission p WHERE p.code=a.action || '_SERVICECATALOG');
+        </sql>
+    </changeSet>
+</databaseChangeLog>

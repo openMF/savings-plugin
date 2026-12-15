@@ -28,6 +28,7 @@ import org.apache.fineract.infrastructure.core.service.DateUtils;
 import org.apache.fineract.infrastructure.core.service.Page;
 import org.apache.fineract.infrastructure.core.service.SearchParameters;
 import org.apache.fineract.infrastructure.security.service.PlatformSecurityContext;
+import org.apache.fineract.office.service.OfficeOperationalGuard;
 import org.apache.fineract.portfolio.client.data.ClientData;
 import org.apache.fineract.portfolio.client.domain.ClientIdentifierStatus;
 import org.apache.fineract.portfolio.client.domain.ClientStatus;
@@ -202,6 +203,7 @@ public class WithdrawalPlatformService {
     }
     lockInventory();
     WithdrawalData prepared = prepare(request, actor, true);
+    OfficeOperationalGuard.requireActive(jdbc, prepared.cashier().officeId());
     if (aml.isHolding()) {
       aml.beforePosting(
           new TellerAmlData.Transaction(

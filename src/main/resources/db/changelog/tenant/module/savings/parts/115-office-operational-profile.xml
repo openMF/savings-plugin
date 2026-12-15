@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.3.xsd">
+
+    <changeSet author="fineract" id="mx-743-m_office_operational_profile">
+        <preConditions onFail="MARK_RAN"><not><tableExists tableName="m_office_operational_profile"/></not></preConditions>
+        <createTable tableName="m_office_operational_profile">
+            <column name="office_id" type="bigint"><constraints nullable="false" primaryKey="true" foreignKeyName="fk_office_operational_profile_office" references="m_office(id)"/></column>
+            <column name="office_type" type="varchar(10)" defaultValue="FIXED"><constraints nullable="false"/></column>
+            <column name="status" type="varchar(10)" defaultValue="ACTIVE"><constraints nullable="false"/></column>
+            <column name="status_reason" type="varchar(255)"/>
+            <column name="status_note" type="text"/>
+            <column name="status_effective_from" type="date"/>
+            <column name="planned_reenable_on" type="date"/>
+            <column name="created_by" type="varchar(100)"><constraints nullable="false"/></column>
+            <column name="created_on" type="timestamp" defaultValueComputed="CURRENT_TIMESTAMP"><constraints nullable="false"/></column>
+            <column name="updated_by" type="varchar(100)"><constraints nullable="false"/></column>
+            <column name="updated_on" type="timestamp" defaultValueComputed="CURRENT_TIMESTAMP"><constraints nullable="false"/></column>
+        </createTable>
+        <createIndex indexName="idx_office_profile_reopening" tableName="m_office_operational_profile">
+            <column name="status"/>
+            <column name="planned_reenable_on"/>
+        </createIndex>
+    </changeSet>
+
+    <changeSet author="fineract" id="mx-743-m_office_status_history">
+        <preConditions onFail="MARK_RAN"><not><tableExists tableName="m_office_status_history"/></not></preConditions>
+        <createTable tableName="m_office_status_history">
+            <column name="id" type="bigint" autoIncrement="true"><constraints nullable="false" primaryKey="true"/></column>
+            <column name="office_id" type="bigint"><constraints nullable="false" foreignKeyName="fk_office_status_history_office" references="m_office(id)"/></column>
+            <column name="from_status" type="varchar(10)"><constraints nullable="false"/></column>
+            <column name="to_status" type="varchar(10)"><constraints nullable="false"/></column>
+            <column name="reason" type="varchar(255)"/>
+            <column name="note" type="text"/>
+            <column name="changed_by" type="varchar(100)"><constraints nullable="false"/></column>
+            <column name="changed_on" type="timestamp" defaultValueComputed="CURRENT_TIMESTAMP"><constraints nullable="false"/></column>
+        </createTable>
+        <createIndex indexName="idx_office_status_history_office_id" tableName="m_office_status_history">
+            <column name="office_id"/>
+            <column name="id"/>
+        </createIndex>
+    </changeSet>
+
+    <changeSet author="fineract" id="mx-743-office-lifecycle-permissions">
+        <preConditions><tableExists tableName="m_permission"/></preConditions>
+        <sql>
+            INSERT INTO m_permission (grouping, code, entity_name, action_name, can_maker_checker)
+            SELECT 'organisation', 'ENABLE_OFFICE', 'OFFICE', 'ENABLE', false
+            WHERE NOT EXISTS (SELECT 1 FROM m_permission WHERE code='ENABLE_OFFICE');
+
+            INSERT INTO m_permission (grouping, code, entity_name, action_name, can_maker_checker)
+            SELECT 'organisation', 'DISABLE_OFFICE', 'OFFICE', 'DISABLE', false
+            WHERE NOT EXISTS (SELECT 1 FROM m_permission WHERE code='DISABLE_OFFICE');
+        </sql>
+    </changeSet>
+</databaseChangeLog>

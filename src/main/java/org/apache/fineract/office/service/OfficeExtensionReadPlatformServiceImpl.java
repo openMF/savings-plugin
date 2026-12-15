@@ -34,6 +34,13 @@ public class OfficeExtensionReadPlatformServiceImpl implements OfficeExtensionRe
   private final JdbcTemplate jdbcTemplate;
   private final PlatformSecurityContext context;
 
+  private static final String OFFICE_SERVICE_SELECT =
+      """
+      SELECT s.id,s.office_id,s.service_name,s.service_external_id,s.working_hours,
+             s.catalog_service_id,s.is_active,c.is_active AS catalog_active
+      FROM m_selfservice_office_service s LEFT JOIN m_service_catalog c ON c.id=s.catalog_service_id
+      """;
+
   // -------------------------------------------------------------------------
   // RETRIEVAL LOGIC
   // -------------------------------------------------------------------------
@@ -60,10 +67,7 @@ public class OfficeExtensionReadPlatformServiceImpl implements OfficeExtensionRe
   public Collection<OfficeServiceData> retrieveOfficeServices(final Long officeId) {
     this.context.authenticatedUser();
     return this.jdbcTemplate.query(
-        "SELECT s.id, s.office_id, s.service_name, s.service_external_id, s.working_hours"
-            + " FROM m_selfservice_office_service s WHERE s.office_id = ?",
-        new OfficeServiceRowMapper(),
-        officeId);
+        OFFICE_SERVICE_SELECT + " WHERE s.office_id = ?", new OfficeServiceRowMapper(), officeId);
   }
 
   @Override
@@ -71,10 +75,7 @@ public class OfficeExtensionReadPlatformServiceImpl implements OfficeExtensionRe
     this.context.authenticatedUser();
     try {
       return this.jdbcTemplate.queryForObject(
-          "SELECT s.id, s.office_id, s.service_name, s.service_external_id, s.working_hours"
-              + " FROM m_selfservice_office_service s WHERE s.id = ?",
-          new OfficeServiceRowMapper(),
-          serviceId);
+          OFFICE_SERVICE_SELECT + " WHERE s.id = ?", new OfficeServiceRowMapper(), serviceId);
     } catch (final EmptyResultDataAccessException e) {
       return null;
     }
@@ -182,7 +183,15 @@ public class OfficeExtensionReadPlatformServiceImpl implements OfficeExtensionRe
       final String serviceName = rs.getString("service_name");
       final String serviceExternalId = rs.getString("service_external_id");
       final String workingHours = rs.getString("working_hours");
-      return OfficeServiceData.instance(id, officeId, serviceName, serviceExternalId, workingHours);
+      return OfficeServiceData.instance(
+          id,
+          officeId,
+          serviceName,
+          serviceExternalId,
+          workingHours,
+          rs.getObject("catalog_service_id", Long.class),
+          rs.getBoolean("is_active"),
+          rs.getObject("catalog_active", Boolean.class));
     }
   }
 

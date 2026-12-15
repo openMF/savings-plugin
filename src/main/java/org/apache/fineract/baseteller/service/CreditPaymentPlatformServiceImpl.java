@@ -42,6 +42,7 @@ import org.apache.fineract.infrastructure.core.data.CommandProcessingResult;
 import org.apache.fineract.infrastructure.core.exception.GeneralPlatformDomainRuleException;
 import org.apache.fineract.infrastructure.core.service.DateUtils;
 import org.apache.fineract.infrastructure.security.service.PlatformSecurityContext;
+import org.apache.fineract.office.service.OfficeOperationalGuard;
 import org.apache.fineract.organisation.teller.data.CashierData;
 import org.apache.fineract.portfolio.loanaccount.data.LoanAccountData;
 import org.apache.fineract.portfolio.loanaccount.data.LoanSummaryData;
@@ -185,6 +186,7 @@ public class CreditPaymentPlatformServiceImpl
       user.validateHasPermissionTo(CLEAR_PERMISSION);
     }
     final Prepared prepared = prepare(request, user);
+    OfficeOperationalGuard.requireActive(jdbcTemplate, prepared.cashier().getOfficeId());
     requireAml(request, user, fingerprint);
     final String receiptNumber =
         "CP-" + DateUtils.getBusinessLocalDate() + "-" + shortHash(request.idempotencyKey());
@@ -256,6 +258,7 @@ public class CreditPaymentPlatformServiceImpl
     if (check.status() != CreditPaymentStatus.PENDING_COLLECTION) {
       throw invalid("check.not.pending", "Only a pending-collection check can be cleared.");
     }
+    OfficeOperationalGuard.requireActive(jdbcTemplate, check.officeId());
     final LoanAccountData loan = validatePayableLoan(check.loanId(), check.clientId(), check.currency(), user);
     final CreditPaymentRequest repayment =
         new CreditPaymentRequest(
@@ -298,6 +301,7 @@ public class CreditPaymentPlatformServiceImpl
     if (check.status() != CreditPaymentStatus.PENDING_COLLECTION) {
       throw invalid("check.not.returnable", "Only an uncleared pending check can be returned safely.");
     }
+    OfficeOperationalGuard.requireActive(jdbcTemplate, check.officeId());
     jdbcTemplate.update(
         "UPDATE m_base_teller_credit_payment_check SET status=?,return_idempotency_key=?,"
             + " return_request_fingerprint=?,returned_by=?,returned_on_utc=CURRENT_TIMESTAMP,"

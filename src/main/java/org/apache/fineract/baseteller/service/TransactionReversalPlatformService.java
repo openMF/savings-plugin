@@ -16,6 +16,7 @@ import org.apache.fineract.baseteller.service.TransactionReversalHandler.Source;
 import org.apache.fineract.infrastructure.core.exception.GeneralPlatformDomainRuleException;
 import org.apache.fineract.infrastructure.core.service.DateUtils;
 import org.apache.fineract.infrastructure.security.service.PlatformSecurityContext;
+import org.apache.fineract.office.service.OfficeOperationalGuard;
 import org.apache.fineract.useradministration.domain.AppUser;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
@@ -233,6 +234,7 @@ public class TransactionReversalPlatformService {
       return result;
     }
     Source source = source(request.historyId(), actor, false);
+    OfficeOperationalGuard.checkStatus(jdbc, initial.officeId());
     requireEligible(source, request.historyId(), actor);
     Authorization approval =
         authorization(authorizationNumber, request.historyId(), source, actor, true);
@@ -820,6 +822,7 @@ public class TransactionReversalPlatformService {
           jdbc.execute("LOCK TABLE acc_gl_journal_entry,acc_gl_closure IN ACCESS EXCLUSIVE MODE");
       default -> {}
     }
+    OfficeOperationalGuard.lockPosting(jdbc, source.officeId());
     jdbc.queryForObject(
         "SELECT id FROM m_office WHERE id=? FOR UPDATE", Long.class, source.officeId());
     jdbc.queryForObject(

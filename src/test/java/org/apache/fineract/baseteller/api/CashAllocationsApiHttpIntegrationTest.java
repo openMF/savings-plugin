@@ -16,15 +16,24 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import io.restassured.http.ContentType;
 import io.restassured.specification.RequestSpecification;
+import java.time.LocalDate;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
 import org.apache.fineract.testing.support.SavingsIntegrationTestBase;
 import org.apache.fineract.testing.support.SavingsTestUtils;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class CashAllocationsApiHttpIntegrationTest extends SavingsIntegrationTestBase {
 
+  private static final String API = SavingsTestUtils.CONTEXT_PATH + "/api";
+
   private static final String PATH =
       SavingsTestUtils.CONTEXT_PATH + "/api/v2/base-teller/cash-allocations";
+  private static final String CLOSINGS = API + "/v2/base-teller/closings";
   private static final String AUTHORIZED_USERNAME = "web1221-read-allocation";
   private static final String RESTRICTED_USERNAME = "web1221-no-allocation";
   private static final String CATALOG =
@@ -173,6 +182,621 @@ class CashAllocationsApiHttpIntegrationTest extends SavingsIntegrationTestBase {
         .get(PATH + "/context")
         .then()
         .statusCode(403);
+  }
+
+  @Test
+  void nativeCashMustBeSettledBeforeTheBranchCanBeDisabled() {
+    var admin = SavingsTestUtils.requestSpecWithAuth(getFineractPort(), "mifos", "password");
+    String date = businessDate(admin);
+    var drawer = createDrawer(admin, date);
+    moveNativeCash(admin, drawer, date, "allocate", 10);
+    disable(admin, drawer.officeId(), date, 403)
+        .body("userMessageGlobalisationCode", equalTo("error.msg.office.open.teller.sessions"));
+    moveNativeCash(admin, drawer, date, "settle", 10);
+    disable(admin, drawer.officeId(), date, 200);
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {0, 4, 10})
+  void overdueClosingSettlesOnlyTheCashStillOwedForItsDay(int alreadyReturned) {
+    var admin = SavingsTestUtils.requestSpecWithAuth(getFineractPort(), "mifos", "password");
+    String date = businessDate(admin);
+    var drawer = createDrawer(admin, date);
+    provisionDrawer(admin, drawer, date);
+    int remaining = 10 - alreadyReturned;
+    String configuration =
+        API
+            + "/v1/configurations/"
+            + querySingleValueInDefaultTenant(
+                "SELECT id FROM c_configuration WHERE name='enable-business-date'");
+    Boolean enabled =
+        given(admin).get(configuration).then().statusCode(200).extract().path("enabled");
+    given(admin).body(Map.of("enabled", true)).put(configuration).then().statusCode(200);
+    String nextDay = LocalDate.parse(date).plusDays(1).toString();
+    try {
+      setBusinessDate(admin, nextDay);
+      assertEquals(nextDay, businessDate(admin));
+      if (alreadyReturned > 0) {
+        moveNativeCash(admin, drawer, nextDay, "settle", alreadyReturned);
+        moveNativeCash(admin, drawer, nextDay, "allocate", 20);
+      }
+      disable(admin, drawer.officeId(), nextDay, 403)
+          .body("userMessageGlobalisationCode", equalTo("error.msg.office.open.teller.sessions"));
+      String closings = API + "/v2/base-teller/closings";
+      var position =
+          given(admin)
+              .queryParam("cashierId", drawer.cashierId())
+              .queryParam("currencyCode", currency)
+              .queryParam("businessDate", date)
+              .get(closings + "/context")
+              .then()
+              .log()
+              .ifValidationFails()
+              .statusCode(200)
+              .body("registerStatus", equalTo("OPEN"))
+              .extract()
+              .jsonPath();
+      assertEquals((double) remaining, position.getDouble("expectedAmount"));
+      var closing = closingRequest(drawer, date, alreadyReturned == 0 ? 9 : remaining);
+      for (int attempt = 0; attempt < 2; attempt++) {
+        given(admin)
+            .body(closing)
+            .post(closings)
+            .then()
+            .log()
+            .ifValidationFails()
+            .statusCode(200)
+            .body("status", equalTo("COMPLETED"))
+            .body("businessDate", equalTo(date))
+            .body("differenceType", equalTo(alreadyReturned == 0 ? "SHORTAGE" : "BALANCED"));
+      }
+      assertEquals(
+          String.valueOf(remaining),
+          querySingleValueInDefaultTenant(
+              "SELECT TRIM_SCALE(settled_cash_total) FROM m_cashier_reconciliation WHERE"
+                  + " cashier_id="
+                  + drawer.cashierId()));
+      assertEquals(
+          remaining == 0 ? "0" : "1",
+          querySingleValueInDefaultTenant(
+              "SELECT COUNT(*) FROM m_cashier_reconciliation r JOIN m_cashier_transactions ct"
+                  + " ON ct.id=r.cashier_transaction_id WHERE r.cashier_id="
+                  + drawer.cashierId()
+                  + " AND ct.txn_date=r.business_date AND ct.txn_amount="
+                  + remaining));
+      if (alreadyReturned > 0) {
+        assertEquals(
+            "20",
+            querySingleValueInDefaultTenant(
+                "SELECT TRIM_SCALE(SUM(CASE WHEN txn_type=101 THEN txn_amount ELSE -txn_amount"
+                    + " END)) FROM m_cashier_transactions WHERE txn_type IN (101,102) AND"
+                    + " cashier_id="
+                    + drawer.cashierId()));
+        disable(admin, drawer.officeId(), nextDay, 403);
+        moveNativeCash(admin, drawer, nextDay, "settle", 20);
+      }
+      disable(admin, drawer.officeId(), nextDay, 200);
+    } finally {
+      setBusinessDate(admin, date);
+      given(admin).body(Map.of("enabled", enabled)).put(configuration).then().statusCode(200);
+    }
+  }
+
+  @Test
+  void settledNativeAllocationDoesNotBlockClosureAfterACompletedPluginClosing() {
+    var admin = SavingsTestUtils.requestSpecWithAuth(getFineractPort(), "mifos", "password");
+    String date = businessDate(admin);
+    var drawer = createDrawer(admin, date);
+    moveNativeCash(admin, drawer, date, "allocate", 10);
+    moveNativeCash(admin, drawer, date, "settle", 10);
+    provisionDrawer(admin, drawer, date);
+    given(admin)
+        .body(closingRequest(drawer, date, 9))
+        .post(API + "/v2/base-teller/closings")
+        .then()
+        .log()
+        .ifValidationFails()
+        .statusCode(200)
+        .body("status", equalTo("COMPLETED"))
+        .body("differenceType", equalTo("SHORTAGE"));
+    disable(admin, drawer.officeId(), date, 200);
+  }
+
+  @Test
+  void backdatedNativeReturnLeavesOnlyUnreturnedCashForOverdueClosing() {
+    var admin = SavingsTestUtils.requestSpecWithAuth(getFineractPort(), "mifos", "password");
+    String firstDay = businessDate(admin);
+    String secondDay = LocalDate.parse(firstDay).plusDays(1).toString();
+    String thirdDay = LocalDate.parse(secondDay).plusDays(1).toString();
+    var drawer = createDrawer(admin, firstDay);
+    provisionDrawer(admin, drawer, firstDay);
+    withBusinessDateEnabled(
+        admin,
+        firstDay,
+        () -> {
+          setBusinessDate(admin, secondDay);
+          provisionDrawer(admin, drawer, secondDay);
+          // This $15 return uses $10 from day one and $5 from day two.
+          moveNativeCash(admin, drawer, firstDay, "settle", 15);
+          setBusinessDate(admin, thirdDay);
+          moveNativeCash(admin, drawer, thirdDay, "allocate", 20);
+
+          assertClosingPosition(admin, drawer, secondDay, 5, 5);
+          given(admin)
+              .body(closingRequest(drawer, secondDay, 5))
+              .post(CLOSINGS)
+              .then()
+              .log()
+              .ifValidationFails()
+              .statusCode(200)
+              .body("differenceType", equalTo("BALANCED"));
+          assertEquals(
+              "5",
+              querySingleValueInDefaultTenant(
+                  "SELECT TRIM_SCALE(ct.txn_amount) FROM m_cashier_reconciliation r JOIN"
+                      + " m_cashier_transactions ct ON ct.id=r.cashier_transaction_id WHERE"
+                      + " ct.txn_date=r.business_date AND r.cashier_id="
+                      + drawer.cashierId()));
+          assertClosingPosition(admin, drawer, thirdDay, 20, 0);
+        });
+  }
+
+  @Test
+  void nativeReturnOfEarlierCashDoesNotReduceCurrentDayClosingBalance() {
+    var admin = SavingsTestUtils.requestSpecWithAuth(getFineractPort(), "mifos", "password");
+    String firstDay = businessDate(admin);
+    String secondDay = LocalDate.parse(firstDay).plusDays(1).toString();
+    var drawer = createDrawer(admin, firstDay);
+    provisionDrawer(admin, drawer, firstDay);
+    withBusinessDateEnabled(
+        admin,
+        firstDay,
+        () -> {
+          setBusinessDate(admin, secondDay);
+          provisionDrawer(admin, drawer, secondDay);
+          moveNativeCash(admin, drawer, secondDay, "settle", 10);
+
+          assertClosingPosition(admin, drawer, firstDay, 0, 10);
+          assertClosingPosition(admin, drawer, secondDay, 10, 0);
+          assertEndOfDayPreviewIsBalanced(admin, drawer, secondDay);
+          given(admin)
+              .body(closingRequest(drawer, secondDay, 10))
+              .post(CLOSINGS)
+              .then()
+              .log()
+              .ifValidationFails()
+              .statusCode(200)
+              .body("differenceType", equalTo("BALANCED"));
+          assertClosingPosition(admin, drawer, secondDay, 0, 10);
+        });
+  }
+
+  private static void assertEndOfDayPreviewIsBalanced(
+      RequestSpecification admin, Drawer drawer, String date) {
+    String endOfDay = API + "/v2/base-teller/end-of-day-closing";
+    List<String> currencies =
+        given(admin)
+            .get(endOfDay + "/context")
+            .then()
+            .statusCode(200)
+            .extract()
+            .jsonPath()
+            .getList("currencies.currencyCode");
+    var declarations =
+        currencies.stream()
+            .map(
+                code ->
+                    Map.of(
+                        "currencyCode",
+                        code,
+                        "vouchers",
+                        0,
+                        "checks",
+                        List.of(),
+                        "denominations",
+                        code.equals(currency)
+                            ? List.of(
+                                Map.of("denominationId", denominationIdentifier, "quantity", 10))
+                            : List.of()))
+            .toList();
+    var response =
+        given(admin)
+            .body(
+                Map.of(
+                    "cashierId",
+                    drawer.cashierId(),
+                    "businessDate",
+                    date,
+                    "idempotencyKey",
+                    "mx743-eod-" + drawer.cashierId(),
+                    "currencies",
+                    declarations))
+            .post(endOfDay + "/preview")
+            .then()
+            .log()
+            .ifValidationFails()
+            .statusCode(200)
+            .extract()
+            .jsonPath();
+    String drawerCurrency = "balancesByCurrency.find { it.currencyCode == '" + currency + "' }";
+    assertEquals(10.0, response.getDouble(drawerCurrency + ".expectedCash"));
+    assertEquals("BALANCED", response.getString(drawerCurrency + ".reconciliationStatus"));
+  }
+
+  private static void assertClosingPosition(
+      RequestSpecification admin, Drawer drawer, String date, int expected, int settled) {
+    var position =
+        given(admin)
+            .queryParam("cashierId", drawer.cashierId())
+            .queryParam("currencyCode", currency)
+            .queryParam("businessDate", date)
+            .get(CLOSINGS + "/context")
+            .then()
+            .log()
+            .ifValidationFails()
+            .statusCode(200)
+            .extract()
+            .jsonPath();
+    assertEquals((double) expected, position.getDouble("expectedAmount"));
+    assertEquals((double) settled, position.getDouble("previousSettlements"));
+  }
+
+  private static void withBusinessDateEnabled(
+      RequestSpecification admin, String originalDate, Runnable scenario) {
+    String configuration =
+        API
+            + "/v1/configurations/"
+            + querySingleValueInDefaultTenant(
+                "SELECT id FROM c_configuration WHERE name='enable-business-date'");
+    Boolean enabled =
+        given(admin).get(configuration).then().statusCode(200).extract().path("enabled");
+    given(admin).body(Map.of("enabled", true)).put(configuration).then().statusCode(200);
+    try {
+      scenario.run();
+    } finally {
+      setBusinessDate(admin, originalDate);
+      given(admin).body(Map.of("enabled", enabled)).put(configuration).then().statusCode(200);
+    }
+  }
+
+  private static void moveNativeCash(
+      RequestSpecification admin, Drawer drawer, String date, String command, int amount) {
+    var movement =
+        Map.of(
+            "txnAmount",
+            amount,
+            "txnNote",
+            "MX743 native " + command,
+            "currencyCode",
+            currency,
+            "txnDate",
+            date,
+            "dateFormat",
+            "yyyy-MM-dd",
+            "locale",
+            "en");
+    given(admin)
+        .body(movement)
+        .post(
+            API
+                + "/v1/tellers/"
+                + drawer.tellerId()
+                + "/cashiers/"
+                + drawer.cashierId()
+                + "/"
+                + command)
+        .then()
+        .log()
+        .ifValidationFails()
+        .statusCode(200);
+  }
+
+  private static Map<String, Object> closingRequest(Drawer drawer, String date, int cash) {
+    return Map.of(
+        "idempotencyKey",
+        "mx743-close-" + drawer.officeId(),
+        "cashierId",
+        drawer.cashierId(),
+        "currencyCode",
+        currency,
+        "businessDate",
+        date,
+        "denominations",
+        cash == 0
+            ? List.of()
+            : List.of(
+                Map.of("denominationId", denominationIdentifier, "value", 1, "quantity", cash)),
+        "checkIds",
+        List.of());
+  }
+
+  private static void provisionDrawer(RequestSpecification admin, Drawer drawer, String date) {
+    for (String operation : List.of("SAFE_VAULT_OPENING", "HEAD_CASHIER_ALLOCATION")) {
+      var body =
+          new java.util.HashMap<String, Object>(
+              Map.of(
+                  "idempotencyKey",
+                  "mx743-" + UUID.randomUUID(),
+                  "operationType",
+                  operation,
+                  "officeId",
+                  drawer.officeId(),
+                  "businessDate",
+                  date,
+                  "currencyCode",
+                  currency,
+                  "amount",
+                  10,
+                  "denominations",
+                  List.of(Map.of("denominationId", denominationIdentifier, "quantity", 10))));
+      if (operation.equals("HEAD_CASHIER_ALLOCATION")) {
+        body.put("destinationCashierId", drawer.cashierId());
+      }
+      given(admin).body(body).post(PATH).then().log().ifValidationFails().statusCode(200);
+    }
+  }
+
+  private static String businessDate(RequestSpecification admin) {
+    return given(admin)
+        .queryParam("officeId", 1)
+        .get(PATH + "/context")
+        .then()
+        .statusCode(200)
+        .extract()
+        .path("businessDate");
+  }
+
+  private static void setBusinessDate(RequestSpecification admin, String date) {
+    given(admin)
+        .body(
+            Map.of(
+                "type", "BUSINESS_DATE", "date", date, "dateFormat", "yyyy-MM-dd", "locale", "en"))
+        .post(API + "/v1/businessdate")
+        .then()
+        .log()
+        .ifValidationFails()
+        .statusCode(200);
+  }
+
+  private static io.restassured.response.ValidatableResponse disable(
+      RequestSpecification admin, long office, String date, int status) {
+    return given(admin)
+        .queryParam("command", "disable")
+        .body(
+            Map.of(
+                "reason",
+                "Seasonal closure",
+                "effectiveFrom",
+                date,
+                "locale",
+                "en",
+                "dateFormat",
+                "yyyy-MM-dd"))
+        .post(API + "/v2/offices/" + office)
+        .then()
+        .log()
+        .ifValidationFails()
+        .statusCode(status);
+  }
+
+  private record Drawer(long officeId, long tellerId, long cashierId) {}
+
+  private static Drawer createDrawer(RequestSpecification admin, String date) {
+    String name = "MX743 " + UUID.randomUUID();
+    Number id =
+        given(admin)
+            .body(
+                Map.of(
+                    "name",
+                    name,
+                    "parentId",
+                    1,
+                    "openingDate",
+                    "2020-01-01",
+                    "dateFormat",
+                    "yyyy-MM-dd",
+                    "locale",
+                    "en"))
+            .post(API + "/v1/offices")
+            .then()
+            .statusCode(200)
+            .extract()
+            .path("resourceId");
+    long office = id.longValue();
+    executeSqlInDefaultTenant(
+        """
+        INSERT INTO m_staff(is_loan_officer,office_id,firstname,lastname,display_name,is_active)
+        VALUES(false,%s,'MX743','Cashier',%s,true);
+        INSERT INTO m_tellers(office_id,name,description,state)
+        VALUES(%s,%s,'MX743 cash drawer',300);
+        INSERT INTO m_cashiers(staff_id,teller_id,description,full_day,start_date,end_date)
+        SELECT s.id,t.id,'MX743 cashier',true,%s,%s
+        FROM m_staff s JOIN m_tellers t ON t.office_id=s.office_id WHERE t.office_id=%s;
+        """,
+        office,
+        name,
+        office,
+        name,
+        LocalDate.parse(date).minusDays(30),
+        LocalDate.parse(date).plusDays(30),
+        office);
+    long teller =
+        Long.parseLong(
+            querySingleValueInDefaultTenant("SELECT id FROM m_tellers WHERE office_id=" + office));
+    long cashier =
+        Long.parseLong(
+            querySingleValueInDefaultTenant("SELECT id FROM m_cashiers WHERE teller_id=" + teller));
+    return new Drawer(office, teller, cashier);
+  }
+
+  @Test
+  void disabledBranchRejectsNewCashAllocationAndStillServesReceipts() {
+    executeSqlInDefaultTenant(
+        """
+        INSERT INTO m_office(id,parent_id,hierarchy,name,opening_date)
+        VALUES(90743,1,'.1.90743.','MX-743 Allocations Branch',DATE '2020-01-01');
+        INSERT INTO m_staff(is_loan_officer,office_id,firstname,lastname,display_name,is_active)
+        VALUES(false,90743,'MX-743','Cashier','MX-743 Cashier',true);
+        INSERT INTO m_tellers(office_id,name,description,state)
+        VALUES(90743,'MX-743 Window','Cash inventory fixture',300);
+        INSERT INTO m_cashiers(staff_id,teller_id,description,full_day)
+        SELECT s.id,t.id,'MX-743 cashier',true FROM m_staff s,m_tellers t
+        WHERE s.display_name='MX-743 Cashier' AND t.name='MX-743 Window';
+        """);
+    var admin = SavingsTestUtils.requestSpecWithAuth(getFineractPort(), "mifos", "password");
+    String date =
+        given(admin)
+            .queryParam("officeId", 90743)
+            .get(PATH + "/context")
+            .then()
+            .log()
+            .ifValidationFails()
+            .statusCode(200)
+            .extract()
+            .path("businessDate");
+    String allocationBody =
+        """
+        {"idempotencyKey":"%s","operationType":"SAFE_VAULT_OPENING",
+         "officeId":90743,"businessDate":"%s","currencyCode":"%s","amount":1,
+         "denominations":[{"denominationId":"%s","quantity":1}]}
+        """;
+    Number existingId =
+        given(admin)
+            .body(
+                allocationBody.formatted(
+                    "mx743-active-allocation", date, currency, denominationIdentifier))
+            .post(PATH)
+            .then()
+            .log()
+            .ifValidationFails()
+            .statusCode(200)
+            .extract()
+            .path("id");
+    given(admin)
+        .queryParam("command", "disable")
+        .body(
+            """
+            {"reason":"Seasonal closure","effectiveFrom":"%s","locale":"en","dateFormat":"yyyy-MM-dd"}
+            """
+                .formatted(date))
+        .post(SavingsTestUtils.CONTEXT_PATH + "/api/v2/offices/90743")
+        .then()
+        .log()
+        .ifValidationFails()
+        .statusCode(200);
+
+    given(admin)
+        .body(
+            allocationBody.formatted(
+                "mx743-disabled-allocation", date, currency, denominationIdentifier))
+        .post(PATH)
+        .then()
+        .log()
+        .ifValidationFails()
+        .statusCode(403)
+        .body("userMessageGlobalisationCode", equalTo("error.msg.office.disabled"));
+    assertEquals(
+        "0",
+        querySingleValueInDefaultTenant(
+            "SELECT COUNT(*) FROM m_cash_allocation WHERE"
+                + " idempotency_key='mx743-disabled-allocation'"));
+    given(admin)
+        .get(PATH + "/" + existingId)
+        .then()
+        .log()
+        .ifValidationFails()
+        .statusCode(200)
+        .body("id", equalTo(existingId.intValue()));
+    String cashierId =
+        querySingleValueInDefaultTenant(
+            "SELECT c.id FROM m_cashiers c JOIN m_tellers t ON t.id=c.teller_id WHERE"
+                + " t.office_id=90743");
+    String tellerId =
+        querySingleValueInDefaultTenant("SELECT id FROM m_tellers WHERE office_id=90743");
+    String nativeDrawer =
+        SavingsTestUtils.CONTEXT_PATH + "/api/v1/tellers/" + tellerId + "/cashiers/" + cashierId;
+    String journalBefore =
+        querySingleValueInDefaultTenant(
+            "SELECT COUNT(*) FROM acc_gl_journal_entry WHERE office_id=90743");
+    for (String command : java.util.List.of("allocate", "settle")) {
+      given(admin)
+          .body(
+              """
+              {"txnAmount":1,"txnNote":"MX743 native movement","currencyCode":"%s",
+               "txnDate":"%s","dateFormat":"yyyy-MM-dd","locale":"en"}
+              """
+                  .formatted(currency, date))
+          .post(nativeDrawer + "/" + command)
+          .then()
+          .log()
+          .ifValidationFails()
+          .statusCode(403)
+          .body("userMessageGlobalisationCode", equalTo("error.msg.office.disabled"));
+    }
+    assertEquals(
+        journalBefore,
+        querySingleValueInDefaultTenant(
+            "SELECT COUNT(*) FROM acc_gl_journal_entry WHERE office_id=90743"));
+    given(admin)
+        .body(
+            """
+            {"idempotencyKey":"mx743-disabled-drawer","operationType":"HEAD_CASHIER_ALLOCATION",
+             "officeId":90743,"destinationCashierId":%s,"businessDate":"%s","currencyCode":"%s",
+             "amount":1,"denominations":[{"denominationId":"%s","quantity":1}]}
+            """
+                .formatted(cashierId, date, currency, denominationIdentifier))
+        .post(PATH)
+        .then()
+        .log()
+        .ifValidationFails()
+        .statusCode(403)
+        .body("userMessageGlobalisationCode", equalTo("error.msg.office.disabled"));
+    assertEquals(
+        "0",
+        querySingleValueInDefaultTenant(
+            "SELECT COUNT(*) FROM m_cashier_transactions WHERE cashier_id=" + cashierId));
+    given(admin)
+        .body(
+            """
+            {"idempotencyKey":"mx743-disabled-exchange","cashierId":%s,"currencyCode":"%s",
+             "receivedDenominations":[{"denominationId":"%s","quantity":1}],
+             "deliveredDenominations":[{"denominationId":"%s","quantity":1}]}
+            """
+                .formatted(cashierId, currency, denominationIdentifier, denominationIdentifier))
+        .post(SavingsTestUtils.CONTEXT_PATH + "/api/v2/base-teller/cash-exchanges")
+        .then()
+        .log()
+        .ifValidationFails()
+        .statusCode(403)
+        .body("userMessageGlobalisationCode", equalTo("error.msg.office.disabled"));
+    assertEquals(
+        "0",
+        querySingleValueInDefaultTenant(
+            "SELECT COUNT(*) FROM m_cash_exchange WHERE"
+                + " idempotency_key='mx743-disabled-exchange'"));
+    String reference =
+        querySingleValueInDefaultTenant(
+            "SELECT receipt_number FROM m_cash_allocation WHERE id=" + existingId);
+    given(admin)
+        .queryParam("custodianKey", "VAULT:90743")
+        .queryParam("currencyCode", currency)
+        .queryParam("transactionType", "CASH")
+        .get(SavingsTestUtils.CONTEXT_PATH + "/api/v2/base-teller/cash-inventory")
+        .then()
+        .log()
+        .ifValidationFails()
+        .statusCode(200)
+        .body("[0].custodianKey", equalTo("VAULT:90743"));
+    given(admin)
+        .queryParam("reference", reference)
+        .queryParam("fromDate", date)
+        .queryParam("toDate", date)
+        .get(SavingsTestUtils.CONTEXT_PATH + "/api/v2/base-teller/transaction-history")
+        .then()
+        .log()
+        .ifValidationFails()
+        .statusCode(200)
+        .body("items[0].reference", equalTo(reference));
   }
 
   @Test

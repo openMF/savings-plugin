@@ -17,6 +17,7 @@ import lombok.RequiredArgsConstructor;
 import org.apache.fineract.infrastructure.core.exception.PlatformInternalServerException;
 import org.apache.fineract.infrastructure.core.service.ThreadLocalContextUtil;
 import org.apache.fineract.infrastructure.security.service.PlatformSecurityContext;
+import org.apache.fineract.office.service.OfficeOperationalGuard;
 import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.access.AccessDeniedException;
@@ -69,6 +70,7 @@ public class VaultDepositExecutionService {
         return new Outcome(
             GSON.fromJson(previous.snapshot(), VaultDepositExecutionData.class), false);
       }
+      OfficeOperationalGuard.requireActive(jdbc, request.deposit().officeId());
       // Reuse Phase 2 branch/currency/catalog validation and the exact calculator at execution
       // time.
       var preview = previews.preview(GSON.toJson(request.deposit()));
