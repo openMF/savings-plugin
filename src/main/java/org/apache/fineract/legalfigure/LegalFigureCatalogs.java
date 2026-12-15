@@ -124,16 +124,8 @@ class LegalFigureCatalogs {
       return LegalFigure.Expiry.NON_EXPIRING;
     }
     String type =
-        Normalizer.normalize(
-                code("Customer Identifier", id.idTypeId(), "identification.idTypeId"),
-                Normalizer.Form.NFD)
-            .replaceAll("\\p{M}+", "")
-            .strip()
-            .toUpperCase(Locale.ROOT);
-    if ("PASSPORT".equals(type)) {
-      type = "PASAPORTE";
-    }
-    if (!EXPIRING_IDS.contains(type) && !NON_EXPIRING_IDS.contains(type)) {
+        identificationType(code("Customer Identifier", id.idTypeId(), "identification.idTypeId"));
+    if (identificationExpires(type) == null) {
       throw invalid(
           "identification.idTypeId", "catalog.invalid", "Select a supported identification type.");
     }
@@ -154,6 +146,30 @@ class LegalFigureCatalogs {
           "identification.expiryDate", "identification.expired", "The identification has expired.");
     }
     return expiry;
+  }
+
+  /** The supported identification type for a Customer Identifier code value, accent-folded. */
+  static String identificationType(String codeValue) {
+    if (codeValue == null) {
+      return null;
+    }
+    String type =
+        Normalizer.normalize(codeValue, Normalizer.Form.NFD)
+            .replaceAll("\\p{M}+", "")
+            .strip()
+            .toUpperCase(Locale.ROOT);
+    return "PASSPORT".equals(type) ? "PASAPORTE" : type;
+  }
+
+  /**
+   * Whether a supported identification type carries an expiry date: {@code null} when the type is
+   * not supported for legal figures.
+   */
+  static Boolean identificationExpires(String type) {
+    if (EXPIRING_IDS.contains(type)) {
+      return true;
+    }
+    return NON_EXPIRING_IDS.contains(type) ? false : null;
   }
 
   private String code(String catalog, long value, String field) {

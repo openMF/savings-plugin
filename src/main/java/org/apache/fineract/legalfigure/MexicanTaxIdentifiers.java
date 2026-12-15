@@ -31,6 +31,10 @@ final class MexicanTaxIdentifiers {
         : Normalizer.normalize(value.strip(), Normalizer.Form.NFC).toUpperCase(Locale.ROOT);
   }
 
+  static String normalizeClientIdentifier(String value) {
+    return value == null ? null : normalize(value).replace(" ", "");
+  }
+
   static boolean validRfc(String rfc, LegalFigure.PersonType type, LocalDate today) {
     boolean natural = type == LegalFigure.PersonType.NATURAL;
     if (rfc == null || !(natural ? RFC_NATURAL : RFC_LEGAL).matcher(rfc).matches()) {

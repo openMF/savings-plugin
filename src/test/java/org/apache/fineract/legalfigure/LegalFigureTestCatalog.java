@@ -7,6 +7,7 @@ package org.apache.fineract.legalfigure;
 
 import jakarta.ws.rs.GET;
 import jakarta.ws.rs.Path;
+import jakarta.ws.rs.QueryParam;
 import java.sql.SQLException;
 import javax.sql.DataSource;
 import org.apache.fineract.infrastructure.core.service.ThreadLocalContextUtil;
@@ -32,11 +33,14 @@ public class LegalFigureTestCatalog implements LegalFigureEconomicCatalog {
   }
 
   @GET
-  public void initializeTestTenant() throws SQLException {
+  public void initializeTestTenant(@QueryParam("tenant") String tenant) throws SQLException {
     security.authenticatedUser().validateHasPermissionTo("ALL_FUNCTIONS");
+    if (tenant == null || !tenant.startsWith("web1572")) {
+      throw new IllegalArgumentException("Only legal figure fixture tenants can be initialized.");
+    }
     var previous = ThreadLocalContextUtil.getTenant();
     try {
-      ThreadLocalContextUtil.setTenant(tenants.loadTenantById("web1572"));
+      ThreadLocalContextUtil.setTenant(tenants.loadTenantById(tenant));
       // Initialize the fixture's dynamically registered pool before native configuration caching.
       try (var connection = routingDataSource.getConnection()) {
         connection.getMetaData();

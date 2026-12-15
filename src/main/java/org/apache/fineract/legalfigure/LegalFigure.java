@@ -9,6 +9,9 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 final class LegalFigure {
@@ -103,9 +106,60 @@ final class LegalFigure {
   }
 
   static BigDecimal displayPercentage(long shares, long totalShares) {
+    return percentage(shares, totalShares, 2);
+  }
+
+  static BigDecimal percentage(long shares, long totalShares, int scale) {
     return BigDecimal.valueOf(shares)
         .movePointRight(2)
-        .divide(BigDecimal.valueOf(totalShares), 2, RoundingMode.HALF_UP);
+        .divide(BigDecimal.valueOf(totalShares), scale, RoundingMode.HALF_UP);
+  }
+
+  /** The ownership and representation effect of soft-removing one figure. */
+  record RemovalImpact(
+      List<String> rolesRemoved,
+      long sharesReleased,
+      BigDecimal releasedOwnershipPercentage,
+      int beneficialOwnersBefore,
+      int beneficialOwnersAfter,
+      boolean lastRepresentative) {
+
+    Map<String, Object> changes(long version) {
+      Map<String, Object> changes = new LinkedHashMap<>();
+      changes.put("rolesRemoved", rolesRemoved);
+      changes.put("sharesReleased", sharesReleased);
+      changes.put("releasedOwnershipPercentage", releasedOwnershipPercentage);
+      changes.put("beneficialOwnersBefore", beneficialOwnersBefore);
+      changes.put("beneficialOwnersAfter", beneficialOwnersAfter);
+      changes.put("lastRepresentative", lastRepresentative);
+      changes.put("version", version);
+      return changes;
+    }
+  }
+
+  /**
+   * The single removal-impact calculation shared by the removal command and its read-only preview.
+   * {@code activeBeneficialOwners} and {@code activeLegalRepresentatives} count the company's
+   * active figures holding each role, including the figure being removed.
+   */
+  static RemovalImpact removalImpact(
+      Set<Role> roles,
+      Shareholding shareholding,
+      Long totalShares,
+      int activeBeneficialOwners,
+      int activeLegalRepresentatives) {
+    long shares = shareholding == null ? 0 : shareholding.shares();
+    BigDecimal released =
+        shares == 0 || totalShares == null
+            ? BigDecimal.ZERO.setScale(2)
+            : displayPercentage(shares, totalShares);
+    return new RemovalImpact(
+        roles.stream().map(Role::name).sorted().toList(),
+        shares,
+        released,
+        activeBeneficialOwners,
+        activeBeneficialOwners - (roles.contains(Role.BENEFICIAL_OWNER) ? 1 : 0),
+        roles.contains(Role.LEGAL_REPRESENTATIVE) && activeLegalRepresentatives == 1);
   }
 
   enum Expiry {

@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.3.xsd">
+  <!-- WEB-1572 BE-02: read support, document monitoring, business events and legacy migration. -->
+
+  <!-- The nightly monitor range-scans identifications by expiry date. -->
+  <changeSet author="fineract" id="ss-117-legal-figure-read-indexes">
+    <createIndex tableName="m_legal_figure_identification" indexName="idx_lf_identification_expiry">
+      <column name="expiry_date"/>
+      <column name="figure_id"/>
+    </createIndex>
+  </changeSet>
+
+  <!-- Native identifiers may have lower-case letters or spaces. Only RFC and CURP lengths
+       are indexed; the original customer identifier values are preserved. -->
+  <changeSet author="fineract" id="ss-117-legal-figure-identifier-key-pg" dbms="postgresql">
+    <sql>
+      CREATE INDEX idx_lf_identifier_key ON m_client_identifier (document_type_id,
+        (CASE WHEN CHAR_LENGTH(NORMALIZE(REPLACE(document_key, ' ', ''), NFC)) IN (12, 13, 18)
+          THEN UPPER(NORMALIZE(REPLACE(document_key, ' ', ''), NFC)) END));
+    </sql>
+    <rollback>
+      <sql>DROP INDEX idx_lf_identifier_key</sql>
+    </rollback>
+  </changeSet>
+
+  <changeSet author="fineract" id="ss-117-legal-figure-identifier-key-mysql" dbms="mysql,mariadb">
+    <sql>
+      ALTER TABLE m_client_identifier
+        ADD COLUMN legal_figure_identifier_key VARCHAR(54) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin
+          GENERATED ALWAYS AS (
+            CASE WHEN CHAR_LENGTH(REPLACE(document_key, ' ', '')) IN (12, 13, 18)
+              THEN UPPER(REPLACE(document_key, ' ', '')) END) VIRTUAL,
+        ADD INDEX idx_lf_identifier_key (document_type_id, legal_figure_identifier_key);
+    </sql>
+    <rollback>
+      <sql>
+        ALTER TABLE m_client_identifier DROP INDEX idx_lf_identifier_key,
+          DROP COLUMN legal_figure_identifier_key;
+      </sql>
+    </rollback>
+  </changeSet>
+</databaseChangeLog>

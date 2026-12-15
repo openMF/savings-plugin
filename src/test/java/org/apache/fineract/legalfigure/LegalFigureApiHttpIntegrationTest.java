@@ -77,12 +77,13 @@ class LegalFigureApiHttpIntegrationTest extends SavingsIntegrationTestBase {
           SELECT 'web1572','Legal figure test tenant','UTC',id,id FROM connection
         """);
     SavingsTestUtils.requestSpecWithAuth(getFineractPort(), "mifos", "password")
+        .queryParam("tenant", TENANT)
         .get(API + "/legal-figure-test-tenant")
         .then()
         .statusCode(204);
     executeSql(
         """
-        UPDATE c_configuration SET enabled=true WHERE name='enable_business_date';
+        UPDATE c_configuration SET enabled=true WHERE name='enable-business-date';
         INSERT INTO m_business_date(type, date, version, created_by, last_modified_by, created_on_utc, last_modified_on_utc)
         VALUES ('BUSINESS_DATE', DATE '2026-12-14', 0, 1, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
           ('COB_DATE', DATE '2026-12-13', 0, 1, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
@@ -145,12 +146,14 @@ class LegalFigureApiHttpIntegrationTest extends SavingsIntegrationTestBase {
         query(
             """
         SELECT md5(string_agg(id || md5sum, ',' ORDER BY filename, author, id))
-        FROM databasechangelog WHERE id NOT LIKE 'ss-116-%'
+        FROM databasechangelog WHERE id NOT LIKE 'ss-116-%' AND id NOT LIKE 'ss-117-%'
         """);
-    // The fresh install above has installed BE-01. Recreate the pre-feature state in the isolated
-    // clone and exercise upgrading the full current changelog with existing tenant data.
+    // The fresh install above has installed BE-01 and BE-02. Recreate the pre-feature state in the
+    // isolated clone and exercise upgrading the full current changelog with existing tenant data.
     query(
         """
+        DROP INDEX idx_lf_identifier_key;
+        DELETE FROM databasechangelog WHERE id LIKE 'ss-117-%';
         DROP TABLE m_legal_figure_history, m_legal_figure_identification, m_legal_figure_position,
           m_legal_figure_power_of_attorney, m_legal_figure_control_criterion, m_legal_figure_shareholding,
           m_client_legal_figure_role, m_client_legal_figure;
@@ -179,7 +182,7 @@ class LegalFigureApiHttpIntegrationTest extends SavingsIntegrationTestBase {
             query(
                 """
         SELECT md5(string_agg(id || md5sum, ',' ORDER BY filename, author, id))
-        FROM databasechangelog WHERE id NOT LIKE 'ss-116-%'
+        FROM databasechangelog WHERE id NOT LIKE 'ss-116-%' AND id NOT LIKE 'ss-117-%'
         """))
         .isEqualTo(historicalChanges);
     assertThat(
@@ -189,6 +192,13 @@ class LegalFigureApiHttpIntegrationTest extends SavingsIntegrationTestBase {
           AND (table_name LIKE 'm_legal_figure_%' OR table_name LIKE 'm_client_legal_figure%')
         """))
         .isEqualTo("8");
+    assertThat(
+            query(
+                """
+        SELECT count(*) FROM pg_indexes
+        WHERE schemaname = 'public' AND indexname = 'idx_lf_identifier_key'
+        """))
+        .isEqualTo("1");
   }
 
   @Test
