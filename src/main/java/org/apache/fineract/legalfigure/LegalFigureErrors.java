@@ -18,7 +18,7 @@ import org.apache.fineract.infrastructure.core.exception.PlatformApiDataValidati
 import org.springframework.stereotype.Component;
 
 final class LegalFigureErrors {
-  private static final String PREFIX = "error.msg.legal.figure.";
+  static final String PREFIX = "error.msg.legal.figure.";
 
   private LegalFigureErrors() {}
 
@@ -55,6 +55,10 @@ final class LegalFigureErrors {
       super(message);
       this.code = code;
       this.details = details;
+    }
+
+    String code() {
+      return code;
     }
   }
 

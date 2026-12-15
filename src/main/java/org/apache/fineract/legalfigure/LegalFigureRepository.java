@@ -263,19 +263,32 @@ class LegalFigureRepository {
         .orElse(null);
   }
 
-  int roleCount(long companyId, Role role) {
+  /**
+   * Counts the company's active figures holding a role. Commands lock the counted rows; read-only
+   * previews pass {@code lock = false} and are not guaranteed after concurrent changes.
+   */
+  int roleCount(long companyId, Role role, boolean lock) {
     return Objects.requireNonNull(
         jdbc.queryForObject(
             """
         SELECT COUNT(*) FROM (
           SELECT r.figure_id FROM m_client_legal_figure f
           JOIN m_client_legal_figure_role r ON r.figure_id = f.id AND r.role = ?
-          WHERE f.company_client_id = ? AND f.status = 'ACTIVE' FOR UPDATE
-        ) active_roles
-        """,
+          WHERE f.company_client_id = ? AND f.status = 'ACTIVE'
+        """
+                + (lock ? " FOR UPDATE" : "")
+                + ") active_roles",
             Integer.class,
             role.name(),
             companyId));
+  }
+
+  /** Non-locking sum of the shares held by the company's active figures. */
+  long assignedShares(long companyId) {
+    var total =
+        jdbc.queryForObject(
+            "SELECT COALESCE(SUM(s.shares), 0) " + ALLOCATIONS, BigDecimal.class, companyId);
+    return Objects.requireNonNull(total).longValueExact();
   }
 
   List<Ownership> beneficialShareholders(long companyId) {
@@ -525,17 +538,25 @@ class LegalFigureRepository {
         id);
   }
 
-  void history(long id, Action action, JsonObject changes, long userId, Timestamp now) {
-    jdbc.update(
+  /** Appends a history entry and returns its id. */
+  long history(long id, Action action, JsonObject changes, long userId, Timestamp now) {
+    return insert(
         """
         INSERT INTO m_legal_figure_history (figure_id, action, changes_json, user_id, created_on)
-        VALUES (?, ?, ?, ?, ?)
+        VALUES (:figure, :action, :changes, :user, :now)
         """,
-        id,
-        action.name(),
-        LegalFigureInput.JSON.toJson(changes),
-        userId,
-        now);
+        new MapSqlParameterSource()
+            .addValue("figure", id)
+            .addValue("action", action.name())
+            .addValue("changes", LegalFigureInput.JSON.toJson(changes))
+            .addValue("user", userId)
+            .addValue("now", now));
+  }
+
+  long version(long id) {
+    return Objects.requireNonNull(
+        jdbc.queryForObject(
+            "SELECT version FROM m_client_legal_figure WHERE id = ?", Long.class, id));
   }
 
   private long insertAddress(

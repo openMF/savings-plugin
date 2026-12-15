@@ -101,6 +101,9 @@ public abstract class SavingsIntegrationTestBase {
             .withEnv(
                 "FINERACT_MODULE_LEGAL_FIGURES_COMMAND_KEY",
                 "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=")
+            // Store external events in the native outbox (no producer is configured, so nothing
+            // is sent). Every event type stays disabled unless a test tenant enables it.
+            .withEnv("FINERACT_EXTERNAL_EVENTS_ENABLED", "true")
             .withEnv("SPRING_MAIN_ALLOW_BEAN_DEFINITION_OVERRIDING", "true")
             .withEnv("FINERACT_MODULES_SAVINGS_RUNREPORTS_ALLOWLIST", "Client Details")
 
