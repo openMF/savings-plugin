@@ -152,7 +152,12 @@ class LegalFigureApiHttpIntegrationTest extends SavingsIntegrationTestBase {
     // isolated clone and exercise upgrading the full current changelog with existing tenant data.
     query(
         """
+        DROP TABLE m_legal_figure_migration_source, m_legal_figure_migration_item,
+          m_legal_figure_migration_run, m_legal_figure_migration_lock, m_legal_figure_document_alert;
         DROP INDEX idx_lf_identifier_key;
+        DELETE FROM job WHERE short_name='LF_DOCS';
+        DELETE FROM m_external_event_configuration WHERE type LIKE 'LegalFigure%BusinessEvent';
+        DELETE FROM m_permission WHERE entity_name IN ('LEGALFIGUREDOCUMENT','LEGALFIGUREMIGRATION');
         DELETE FROM databasechangelog WHERE id LIKE 'ss-117-%';
         DROP TABLE m_legal_figure_history, m_legal_figure_identification, m_legal_figure_position,
           m_legal_figure_power_of_attorney, m_legal_figure_control_criterion, m_legal_figure_shareholding,
@@ -191,7 +196,7 @@ class LegalFigureApiHttpIntegrationTest extends SavingsIntegrationTestBase {
         SELECT count(*) FROM information_schema.tables WHERE table_schema='public'
           AND (table_name LIKE 'm_legal_figure_%' OR table_name LIKE 'm_client_legal_figure%')
         """))
-        .isEqualTo("8");
+        .isEqualTo("13");
     assertThat(
             query(
                 """
@@ -199,6 +204,14 @@ class LegalFigureApiHttpIntegrationTest extends SavingsIntegrationTestBase {
         WHERE schemaname = 'public' AND indexname = 'idx_lf_identifier_key'
         """))
         .isEqualTo("1");
+    assertThat(
+            query(
+                """
+        SELECT (SELECT count(*) FROM job WHERE short_name='LF_DOCS' AND is_active=false)
+          + (SELECT count(*) FROM m_external_event_configuration
+              WHERE type LIKE 'LegalFigure%BusinessEvent' AND enabled=false)
+        """))
+        .isEqualTo("4");
   }
 
   @Test

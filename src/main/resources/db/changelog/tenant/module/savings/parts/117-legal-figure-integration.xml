@@ -41,4 +41,138 @@
       </sql>
     </rollback>
   </changeSet>
+
+  <!-- One row per notified document condition. The unique key makes alerts idempotent across
+       reruns, restarts and concurrent scheduler instances; a changed expiry date is a new key. -->
+  <changeSet author="fineract" id="ss-117-legal-figure-document-alert">
+    <createTable tableName="m_legal_figure_document_alert">
+      <column name="id" type="BIGINT" autoIncrement="true"><constraints nullable="false" primaryKey="true"/></column>
+      <column name="figure_id" type="BIGINT"><constraints nullable="false" foreignKeyName="fk_lf_alert_figure" references="m_client_legal_figure(id)"/></column>
+      <column name="company_client_id" type="BIGINT"><constraints nullable="false" foreignKeyName="fk_lf_alert_company" references="m_client(id)"/></column>
+      <column name="document_type" type="VARCHAR(24)"><constraints nullable="false"/></column>
+      <column name="status" type="VARCHAR(16)"><constraints nullable="false"/></column>
+      <column name="reference_date" type="DATE"><constraints nullable="false"/></column>
+      <column name="business_date" type="DATE"><constraints nullable="false"/></column>
+      <column name="recipient_count" type="INT"><constraints nullable="false"/></column>
+      <column name="created_on" type="DATETIME"><constraints nullable="false"/></column>
+    </createTable>
+    <addUniqueConstraint tableName="m_legal_figure_document_alert"
+                         columnNames="figure_id, document_type, status, reference_date"
+                         constraintName="uq_lf_document_alert"/>
+    <createIndex tableName="m_legal_figure_document_alert" indexName="idx_lf_alert_company">
+      <column name="company_client_id"/>
+    </createIndex>
+  </changeSet>
+
+  <changeSet author="fineract" id="ss-117-legal-figure-migration">
+    <!-- Lock independently of the run so each identity can commit in its own transaction. -->
+    <createTable tableName="m_legal_figure_migration_lock">
+      <column name="id" type="INT"><constraints nullable="false" primaryKey="true"/></column>
+    </createTable>
+    <insert tableName="m_legal_figure_migration_lock">
+      <column name="id" valueNumeric="1"/>
+    </insert>
+    <createTable tableName="m_legal_figure_migration_run">
+      <column name="id" type="BIGINT" autoIncrement="true"><constraints nullable="false" primaryKey="true"/></column>
+      <column name="status" type="VARCHAR(16)"><constraints nullable="false"/></column>
+      <column name="dry_run" type="BOOLEAN"><constraints nullable="false"/></column>
+      <!-- Source tables and column mappings only; never source values. -->
+      <column name="profile_json" type="CLOB"><constraints nullable="false"/></column>
+      <column name="batch_size" type="INT"><constraints nullable="false"/></column>
+      <column name="company_cursor" type="BIGINT"/>
+      <column name="source_rows" type="BIGINT" defaultValueNumeric="0"><constraints nullable="false"/></column>
+      <column name="created_by" type="BIGINT"><constraints nullable="false" foreignKeyName="fk_lf_migration_run_user" references="m_appuser(id)"/></column>
+      <column name="created_on" type="DATETIME"><constraints nullable="false"/></column>
+      <column name="updated_on" type="DATETIME"><constraints nullable="false"/></column>
+      <column name="completed_on" type="DATETIME"/>
+    </createTable>
+    <!-- One row per legacy identity group (one company, one normalized RFC) and run. -->
+    <createTable tableName="m_legal_figure_migration_item">
+      <column name="id" type="BIGINT" autoIncrement="true"><constraints nullable="false" primaryKey="true"/></column>
+      <column name="run_id" type="BIGINT"><constraints nullable="false" foreignKeyName="fk_lf_migration_item_run" references="m_legal_figure_migration_run(id)"/></column>
+      <column name="company_client_id" type="BIGINT"><constraints nullable="false"/></column>
+      <!-- Hash of company and normalized RFC, or of the source row when the RFC is missing. -->
+      <column name="group_key" type="VARCHAR(64)"><constraints nullable="false"/></column>
+      <column name="outcome" type="VARCHAR(24)"><constraints nullable="false"/></column>
+      <column name="category" type="VARCHAR(32)"><constraints nullable="false"/></column>
+      <column name="reason_codes" type="VARCHAR(1000)"/>
+      <column name="person_type" type="VARCHAR(7)"/>
+      <column name="roles" type="VARCHAR(200)"/>
+      <!-- RFC masked to its first four and last three characters. -->
+      <column name="masked_rfc" type="VARCHAR(13)"/>
+      <column name="source_refs" type="CLOB"><constraints nullable="false"/></column>
+      <column name="source_count" type="INT"><constraints nullable="false"/></column>
+      <column name="figure_id" type="BIGINT"><constraints foreignKeyName="fk_lf_migration_item_figure" references="m_client_legal_figure(id)"/></column>
+      <column name="created_on" type="DATETIME"><constraints nullable="false"/></column>
+    </createTable>
+    <addUniqueConstraint tableName="m_legal_figure_migration_item" columnNames="run_id, group_key"
+                         constraintName="uq_lf_migration_item_group"/>
+    <createIndex tableName="m_legal_figure_migration_item" indexName="idx_lf_migration_item_run">
+      <column name="run_id"/>
+      <column name="category"/>
+      <column name="id"/>
+    </createIndex>
+    <!-- Idempotency ledger: a legacy row is migrated at most once, whatever the run. -->
+    <createTable tableName="m_legal_figure_migration_source">
+      <column name="source_table" type="VARCHAR(64)"><constraints nullable="false"/></column>
+      <column name="source_row_id" type="BIGINT"><constraints nullable="false"/></column>
+      <column name="figure_id" type="BIGINT"><constraints nullable="false" foreignKeyName="fk_lf_migration_source_figure" references="m_client_legal_figure(id)"/></column>
+      <column name="run_id" type="BIGINT"><constraints nullable="false" foreignKeyName="fk_lf_migration_source_run" references="m_legal_figure_migration_run(id)"/></column>
+      <column name="migrated_on" type="DATETIME"><constraints nullable="false"/></column>
+    </createTable>
+    <addPrimaryKey tableName="m_legal_figure_migration_source" columnNames="source_table, source_row_id"
+                   constraintName="pk_lf_migration_source"/>
+    <createIndex tableName="m_legal_figure_migration_source" indexName="idx_lf_migration_source_figure">
+      <column name="figure_id"/>
+    </createIndex>
+  </changeSet>
+
+  <changeSet author="fineract" id="ss-117-legal-figure-integration-permissions">
+    <sql>
+      INSERT INTO m_permission (grouping, code, entity_name, action_name, can_maker_checker)
+      SELECT 'portfolio', 'NOTIFY_LEGALFIGUREDOCUMENT', 'LEGALFIGUREDOCUMENT', 'NOTIFY', false
+      WHERE NOT EXISTS (SELECT 1 FROM m_permission WHERE code = 'NOTIFY_LEGALFIGUREDOCUMENT')
+      UNION ALL
+      SELECT 'portfolio', 'EXECUTE_LEGALFIGUREMIGRATION', 'LEGALFIGUREMIGRATION', 'EXECUTE', false
+      WHERE NOT EXISTS (SELECT 1 FROM m_permission WHERE code = 'EXECUTE_LEGALFIGUREMIGRATION')
+      UNION ALL
+      SELECT 'portfolio', 'READ_LEGALFIGUREMIGRATION', 'LEGALFIGUREMIGRATION', 'READ', false
+      WHERE NOT EXISTS (SELECT 1 FROM m_permission WHERE code = 'READ_LEGALFIGUREMIGRATION');
+    </sql>
+  </changeSet>
+
+  <!-- Nightly at 01:30, inactive until an operator activates it per tenant. -->
+  <changeSet author="fineract" id="ss-117-legal-figure-document-job">
+    <preConditions onFail="MARK_RAN">
+      <sqlCheck expectedResult="0">SELECT COUNT(*) FROM job WHERE short_name = 'LF_DOCS'</sqlCheck>
+    </preConditions>
+    <insert tableName="job">
+      <column name="name" value="Legal figure document monitoring"/>
+      <column name="display_name" value="Legal figure document monitoring"/>
+      <column name="short_name" value="LF_DOCS"/>
+      <column name="cron_expression" value="0 30 1 * * ?"/>
+      <column name="node_id" valueNumeric="1"/>
+      <column name="create_time" valueComputed="CURRENT_TIMESTAMP"/>
+      <column name="is_active" valueBoolean="false"/>
+      <column name="currently_running" valueBoolean="false"/>
+      <column name="updates_allowed" valueBoolean="true"/>
+      <column name="is_misfired" valueBoolean="false"/>
+      <column name="is_mismatched_job" valueBoolean="true"/>
+    </insert>
+  </changeSet>
+
+  <!-- Fineract validates at startup that every business event class has a configuration row. -->
+  <changeSet author="fineract" id="ss-117-legal-figure-event-configuration">
+    <sql>
+      INSERT INTO m_external_event_configuration (type, enabled)
+      SELECT 'LegalFigureCreatedBusinessEvent', false
+      WHERE NOT EXISTS (SELECT 1 FROM m_external_event_configuration WHERE type = 'LegalFigureCreatedBusinessEvent')
+      UNION ALL
+      SELECT 'LegalFigureUpdatedBusinessEvent', false
+      WHERE NOT EXISTS (SELECT 1 FROM m_external_event_configuration WHERE type = 'LegalFigureUpdatedBusinessEvent')
+      UNION ALL
+      SELECT 'LegalFigureRemovedBusinessEvent', false
+      WHERE NOT EXISTS (SELECT 1 FROM m_external_event_configuration WHERE type = 'LegalFigureRemovedBusinessEvent');
+    </sql>
+  </changeSet>
 </databaseChangeLog>

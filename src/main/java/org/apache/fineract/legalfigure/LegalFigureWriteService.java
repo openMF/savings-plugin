@@ -12,7 +12,6 @@ import static org.apache.fineract.legalfigure.LegalFigureErrors.invalid;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
-import java.math.BigDecimal;
 import java.sql.Timestamp;
 import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
@@ -28,7 +27,11 @@ import lombok.RequiredArgsConstructor;
 import org.apache.fineract.infrastructure.core.data.CommandProcessingResult;
 import org.apache.fineract.infrastructure.core.data.CommandProcessingResultBuilder;
 import org.apache.fineract.infrastructure.core.service.DateUtils;
+import org.apache.fineract.infrastructure.event.business.service.BusinessEventNotifierService;
 import org.apache.fineract.infrastructure.security.service.PlatformSecurityContext;
+import org.apache.fineract.legalfigure.LegalFigureBusinessEvents.LegalFigureCreatedBusinessEvent;
+import org.apache.fineract.legalfigure.LegalFigureBusinessEvents.LegalFigureRemovedBusinessEvent;
+import org.apache.fineract.legalfigure.LegalFigureBusinessEvents.LegalFigureUpdatedBusinessEvent;
 import org.apache.fineract.useradministration.domain.AppUser;
 import org.springframework.dao.DataAccessException;
 import org.springframework.dao.RecoverableDataAccessException;
@@ -45,6 +48,7 @@ class LegalFigureWriteService {
   private final LegalFigureCatalogs catalogs;
   private final LegalFigureAccess access;
   private final PlatformSecurityContext security;
+  private final BusinessEventNotifierService events;
 
   enum Operation {
     CREATE,
@@ -59,7 +63,7 @@ class LegalFigureWriteService {
     try {
       var company = access.lockCompany(companyId, user);
       return switch (operation) {
-        case CREATE, UPDATE -> save(company, figureId, input, user);
+        case CREATE, UPDATE -> save(company, figureId, input, user, null);
         case REMOVE -> remove(company, figureId, input, user);
         case CAPITAL -> setCapital(company, input, user);
       };
@@ -71,8 +75,28 @@ class LegalFigureWriteService {
     }
   }
 
+  /**
+   * Creates a figure from legacy records with the same validation, locking, history and event as
+   * the create command. {@code provenance} is stored in the creation history entry.
+   */
+  CommandProcessingResult migrate(
+      long companyId, LegalFigureInput input, Map<String, Object> provenance) {
+    AppUser user = security.authenticatedUser();
+    try {
+      return save(access.lockCompany(companyId, user), null, input, user, provenance);
+    } catch (TransientDataAccessException | RecoverableDataAccessException ex) {
+      throw ex;
+    } catch (DataAccessException ex) {
+      throw new IllegalStateException("Could not persist the legal figure command.");
+    }
+  }
+
   private CommandProcessingResult save(
-      LegalFigureAccess.Company company, Long figureId, LegalFigureInput input, AppUser user) {
+      LegalFigureAccess.Company company,
+      Long figureId,
+      LegalFigureInput input,
+      AppUser user,
+      Map<String, Object> provenance) {
     long companyId = company.id();
     Long total = company.totalShares();
     var existing = figureId == null ? null : repository.figure(companyId, figureId);
@@ -122,12 +146,24 @@ class LegalFigureWriteService {
               today);
       var changes =
           existing == null ? snapshot("after", details) : changes(existing.details(), details);
-      repository.history(
-          id, existing == null ? Action.CREATED : Action.UPDATED, changes, user.getId(), now);
+      if (provenance != null) {
+        changes.add(LegalFigureHistory.MIGRATION, LegalFigureInput.JSON.toJsonTree(provenance));
+      }
+      long historyId =
+          repository.history(
+              id, existing == null ? Action.CREATED : Action.UPDATED, changes, user.getId(), now);
       figureId = id;
       if (existing != null) {
         version++;
       }
+      var event =
+          LegalFigureBusinessEvents.payload(company.officeId(), companyId, id, historyId, version);
+      // Fineract stores external events when the command transaction commits; a rollback or a
+      // pending maker-checker command never reaches this service, so it publishes nothing.
+      events.notifyPostBusinessEvent(
+          existing == null
+              ? new LegalFigureCreatedBusinessEvent(event)
+              : new LegalFigureUpdatedBusinessEvent(event));
     }
     Map<String, Object> result = new HashMap<>();
     result.put("version", version);
@@ -159,28 +195,24 @@ class LegalFigureWriteService {
     catalogs.validateRemoval(removal);
     Details details = existing.details();
     var roles = details.roles();
-    boolean lastRepresentative =
+    int representatives =
         roles.contains(Role.LEGAL_REPRESENTATIVE)
-            && repository.roleCount(companyId, Role.LEGAL_REPRESENTATIVE) == 1;
-    if (lastRepresentative && !removal.confirmLastRepresentative()) {
+            ? repository.roleCount(companyId, Role.LEGAL_REPRESENTATIVE, true)
+            : 0;
+    var calculated =
+        removalImpact(
+            roles,
+            details.shareholding(),
+            total,
+            repository.roleCount(companyId, Role.BENEFICIAL_OWNER, true),
+            representatives);
+    if (calculated.lastRepresentative() && !removal.confirmLastRepresentative()) {
       throw conflict(
           "last.representative.confirmation.required",
           "Confirm removal of the company's last active legal representative.",
           Map.of("lastRepresentative", true));
     }
-    int ownersBefore = repository.roleCount(companyId, Role.BENEFICIAL_OWNER);
-    long shares = details.shareholding() == null ? 0 : details.shareholding().shares();
-    int ownersAfter = ownersBefore - (roles.contains(Role.BENEFICIAL_OWNER) ? 1 : 0);
-    Map<String, Object> impact =
-        Map.of(
-            "rolesRemoved", roles.stream().map(Role::name).sorted().toList(),
-            "sharesReleased", shares,
-            "releasedOwnershipPercentage",
-                shares == 0 ? BigDecimal.ZERO.setScale(2) : displayPercentage(shares, total),
-            "beneficialOwnersBefore", ownersBefore,
-            "beneficialOwnersAfter", ownersAfter,
-            "lastRepresentative", lastRepresentative,
-            "version", existing.version() + 1);
+    Map<String, Object> impact = calculated.changes(existing.version() + 1);
     Timestamp now = auditTime();
     repository.remove(figureId, removal, user.getId(), now);
     JsonObject history = snapshot("before", details);
@@ -188,7 +220,11 @@ class LegalFigureWriteService {
     history.addProperty("reasonId", removal.reasonId());
     history.addProperty("note", removal.note());
     history.add("impact", LegalFigureInput.JSON.toJsonTree(impact));
-    repository.history(figureId, Action.REMOVED, history, user.getId(), now);
+    long historyId = repository.history(figureId, Action.REMOVED, history, user.getId(), now);
+    events.notifyPostBusinessEvent(
+        new LegalFigureRemovedBusinessEvent(
+            LegalFigureBusinessEvents.payload(
+                company.officeId(), companyId, figureId, historyId, existing.version() + 1)));
     return result(company, figureId, impact);
   }
 
@@ -209,7 +245,7 @@ class LegalFigureWriteService {
             "Company capital cannot be less than already allocated shares.",
             Map.of("assignedShares", assigned));
       }
-      reconcileCapitalCriteria(companyId, previous, newTotal, user);
+      reconcileCapitalCriteria(company, previous, newTotal, user);
       repository.setCapital(companyId, newTotal);
     }
     return result(
@@ -267,7 +303,8 @@ class LegalFigureWriteService {
   }
 
   private void reconcileCapitalCriteria(
-      long companyId, Long oldTotal, long newTotal, AppUser user) {
+      LegalFigureAccess.Company company, Long oldTotal, long newTotal, AppUser user) {
+    long companyId = company.id();
     List<LegalFigureRepository.Ownership> changes = new ArrayList<>();
     for (var holder : repository.beneficialShareholders(companyId)) {
       boolean derived = meetsCapitalThreshold(holder.shares(), newTotal);
@@ -305,7 +342,16 @@ class LegalFigureWriteService {
                 LegalFigureInput.JSON.toJsonTree(oldTotal),
                 LegalFigureInput.JSON.toJsonTree(newTotal)));
         repository.setCapitalCriterion(holder.figureId(), derived, user.getId(), now);
-        repository.history(holder.figureId(), Action.UPDATED, history, user.getId(), now);
+        long historyId =
+            repository.history(holder.figureId(), Action.UPDATED, history, user.getId(), now);
+        events.notifyPostBusinessEvent(
+            new LegalFigureUpdatedBusinessEvent(
+                LegalFigureBusinessEvents.payload(
+                    company.officeId(),
+                    companyId,
+                    holder.figureId(),
+                    historyId,
+                    repository.version(holder.figureId()))));
       }
     }
   }

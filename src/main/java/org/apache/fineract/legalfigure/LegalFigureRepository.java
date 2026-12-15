@@ -263,10 +263,6 @@ class LegalFigureRepository {
         .orElse(null);
   }
 
-  int roleCount(long companyId, Role role) {
-    return roleCount(companyId, role, true);
-  }
-
   /**
    * Counts the company's active figures holding a role. Commands lock the counted rows; read-only
    * previews pass {@code lock = false} and are not guaranteed after concurrent changes.
