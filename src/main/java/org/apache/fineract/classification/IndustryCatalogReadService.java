@@ -91,6 +91,11 @@ public class IndustryCatalogReadService {
     return cache.get(FAMILY, catalog, "children", List.of(key), () -> loadChildren(catalog, key));
   }
 
+  /** Looks up a class in the currently active version. */
+  public IndustryClass classByCode(String code) {
+    return classByCode(activeCatalog(), code);
+  }
+
   public IndustryClass classByCode(Catalog catalog, String code) {
     if (code == null || !code.matches("[0-9]{6}")) {
       throw ClassificationErrors.invalid(
