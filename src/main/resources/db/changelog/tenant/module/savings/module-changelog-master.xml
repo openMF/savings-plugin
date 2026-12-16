@@ -141,7 +141,7 @@
   <include file="parts/116-legal-figure.xml" relativeToChangelogFile="true"/>
   <include file="parts/117-legal-figure-integration.xml" relativeToChangelogFile="true"/>
 
-  <include file="parts/115-office-operational-profile.xml" relativeToChangelogFile="true"/>
-  <include file="parts/116-office-mobile-stop.xml" relativeToChangelogFile="true"/>
-  <include file="parts/117-service-catalog.xml" relativeToChangelogFile="true"/>
+  <include file="parts/118-office-operational-profile.xml" relativeToChangelogFile="true"/>
+  <include file="parts/119-office-mobile-stop.xml" relativeToChangelogFile="true"/>
+  <include file="parts/120-service-catalog.xml" relativeToChangelogFile="true"/>
 </databaseChangeLog>
