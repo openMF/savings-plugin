@@ -409,7 +409,7 @@ class LegalFigureReadService {
         withText(reads.activeCodes("EXECUTIVE_POSITION")),
         withText(reads.activeCodes(LegalFigureHistory.REMOVAL_REASON)),
         Arrays.stream(LegalFigure.PowerStatus.values()).map(Enum::name).toList(),
-        new Capabilities(economicCatalog.getIfAvailable() != null, readsClients),
+        new Capabilities(shareholdingCatalogAvailable(), readsClients),
         new Permissions(
             canCreate,
             canUpdate,
@@ -420,6 +420,11 @@ class LegalFigureReadService {
             "/v1/geo/countries/MX/states",
             "/v1/geo/postal-codes/{postalCode}",
             "/v1/geo/states/{stateId}/municipalities"));
+  }
+
+  private boolean shareholdingCatalogAvailable() {
+    LegalFigureEconomicCatalog catalog = economicCatalog.getIfAvailable();
+    return catalog != null && catalog.isAvailable();
   }
 
   private static List<CodeOption> withText(List<CodeOption> options) {

@@ -1,0 +1,225 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.29.xsd">
+
+  <changeSet id="ss-119-client-economic-activity" author="fineract">
+    <createTable tableName="m_client_economic_activity">
+      <column name="client_id" type="BIGINT"><constraints primaryKey="true" nullable="false" foreignKeyName="fk_ea_client" references="m_client(id)"/></column>
+      <column name="occupation_id" type="BIGINT"><constraints nullable="false" foreignKeyName="fk_ea_occupation" references="m_occupation(id)"/></column>
+      <column name="industry_class_id" type="BIGINT"><constraints nullable="false" foreignKeyName="fk_ea_class" references="m_industry_node(id)"/></column>
+      <column name="employer_name" type="VARCHAR(120)"/>
+      <column name="seniority_cv_id" type="INT"><constraints foreignKeyName="fk_ea_seniority" references="m_code_value(id)"/></column>
+      <column name="work_phone" type="VARCHAR(10)"/>
+      <column name="economic_dependents" type="SMALLINT"/>
+      <column name="congruence_ack_by" type="BIGINT"><constraints foreignKeyName="fk_ea_ack_user" references="m_appuser(id)"/></column>
+      <column name="congruence_ack_at" type="DATETIME"/>
+      <column name="congruence_ack_occupation_id" type="BIGINT"><constraints foreignKeyName="fk_ea_ack_occupation" references="m_occupation(id)"/></column>
+      <column name="congruence_ack_class_id" type="BIGINT"><constraints foreignKeyName="fk_ea_ack_class" references="m_industry_node(id)"/></column>
+      <column name="version" type="BIGINT"><constraints nullable="false"/></column>
+      <column name="created_by" type="BIGINT"><constraints nullable="false" foreignKeyName="fk_ea_creation_user" references="m_appuser(id)"/></column>
+      <column name="created_on" type="DATETIME"><constraints nullable="false"/></column>
+      <column name="lastmodified_by" type="BIGINT"><constraints nullable="false" foreignKeyName="fk_ea_modified_user" references="m_appuser(id)"/></column>
+      <column name="lastmodified_on" type="DATETIME"><constraints nullable="false"/></column>
+    </createTable>
+    <sql>
+      ALTER TABLE m_client_economic_activity ADD CONSTRAINT ck_ea_dependents
+        CHECK (economic_dependents BETWEEN 0 AND 20);
+      ALTER TABLE m_client_economic_activity ADD CONSTRAINT ck_ea_ack
+        CHECK ((congruence_ack_by IS NULL AND congruence_ack_at IS NULL
+          AND congruence_ack_occupation_id IS NULL AND congruence_ack_class_id IS NULL)
+          OR (congruence_ack_by IS NOT NULL AND congruence_ack_at IS NOT NULL
+          AND congruence_ack_occupation_id IS NOT NULL AND congruence_ack_class_id IS NOT NULL
+          AND congruence_ack_occupation_id = occupation_id AND congruence_ack_class_id = industry_class_id));
+    </sql>
+    <createIndex tableName="m_client_economic_activity" indexName="idx_ea_occupation_client">
+      <column name="occupation_id"/><column name="client_id"/>
+    </createIndex>
+    <createIndex tableName="m_client_economic_activity" indexName="idx_ea_class_client">
+      <column name="industry_class_id"/><column name="client_id"/>
+    </createIndex>
+
+    <createTable tableName="m_economic_activity_proposed_ack">
+      <column name="client_id" type="BIGINT"><constraints primaryKey="true" nullable="false" foreignKeyName="fk_eapa_client" references="m_client(id)" deleteCascade="true"/></column>
+      <column name="version" type="BIGINT"><constraints nullable="false"/></column>
+      <column name="occupation_id" type="BIGINT"><constraints nullable="false" foreignKeyName="fk_eapa_occupation" references="m_occupation(id)"/></column>
+      <column name="industry_class_id" type="BIGINT"><constraints nullable="false" foreignKeyName="fk_eapa_class" references="m_industry_node(id)"/></column>
+      <column name="ack_by" type="BIGINT"><constraints nullable="false" foreignKeyName="fk_eapa_user" references="m_appuser(id)"/></column>
+      <column name="ack_at" type="DATETIME"><constraints nullable="false"/></column>
+    </createTable>
+    <createTable tableName="m_economic_activity_save">
+      <column name="id" type="BIGINT" autoIncrement="true"><constraints primaryKey="true" nullable="false"/></column>
+      <column name="office_id" type="BIGINT"><constraints nullable="false" foreignKeyName="fk_eas_office" references="m_office(id)"/></column>
+      <column name="industry_class_id" type="BIGINT"><constraints nullable="false" foreignKeyName="fk_eas_class" references="m_industry_node(id)"/></column>
+      <column name="business_date" type="DATE"><constraints nullable="false"/></column>
+    </createTable>
+    <createIndex tableName="m_economic_activity_save" indexName="idx_eas_office_date_class">
+      <column name="office_id"/><column name="business_date"/><column name="industry_class_id"/>
+    </createIndex>
+    <createIndex tableName="m_economic_activity_save" indexName="idx_eas_date_class">
+      <column name="business_date"/><column name="industry_class_id"/>
+    </createIndex>
+  </changeSet>
+
+  <changeSet id="ss-119-client-risk" author="fineract">
+    <createTable tableName="m_client_risk_profile">
+      <column name="client_id" type="BIGINT"><constraints primaryKey="true" nullable="false" foreignKeyName="fk_crp_client" references="m_client(id)"/></column>
+      <column name="activity_risk" type="VARCHAR(6)"><constraints nullable="false"/></column>
+      <column name="occupation_risk" type="VARCHAR(6)"><constraints nullable="false"/></column>
+      <column name="transactional_risk" type="VARCHAR(6)"/>
+      <column name="transactional_status" type="VARCHAR(20)"><constraints nullable="false"/></column>
+      <column name="overall_risk" type="VARCHAR(6)"/>
+      <column name="rule_used" type="VARCHAR(32)"><constraints nullable="false"/></column>
+      <column name="calculated_on" type="DATETIME"><constraints nullable="false"/></column>
+      <column name="calculated_by" type="BIGINT"><constraints foreignKeyName="fk_crp_user" references="m_appuser(id)"/></column>
+      <column name="calculation_source" type="VARCHAR(20)"><constraints nullable="false"/></column>
+    </createTable>
+    <createTable tableName="m_client_risk_profile_history">
+      <column name="id" type="BIGINT" autoIncrement="true"><constraints primaryKey="true" nullable="false"/></column>
+      <column name="client_id" type="BIGINT"><constraints nullable="false" foreignKeyName="fk_crph_client" references="m_client(id)"/></column>
+      <column name="office_id" type="BIGINT"><constraints nullable="false" foreignKeyName="fk_crph_office" references="m_office(id)"/></column>
+      <column name="previous_risk" type="VARCHAR(6)"/>
+      <column name="overall_risk" type="VARCHAR(6)"/>
+      <column name="activity_risk" type="VARCHAR(6)"><constraints nullable="false"/></column>
+      <column name="occupation_risk" type="VARCHAR(6)"><constraints nullable="false"/></column>
+      <column name="transactional_risk" type="VARCHAR(6)"/>
+      <column name="transactional_status" type="VARCHAR(20)"><constraints nullable="false"/></column>
+      <column name="rule_used" type="VARCHAR(32)"><constraints nullable="false"/></column>
+      <column name="calculated_on" type="DATETIME"><constraints nullable="false"/></column>
+      <column name="calculated_by" type="BIGINT"><constraints foreignKeyName="fk_crph_user" references="m_appuser(id)"/></column>
+      <column name="calculation_source" type="VARCHAR(20)"><constraints nullable="false"/></column>
+      <column name="business_date" type="DATE"><constraints nullable="false"/></column>
+      <column name="published_on" type="DATETIME"/>
+    </createTable>
+    <createIndex tableName="m_client_risk_profile_history" indexName="idx_crph_client_id">
+      <column name="client_id"/><column name="id"/>
+    </createIndex>
+    <createIndex tableName="m_client_risk_profile_history" indexName="idx_crph_unpublished">
+      <column name="published_on"/><column name="id"/>
+    </createIndex>
+    <addColumn tableName="m_classification_risk_change">
+      <column name="last_client_id" type="BIGINT" defaultValueNumeric="0"><constraints nullable="false"/></column>
+    </addColumn>
+    <createTable tableName="m_economic_activity_job_lock">
+      <column name="id" type="INTEGER"><constraints primaryKey="true" nullable="false"/></column>
+    </createTable>
+    <insert tableName="m_economic_activity_job_lock"><column name="id" valueNumeric="1"/></insert>
+  </changeSet>
+
+  <changeSet id="ss-119-economic-activity-settings" author="fineract">
+    <sql>
+      INSERT INTO c_configuration (name, enabled) VALUES ('economic-activity-congruence-blocking', false);
+      INSERT INTO c_configuration (name, enabled, string_value) VALUES ('economic-activity-risk-policy', true, 'MAX');
+      INSERT INTO m_code (code_name, is_system_defined) VALUES ('EMPLOYMENT_SENIORITY', true);
+      INSERT INTO m_code_value (code_id, code_value, order_position, is_active, is_mandatory)
+        SELECT id, 'Menos de 1 año', 1, true, false FROM m_code WHERE code_name = 'EMPLOYMENT_SENIORITY'
+        UNION ALL SELECT id, 'De 1 a 10 años', 2, true, false FROM m_code WHERE code_name = 'EMPLOYMENT_SENIORITY'
+        UNION ALL SELECT id, 'Más de 10 años', 3, true, false FROM m_code WHERE code_name = 'EMPLOYMENT_SENIORITY';
+      INSERT INTO m_permission (grouping, code, entity_name, action_name, can_maker_checker) VALUES
+        ('portfolio', 'READ_CLIENTECONOMICACTIVITY', 'CLIENTECONOMICACTIVITY', 'READ', false),
+        ('portfolio', 'UPDATE_CLIENTECONOMICACTIVITY', 'CLIENTECONOMICACTIVITY', 'UPDATE', true),
+        ('portfolio', 'UPDATE_CLIENTECONOMICACTIVITY_CHECKER', 'CLIENTECONOMICACTIVITY', 'UPDATE_CHECKER', false),
+        ('portfolio', 'ACKNOWLEDGE_ECONOMICACTIVITY_CONGRUENCE', 'ECONOMICACTIVITY_CONGRUENCE', 'ACKNOWLEDGE', true),
+        ('portfolio', 'ACKNOWLEDGE_ECONOMICACTIVITY_CONGRUENCE_CHECKER', 'ECONOMICACTIVITY_CONGRUENCE', 'ACKNOWLEDGE_CHECKER', false),
+        ('portfolio', 'NOTIFY_CLIENTRISKHIGH', 'CLIENTRISKHIGH', 'NOTIFY', false);
+      INSERT INTO m_external_event_configuration (type, enabled) VALUES ('ClientRiskLevelChangedBusinessEvent', false);
+    </sql>
+    <createTable tableName="m_economic_activity_profile_source">
+      <column name="legal_form" type="INTEGER"><constraints primaryKey="true" nullable="false"/></column>
+      <column name="risk_table" type="VARCHAR(100)"/>
+      <column name="risk_column" type="VARCHAR(100)"/>
+      <column name="low_value" type="VARCHAR(100)"/>
+      <column name="medium_value" type="VARCHAR(100)"/>
+      <column name="high_value" type="VARCHAR(100)"/>
+      <column name="income_table" type="VARCHAR(100)"/>
+      <column name="income_column" type="VARCHAR(100)"/>
+      <column name="funds_table" type="VARCHAR(100)"/>
+      <column name="funds_column" type="VARCHAR(100)"/>
+    </createTable>
+    <sql>
+      INSERT INTO m_economic_activity_profile_source (legal_form) VALUES (1);
+      INSERT INTO m_economic_activity_profile_source (legal_form, funds_table, funds_column)
+        VALUES (2, 'entity_transactional_profile', 'origin_of_resources');
+    </sql>
+    <insert tableName="job">
+      <column name="name" value="Client economic activity risk rescoring"/>
+      <column name="display_name" value="Client economic activity risk rescoring"/>
+      <column name="short_name" value="EA_RISK"/>
+      <column name="cron_expression" value="0 15 * * * ?"/>
+      <column name="node_id" valueNumeric="1"/>
+      <column name="create_time" valueComputed="CURRENT_TIMESTAMP"/>
+      <column name="is_active" valueBoolean="true"/>
+      <column name="currently_running" valueBoolean="false"/>
+      <column name="updates_allowed" valueBoolean="true"/>
+      <column name="is_misfired" valueBoolean="false"/>
+      <column name="is_mismatched_job" valueBoolean="true"/>
+    </insert>
+  </changeSet>
+  <changeSet id="ss-119-economic-activity-completeness" author="fineract">
+    <createTable tableName="m_client_completeness_requirement">
+      <column name="legal_form" type="INTEGER"><constraints nullable="false" primaryKey="true"/></column>
+      <column name="field_key" type="VARCHAR(120)"><constraints nullable="false" primaryKey="true"/></column>
+      <column name="tab" type="VARCHAR(50)"><constraints nullable="false"/></column>
+      <column name="datatable_name" type="VARCHAR(63)"/>
+      <column name="column_name" type="VARCHAR(63)"/>
+    </createTable>
+    <sql>
+      INSERT INTO m_client_completeness_requirement (legal_form, field_key, tab) VALUES
+        (0, 'economicActivity', 'economicActivity'),
+        (1, 'firstName', 'general'), (1, 'lastName', 'general'), (1, 'birthOrIncorporationDate', 'general'),
+        (2, 'legalName', 'general'), (2, 'birthOrIncorporationDate', 'general');
+    </sql>
+    <createView viewName="v_client_economic_activity_extract">
+      SELECT a.client_id, n.code AS industry_class_code, ic.version AS industry_catalog_version,
+        o.code AS occupation_code, oc.version AS occupation_catalog_version,
+        r.activity_risk, r.occupation_risk, r.transactional_risk, r.overall_risk,
+        r.rule_used, r.calculated_on
+      FROM m_client_economic_activity a
+      JOIN m_industry_node n ON n.id = a.industry_class_id
+      JOIN m_industry_catalog ic ON ic.id = n.catalog_id
+      JOIN m_occupation o ON o.id = a.occupation_id
+      JOIN m_occupation_catalog oc ON oc.id = o.catalog_id
+      LEFT JOIN m_client_risk_profile r ON r.client_id = a.client_id
+    </createView>
+  </changeSet>
+  <changeSet id="ss-119-economic-activity-legacy" author="fineract">
+    <createTable tableName="m_economic_activity_legacy_field">
+      <column name="legal_form" type="INT"><constraints nullable="false" primaryKey="true"/></column>
+      <column name="field_key" type="VARCHAR(30)"><constraints nullable="false" primaryKey="true"/></column>
+      <column name="datatable_name" type="VARCHAR(63)"><constraints nullable="false"/></column>
+      <column name="column_name" type="VARCHAR(63)"><constraints nullable="false"/></column>
+    </createTable>
+    <createIndex tableName="m_economic_activity_legacy_field" indexName="idx_ealf_table">
+      <column name="datatable_name"/><column name="legal_form"/>
+    </createIndex>
+    <createTable tableName="m_economic_activity_legacy_map">
+      <column name="id" type="BIGINT" autoIncrement="true"><constraints nullable="false" primaryKey="true"/></column>
+      <column name="legal_form" type="INT"><constraints nullable="false"/></column>
+      <column name="field_key" type="VARCHAR(30)"><constraints nullable="false"/></column>
+      <column name="legacy_value" type="VARCHAR(150)"><constraints nullable="false"/></column>
+      <column name="occupation_id" type="BIGINT"><constraints foreignKeyName="fk_ealm_job" references="m_occupation(id)"/></column>
+      <column name="industry_class_id" type="BIGINT"><constraints foreignKeyName="fk_ealm_class" references="m_industry_node(id)"/></column>
+      <column name="approved_by" type="BIGINT"><constraints nullable="false" foreignKeyName="fk_ealm_user" references="m_appuser(id)"/></column>
+      <column name="approved_on" type="DATETIME"><constraints nullable="false"/></column>
+    </createTable>
+    <addForeignKeyConstraint baseTableName="m_economic_activity_legacy_map" baseColumnNames="legal_form,field_key"
+                             referencedTableName="m_economic_activity_legacy_field" referencedColumnNames="legal_form,field_key"
+                             constraintName="fk_ealm_field"/>
+    <createIndex tableName="m_economic_activity_legacy_map" indexName="idx_ealm_value">
+      <column name="legal_form"/><column name="field_key"/><column name="legacy_value"/>
+    </createIndex>
+    <sql>
+      ALTER TABLE m_economic_activity_legacy_map ADD CONSTRAINT ck_ealm_target CHECK (
+        (field_key = 'occupation' AND occupation_id IS NOT NULL AND industry_class_id IS NULL)
+        OR (field_key = 'industryClass' AND occupation_id IS NULL AND industry_class_id IS NOT NULL)
+      );
+      INSERT INTO c_configuration (name, enabled) VALUES ('economic-activity-legacy-read-only', false);
+      INSERT INTO m_economic_activity_legacy_field (legal_form, field_key, datatable_name, column_name) VALUES
+        (1, 'occupation', 'client_socioeconomic_information', 'occupation'),
+        (1, 'industryClass', 'client_socioeconomic_information', 'economic_activity'),
+        (1, 'employerName', 'client_socioeconomic_information', 'company_where_you_work'),
+        (1, 'workPhone', 'client_socioeconomic_information', 'work_phone'),
+        (1, 'economicDependents', 'client_socioeconomic_information', 'number_of_economic_dependents');
+    </sql>
+  </changeSet>
+</databaseChangeLog>
