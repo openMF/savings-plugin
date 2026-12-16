@@ -21,6 +21,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import liquibase.integration.spring.SpringLiquibase;
+import org.apache.fineract.classification.ClassificationCatalogFixtures;
 import org.apache.fineract.testing.support.SavingsIntegrationTestBase;
 import org.apache.fineract.testing.support.SavingsTestUtils;
 import org.junit.jupiter.api.BeforeAll;
@@ -43,6 +44,9 @@ class LegalFigureApiHttpIntegrationTest extends SavingsIntegrationTestBase {
   private static final String MAKER = "legal-figure-maker";
   private static final String CHECKER = "legal-figure-checker";
   private static final String OUTSIDE = "legal-figure-outside";
+  // Ids of a synthetic SCIAN class and SINCO occupation imported through the WEB-1571 API.
+  private static long industryClassId;
+  private static long occupationId;
 
   @BeforeAll
   static void seed() throws Exception {
@@ -139,6 +143,9 @@ class LegalFigureApiHttpIntegrationTest extends SavingsIntegrationTestBase {
         INSERT INTO m_geo_settlement (id,city_id,name,settlement_type,postal_code)
           VALUES ('990010010001','99001001','Fixture Settlement','Fixture','99991');
         """);
+    ClassificationCatalogFixtures.importInto(getFineractPort(), TENANT);
+    industryClassId = Long.parseLong(query("SELECT id FROM m_industry_node WHERE code='211112'"));
+    occupationId = Long.parseLong(query("SELECT id FROM m_occupation WHERE code='2271'"));
   }
 
   private static void upgradeClonedBaseline() throws Exception {
@@ -147,6 +154,7 @@ class LegalFigureApiHttpIntegrationTest extends SavingsIntegrationTestBase {
             """
         SELECT md5(string_agg(id || md5sum, ',' ORDER BY filename, author, id))
         FROM databasechangelog WHERE id NOT LIKE 'ss-116-%' AND id NOT LIKE 'ss-117-%'
+          AND id <> 'ss-118-legal-figure-catalog-keys'
         """);
     // The fresh install above has installed BE-01 and BE-02. Recreate the pre-feature state in the
     // isolated clone and exercise upgrading the full current changelog with existing tenant data.
@@ -172,6 +180,7 @@ class LegalFigureApiHttpIntegrationTest extends SavingsIntegrationTestBase {
           AND code_id IN (SELECT id FROM m_code WHERE code_name='Customer Identifier');
         DELETE FROM m_permission WHERE entity_name IN ('LEGALFIGURE','LEGALFIGURECAPITAL');
         DELETE FROM databasechangelog WHERE id LIKE 'ss-116-%';
+        DELETE FROM databasechangelog WHERE id = 'ss-118-legal-figure-catalog-keys';
         """);
     var source =
         new DriverManagerDataSource(
@@ -188,6 +197,7 @@ class LegalFigureApiHttpIntegrationTest extends SavingsIntegrationTestBase {
                 """
         SELECT md5(string_agg(id || md5sum, ',' ORDER BY filename, author, id))
         FROM databasechangelog WHERE id NOT LIKE 'ss-116-%' AND id NOT LIKE 'ss-117-%'
+          AND id <> 'ss-118-legal-figure-catalog-keys'
         """))
         .isEqualTo(historicalChanges);
     assertThat(
@@ -212,6 +222,15 @@ class LegalFigureApiHttpIntegrationTest extends SavingsIntegrationTestBase {
               WHERE type LIKE 'LegalFigure%BusinessEvent' AND enabled=false)
         """))
         .isEqualTo("4");
+    // WEB-1571 re-adds the shareholding catalog keys to the recreated table.
+    assertThat(
+            query(
+                """
+        SELECT count(*) FROM information_schema.table_constraints
+        WHERE table_name = 'm_legal_figure_shareholding'
+          AND constraint_name IN ('fk_lf_shares_industry_class', 'fk_lf_shares_occupation')
+        """))
+        .isEqualTo("2");
   }
 
   @Test
@@ -304,6 +323,13 @@ class LegalFigureApiHttpIntegrationTest extends SavingsIntegrationTestBase {
     JsonObject invalidCatalog = share(5, LegalFigureInputTest.NATURAL_RFC, false);
     invalidCatalog.getAsJsonObject("shareholding").addProperty("occupationId", 999);
     assertError(post("mifos", OWNERSHIP_COMPANY, invalidCatalog), 400, "catalog.invalid");
+    JsonObject notAClass = share(5, LegalFigureInputTest.NATURAL_RFC, false);
+    notAClass
+        .getAsJsonObject("shareholding")
+        .addProperty(
+            "industryClassId",
+            Long.parseLong(query("SELECT id FROM m_industry_node WHERE code='2111'")));
+    assertError(post("mifos", OWNERSHIP_COMPANY, notAClass), 400, "catalog.invalid");
 
     JsonObject owner = share(40, LegalFigureInputTest.NATURAL_RFC, true);
     long ownerId = resourceId(post("mifos", OWNERSHIP_COMPANY, owner));
@@ -521,8 +547,8 @@ class LegalFigureApiHttpIntegrationTest extends SavingsIntegrationTestBase {
         natural(beneficial ? Set.of(SHAREHOLDER, BENEFICIAL_OWNER) : Set.of(SHAREHOLDER), rfc);
     var block = body.getAsJsonObject("shareholding");
     block.addProperty("shares", shares);
-    block.addProperty("industryClassId", 157201);
-    block.addProperty("occupationId", 157202);
+    block.addProperty("industryClassId", industryClassId);
+    block.addProperty("occupationId", occupationId);
     return body;
   }
 

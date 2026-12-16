@@ -336,8 +336,9 @@ public final class LegalFigureViews {
   public record Capabilities(
       @Schema(
               description =
-                  "False until the SCIAN and SINCO catalogs (WEB-1571) are installed; shareholder"
-                      + " writes are refused meanwhile.")
+                  "True when the tenant has an active SCIAN version with active classes and an"
+                      + " active SINCO version with active occupations (WEB-1571). Shareholder"
+                      + " writes are refused with shareholding.catalog.unavailable otherwise.")
           boolean shareholdingCatalogAvailable,
       boolean clientSearch) {}
 

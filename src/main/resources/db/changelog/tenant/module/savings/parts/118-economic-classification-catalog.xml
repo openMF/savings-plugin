@@ -202,4 +202,23 @@
       WHERE NOT EXISTS (SELECT 1 FROM m_permission WHERE code = 'UPDATE_OCCUPATION_INDUSTRY_RULE_CHECKER');
     </sql>
   </changeSet>
+
+  <!-- WEB-1572 kept shareholding catalog references unconstrained until these tables existed.
+       Shareholder writes were refused while no catalog was installed, so no row can reference a
+       missing entry. If one does, the upgrade stops rather than drop or guess the reference. -->
+  <changeSet author="fineract" id="ss-118-legal-figure-catalog-keys">
+    <preConditions onFail="HALT" onFailMessage="m_legal_figure_shareholding references SCIAN or SINCO entries that do not exist. Correct those rows before upgrading.">
+      <sqlCheck expectedResult="0">
+        SELECT COUNT(*) FROM m_legal_figure_shareholding s
+        WHERE NOT EXISTS (SELECT 1 FROM m_industry_node n WHERE n.id = s.industry_class_id)
+          OR (s.occupation_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM m_occupation o WHERE o.id = s.occupation_id))
+      </sqlCheck>
+    </preConditions>
+    <addForeignKeyConstraint baseTableName="m_legal_figure_shareholding" baseColumnNames="industry_class_id"
+                             constraintName="fk_lf_shares_industry_class"
+                             referencedTableName="m_industry_node" referencedColumnNames="id"/>
+    <addForeignKeyConstraint baseTableName="m_legal_figure_shareholding" baseColumnNames="occupation_id"
+                             constraintName="fk_lf_shares_occupation"
+                             referencedTableName="m_occupation" referencedColumnNames="id"/>
+  </changeSet>
 </databaseChangeLog>

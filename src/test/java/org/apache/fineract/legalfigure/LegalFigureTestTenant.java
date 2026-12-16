@@ -15,15 +15,19 @@ import org.apache.fineract.infrastructure.core.service.tenant.TenantDetailsServi
 import org.apache.fineract.infrastructure.security.service.PlatformSecurityContext;
 import org.springframework.stereotype.Component;
 
-/** Synthetic catalog used exclusively by the pinned HTTP integration-test runtime. */
+/**
+ * Registers the pools of fixture tenants that WEB-1571 and WEB-1572 HTTP integration tests add
+ * after startup. Loaded only by the pinned integration-test runtime. Shareholding catalog lookups
+ * use the production WEB-1571 adapter against catalogs the tests import.
+ */
 @Component
 @Path("/v1/legal-figure-test-tenant")
-public class LegalFigureTestCatalog implements LegalFigureEconomicCatalog {
+public class LegalFigureTestTenant {
   private final TenantDetailsService tenants;
   private final DataSource routingDataSource;
   private final PlatformSecurityContext security;
 
-  LegalFigureTestCatalog(
+  LegalFigureTestTenant(
       TenantDetailsService tenants,
       DataSource routingDataSource,
       PlatformSecurityContext security) {
@@ -35,8 +39,9 @@ public class LegalFigureTestCatalog implements LegalFigureEconomicCatalog {
   @GET
   public void initializeTestTenant(@QueryParam("tenant") String tenant) throws SQLException {
     security.authenticatedUser().validateHasPermissionTo("ALL_FUNCTIONS");
-    if (tenant == null || !tenant.startsWith("web1572")) {
-      throw new IllegalArgumentException("Only legal figure fixture tenants can be initialized.");
+    if (tenant == null || !(tenant.startsWith("web1571") || tenant.startsWith("web1572"))) {
+      throw new IllegalArgumentException(
+          "Only WEB-1571 and WEB-1572 fixture tenants can be initialized.");
     }
     var previous = ThreadLocalContextUtil.getTenant();
     try {
@@ -48,15 +53,5 @@ public class LegalFigureTestCatalog implements LegalFigureEconomicCatalog {
     } finally {
       ThreadLocalContextUtil.setTenant(previous);
     }
-  }
-
-  @Override
-  public boolean isActiveScianClass(long id) {
-    return id == 157201;
-  }
-
-  @Override
-  public boolean isActiveSincoOccupation(long id) {
-    return id == 157202;
   }
 }
