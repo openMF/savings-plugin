@@ -47,6 +47,7 @@ class EnrollmentStatusReadPlatformServiceImplTest {
 
   private NamedParameterJdbcTemplate jdbcTemplate;
   private AppUser user;
+  private EnrollmentDashboardService dashboard;
   private EnrollmentStatusReadPlatformServiceImpl service;
 
   @BeforeEach
@@ -54,6 +55,7 @@ class EnrollmentStatusReadPlatformServiceImplTest {
     jdbcTemplate = mock(NamedParameterJdbcTemplate.class);
     final PlatformSecurityContext context = mock(PlatformSecurityContext.class);
     user = mock(AppUser.class);
+    dashboard = mock(EnrollmentDashboardService.class);
     final Office office = mock(Office.class);
     final DatabaseSpecificSQLGenerator sqlGenerator = mock(DatabaseSpecificSQLGenerator.class);
     when(context.authenticatedUser()).thenReturn(user);
@@ -65,7 +67,7 @@ class EnrollmentStatusReadPlatformServiceImplTest {
                 "LIMIT " + invocation.getArgument(0) + " OFFSET " + invocation.getArgument(1));
     service =
         new EnrollmentStatusReadPlatformServiceImpl(
-            jdbcTemplate, context, sqlGenerator, new EnrollmentCasesValidator());
+            jdbcTemplate, context, sqlGenerator, new EnrollmentCasesValidator(), dashboard);
   }
 
   @Test
@@ -86,6 +88,7 @@ class EnrollmentStatusReadPlatformServiceImplTest {
     assertTrue(sql.getValue().contains("transfer_o.hierarchy LIKE :officeHierarchy"));
     assertEquals(".1.%", parameters.getValue().get("officeHierarchy"));
     verify(jdbcTemplate, never()).query(any(String.class), anyMap(), any(RowMapper.class));
+    verify(dashboard, never()).retrieve(any());
   }
 
   @Test
@@ -123,6 +126,7 @@ class EnrollmentStatusReadPlatformServiceImplTest {
         () -> service.retrieveEnrollmentCases(new EnrollmentCasesRequest()));
 
     verify(jdbcTemplate, never()).queryForObject(any(String.class), anyMap(), eq(Long.class));
+    verify(dashboard, never()).retrieve(any());
   }
 
   @Test
@@ -134,6 +138,7 @@ class EnrollmentStatusReadPlatformServiceImplTest {
         () -> service.retrieveEnrollmentCases(new EnrollmentCasesRequest()));
 
     verify(jdbcTemplate, never()).queryForObject(any(String.class), anyMap(), eq(Long.class));
+    verify(dashboard, never()).retrieve(any());
   }
 
   @Test

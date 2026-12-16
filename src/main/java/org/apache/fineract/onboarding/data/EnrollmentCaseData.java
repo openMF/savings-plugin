@@ -6,6 +6,7 @@
  */
 package org.apache.fineract.onboarding.data;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import java.util.List;
 
 public record EnrollmentCaseData(
@@ -14,4 +15,28 @@ public record EnrollmentCaseData(
     Long officeId,
     String clientLifecycleStatus,
     List<EnrollmentStageData> enrollmentStages,
-    KycEvidenceData kycEvidence) {}
+    KycEvidenceData kycEvidence,
+    @JsonInclude(JsonInclude.Include.NON_NULL) EnrollmentDashboardData enrollmentDashboard) {
+
+  public EnrollmentCaseData(
+      Long clientId,
+      String clientName,
+      Long officeId,
+      String clientLifecycleStatus,
+      List<EnrollmentStageData> enrollmentStages,
+      KycEvidenceData kycEvidence) {
+    this(
+        clientId, clientName, officeId, clientLifecycleStatus, enrollmentStages, kycEvidence, null);
+  }
+
+  public EnrollmentCaseData withEnrollmentDashboard(EnrollmentDashboardData dashboard) {
+    return new EnrollmentCaseData(
+        clientId,
+        clientName,
+        officeId,
+        clientLifecycleStatus,
+        enrollmentStages,
+        kycEvidence,
+        dashboard);
+  }
+}
