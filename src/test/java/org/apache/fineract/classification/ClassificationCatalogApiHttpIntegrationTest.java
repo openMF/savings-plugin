@@ -565,7 +565,7 @@ class ClassificationCatalogApiHttpIntegrationTest extends SavingsIntegrationTest
         .statusCode(200);
   }
 
-  private static RequestSpecification request(String user, String tenant) {
+  static RequestSpecification request(String user, String tenant) {
     return given()
         .relaxedHTTPSValidation()
         .baseUri("https://localhost")
@@ -587,7 +587,7 @@ class ClassificationCatalogApiHttpIntegrationTest extends SavingsIntegrationTest
         .body("errors[0].userMessageGlobalisationCode", equalTo(code));
   }
 
-  private static void cloneDefaultTenant(String tenant) {
+  static void cloneDefaultTenant(String tenant) {
     String database = "fineract_" + tenant;
     postgresCommand("createdb", "-U", "postgres", database);
     postgresCommand(
@@ -627,12 +627,25 @@ class ClassificationCatalogApiHttpIntegrationTest extends SavingsIntegrationTest
     String history =
         """
         SELECT md5(string_agg(id || md5sum, ',' ORDER BY filename, author, id))
-        FROM databasechangelog WHERE id NOT LIKE 'ss-118-%'
+        FROM databasechangelog WHERE id NOT LIKE 'ss-118-%' AND id NOT LIKE 'ss-119-%'
         """;
     String before = psql(database, history);
     psql(
         database,
         """
+        DROP VIEW v_client_economic_activity_extract;
+        DROP TABLE m_economic_activity_proposed_ack, m_economic_activity_save, m_client_risk_profile_history,
+          m_client_risk_profile, m_client_economic_activity, m_economic_activity_job_lock,
+          m_economic_activity_profile_source, m_client_completeness_requirement,
+          m_economic_activity_legacy_map, m_economic_activity_legacy_field;
+        DELETE FROM m_permission WHERE entity_name IN ('CLIENTECONOMICACTIVITY', 'ECONOMICACTIVITY_CONGRUENCE', 'CLIENTRISKHIGH');
+        DELETE FROM c_configuration WHERE name IN ('economic-activity-congruence-blocking',
+          'economic-activity-risk-policy', 'economic-activity-legacy-read-only');
+        DELETE FROM m_code_value WHERE code_id IN (SELECT id FROM m_code WHERE code_name = 'EMPLOYMENT_SENIORITY');
+        DELETE FROM m_code WHERE code_name = 'EMPLOYMENT_SENIORITY';
+        DELETE FROM m_external_event_configuration WHERE type = 'ClientRiskLevelChangedBusinessEvent';
+        DELETE FROM job_run_history WHERE job_id IN (SELECT id FROM job WHERE short_name = 'EA_RISK');
+        DELETE FROM job WHERE short_name = 'EA_RISK';
         ALTER TABLE m_legal_figure_shareholding DROP CONSTRAINT fk_lf_shares_industry_class,
           DROP CONSTRAINT fk_lf_shares_occupation;
         DROP TABLE m_classification_risk_change, m_classification_import, m_occupation_industry_rule,
@@ -640,7 +653,7 @@ class ClassificationCatalogApiHttpIntegrationTest extends SavingsIntegrationTest
           m_classification_catalog_lock;
         DELETE FROM m_permission WHERE entity_name IN ('CLASSIFICATION_CATALOG',
           'INDUSTRY_CLASS_RISK', 'OCCUPATION_RISK', 'OCCUPATION_INDUSTRY_RULE');
-        DELETE FROM databasechangelog WHERE id LIKE 'ss-118-%';
+        DELETE FROM databasechangelog WHERE id LIKE 'ss-118-%' OR id LIKE 'ss-119-%';
         """);
     var liquibase = new SpringLiquibase();
     liquibase.setDataSource(
@@ -676,19 +689,19 @@ class ClassificationCatalogApiHttpIntegrationTest extends SavingsIntegrationTest
         .isEqualTo("8");
   }
 
-  private static void sql(String tenant, String sql) {
-    psql("fineract_" + tenant, "BEGIN; " + sql + "\n COMMIT;");
+  static void sql(String tenant, String sql) {
+    psql("fineract_" + tenant, "BEGIN; " + sql + ";\n COMMIT;");
   }
 
-  private static String scalar(String tenant, String sql) {
+  static String scalar(String tenant, String sql) {
     return psql("fineract_" + tenant, sql);
   }
 
-  private static long id(String tenant, String sql) {
+  static long id(String tenant, String sql) {
     return Long.parseLong(scalar(tenant, sql));
   }
 
-  private static String psql(String database, String sql) {
+  static String psql(String database, String sql) {
     return postgresCommand(
             "psql",
             "-U",
