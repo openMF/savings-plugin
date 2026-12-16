@@ -46,6 +46,7 @@ public class EnrollmentStatusReadPlatformServiceImpl
   private final PlatformSecurityContext context;
   private final DatabaseSpecificSQLGenerator sqlGenerator;
   private final EnrollmentCasesValidator validator;
+  private final EnrollmentDashboardService dashboardService;
 
   @Override
   public Page<EnrollmentCaseData> retrieveEnrollmentCases(final EnrollmentCasesRequest request) {
@@ -77,7 +78,14 @@ public class EnrollmentStatusReadPlatformServiceImpl
             + sqlGenerator.limit(criteria.limit(), criteria.offset());
     final List<EnrollmentCaseData> pageItems =
         namedParameterJdbcTemplate.query(sql, parameters, new EnrollmentCaseRowMapper());
-    return new Page<>(pageItems, Math.toIntExact(count));
+    if (criteria.clientId() == null) {
+      return new Page<>(pageItems, Math.toIntExact(count));
+    }
+    return new Page<>(
+        pageItems.stream()
+            .map(client -> client.withEnrollmentDashboard(dashboardService.retrieve(client)))
+            .toList(),
+        Math.toIntExact(count));
   }
 
   private String buildFromAndWhere(final EnrollmentCasesCriteria criteria) {
