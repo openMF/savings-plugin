@@ -7,11 +7,14 @@
 package org.apache.fineract.onboarding.api;
 
 import static io.restassured.RestAssured.given;
+import static org.hamcrest.Matchers.contains;
+import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.everyItem;
 import static org.hamcrest.Matchers.hasItems;
 import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.notNullValue;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import io.restassured.http.ContentType;
 import org.apache.fineract.testing.support.SavingsIntegrationTestBase;
@@ -23,6 +26,7 @@ class OnboardingCasesApiHttpIntegrationTest extends SavingsIntegrationTestBase {
 
   private static final String ONBOARDING_CASES_PATH =
       SavingsTestUtils.CONTEXT_PATH + "/api/v2/onboarding/cases";
+  private static final String SECOND_TENANT = "web1667";
   private static final long OFFICE_ID = 9_105_600L;
   private static final long VISIBLE_CLIENT_ID = 9_105_601L;
   private static final long ACTIVE_CLIENT_ID = 9_105_602L;
@@ -71,6 +75,7 @@ class OnboardingCasesApiHttpIntegrationTest extends SavingsIntegrationTestBase {
           CURRENT_TIMESTAMP, 1, CURRENT_TIMESTAMP, 1
         )
         ON CONFLICT (id) DO NOTHING;
+        UPDATE m_client SET date_of_birth = DATE '1987-07-13' WHERE id = 9105601;
 
         INSERT INTO m_client_kyc_verification (
           id, client_id, session_id, workflow_id, workflow_version, webhook_type, kyc_status,
@@ -219,6 +224,113 @@ class OnboardingCasesApiHttpIntegrationTest extends SavingsIntegrationTestBase {
   }
 
   @Test
+  void unavailableDashboardReturnsFourUnknownStagesWithoutSensitiveDetails() {
+    given(SavingsTestUtils.requestSpecWithAuth(getFineractPort(), "mifos", "password"))
+        .queryParam("view", "enrollment")
+        .queryParam("clientId", VISIBLE_CLIENT_ID)
+        .get(ONBOARDING_CASES_PATH)
+        .then()
+        .statusCode(200)
+        .body("pageItems[0].enrollmentDashboard.sourceStatus", equalTo("UNAVAILABLE"))
+        .body("pageItems[0].enrollmentDashboard.status", equalTo("UNKNOWN"))
+        .body(
+            "pageItems[0].enrollmentDashboard.stages.name",
+            contains("COMMERCIAL_REGISTRATION", "BIOMETRICS_KYC", "COMPLIANCE", "ACTIVATION"))
+        .body("pageItems[0].enrollmentDashboard.stages.enteredAt", everyItem(equalTo(null)))
+        .body("pageItems[0].enrollmentDashboard.stages.lastActionAt", everyItem(equalTo(null)))
+        .body(
+            "pageItems[0].enrollmentDashboard.stages.aging.trafficLight",
+            everyItem(equalTo("UNKNOWN")))
+        .body("pageItems[0].enrollmentDashboard.humanDecisions", equalTo(null))
+        .body(not(containsString("1987-07-13")))
+        .body(not(containsString("\"dateOfBirth\"")))
+        .body(not(containsString("\"curp\"")))
+        .body(not(containsString("\"rfc\"")))
+        .body(not(containsString("\"documents\"")))
+        .body(not(containsString("\"bankStatements\"")))
+        .body(not(containsString("\"idHash\"")))
+        .body(not(containsString("\"applicationId\"")));
+  }
+
+  @Test
+  void matchingClientIdsAreIsolatedAcrossTenantDatabases() throws Exception {
+    postgresCommand("createdb", "-U", "postgres", "fineract_web1667");
+    postgresCommand(
+        "sh",
+        "-ec",
+        "pg_dump -U postgres -d fineract_default | psql -U postgres -v ON_ERROR_STOP=1 -q -d"
+            + " fineract_web1667");
+    postgresCommand(
+        "psql",
+        "-U",
+        "postgres",
+        "-v",
+        "ON_ERROR_STOP=1",
+        "-d",
+        "fineract_tenants",
+        "-c",
+        """
+        WITH source AS (
+          SELECT c.* FROM tenant_server_connections c JOIN tenants t ON t.oltp_id = c.id
+          WHERE t.identifier = 'default'
+        ), connection AS (
+          INSERT INTO tenant_server_connections (schema_server, schema_name, schema_server_port,
+            schema_username, schema_password, schema_connection_parameters, master_password_hash,
+            pool_initial_size, pool_min_idle, pool_max_active, auto_update)
+          SELECT schema_server, 'fineract_web1667', schema_server_port, schema_username,
+            schema_password, schema_connection_parameters, master_password_hash, 1, 1, 8,
+            auto_update FROM source RETURNING id
+        )
+        INSERT INTO tenants (identifier, name, timezone_id, oltp_id, report_id)
+          SELECT 'web1667', 'Enrollment test tenant', 'UTC', id, id FROM connection
+        """);
+    postgresCommand(
+        "psql",
+        "-U",
+        "postgres",
+        "-v",
+        "ON_ERROR_STOP=1",
+        "-d",
+        "fineract_web1667",
+        "-c",
+        """
+        UPDATE m_client SET display_name = 'Other Tenant Client', status_enum = 300,
+          activation_date = DATE '2026-09-06', activatedon_userid = 1 WHERE id = 9105601;
+        """);
+    SavingsTestUtils.requestSpecWithAuth(getFineractPort(), "mifos", "password")
+        .queryParam("tenant", SECOND_TENANT)
+        .get(SavingsTestUtils.CONTEXT_PATH + "/api/v1/legal-figure-test-tenant")
+        .then()
+        .statusCode(204);
+
+    SavingsTestUtils.requestSpecWithAuth(getFineractPort(), "mifos", "password")
+        .queryParam("clientId", VISIBLE_CLIENT_ID)
+        .get(ONBOARDING_CASES_PATH)
+        .then()
+        .statusCode(200)
+        .body("pageItems[0].clientName", equalTo("Visible Pending"))
+        .body("pageItems[0].enrollmentDashboard.mifosClientActive", equalTo(false));
+    given()
+        .relaxedHTTPSValidation()
+        .baseUri("https://localhost")
+        .port(getFineractPort())
+        .header("Authorization", SavingsTestUtils.basicAuthHeader("mifos", "password"))
+        .header("Fineract-Platform-TenantId", SECOND_TENANT)
+        .queryParam("clientId", VISIBLE_CLIENT_ID)
+        .get(ONBOARDING_CASES_PATH)
+        .then()
+        .statusCode(200)
+        .body("pageItems[0].clientName", equalTo("Other Tenant Client"))
+        .body("pageItems[0].enrollmentDashboard.mifosClientActive", equalTo(true))
+        .body("pageItems[0].enrollmentDashboard.status", equalTo("UNKNOWN"));
+  }
+
+  private static void postgresCommand(String... command) throws Exception {
+    var result = postgres.execInContainer(command);
+    assertEquals(0, result.getExitCode(), result.getStderr());
+  }
+
+  @Test
   void clientIdFilteringCanReturnEmptyResult() {
     given(SavingsTestUtils.requestSpecWithAuth(getFineractPort(), "mifos", "password"))
         .queryParam("clientId", 9_105_699L)
@@ -240,7 +352,16 @@ class OnboardingCasesApiHttpIntegrationTest extends SavingsIntegrationTestBase {
         .statusCode(200)
         .contentType(ContentType.JSON)
         .body("pageItems.clientId", hasItems((int) VISIBLE_CLIENT_ID, (int) ACTIVE_CLIENT_ID))
-        .body("pageItems.clientId", not(hasItems((int) HIDDEN_CLIENT_ID)));
+        .body("pageItems.clientId", not(hasItems((int) HIDDEN_CLIENT_ID)))
+        .body(not(containsString("\"enrollmentDashboard\"")));
+
+    given(SavingsTestUtils.requestSpecWithAuth(getFineractPort(), SCOPED_USERNAME, "password"))
+        .queryParam("clientId", HIDDEN_CLIENT_ID)
+        .get(ONBOARDING_CASES_PATH)
+        .then()
+        .statusCode(200)
+        .body("totalFilteredRecords", equalTo(0))
+        .body("pageItems.size()", equalTo(0));
   }
 
   @Test
@@ -248,6 +369,15 @@ class OnboardingCasesApiHttpIntegrationTest extends SavingsIntegrationTestBase {
     given(
             SavingsTestUtils.requestSpecWithAuth(
                 getFineractPort(), NO_ENROLLMENT_PERMISSION_USERNAME, "password"))
+        .when()
+        .get(ONBOARDING_CASES_PATH)
+        .then()
+        .statusCode(403);
+
+    given(
+            SavingsTestUtils.requestSpecWithAuth(
+                getFineractPort(), NO_ENROLLMENT_PERMISSION_USERNAME, "password"))
+        .queryParam("clientId", VISIBLE_CLIENT_ID)
         .when()
         .get(ONBOARDING_CASES_PATH)
         .then()
@@ -294,6 +424,8 @@ class OnboardingCasesApiHttpIntegrationTest extends SavingsIntegrationTestBase {
         .statusCode(200)
         .body(ACTIVATION_STAGE + ".status", equalTo("COMPLETED"))
         .body(ACTIVATION_STAGE + ".completedAt", equalTo("2026-09-06"))
-        .body(ACTIVATION_STAGE + ".source", notNullValue());
+        .body(ACTIVATION_STAGE + ".source", notNullValue())
+        .body("pageItems[0].enrollmentDashboard.mifosClientActive", equalTo(true))
+        .body("pageItems[0].enrollmentDashboard.status", equalTo("UNKNOWN"));
   }
 }

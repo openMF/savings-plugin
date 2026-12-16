@@ -16,9 +16,9 @@ import org.apache.fineract.infrastructure.security.service.PlatformSecurityConte
 import org.springframework.stereotype.Component;
 
 /**
- * Registers the pools of fixture tenants that WEB-1571 and WEB-1572 HTTP integration tests add
- * after startup. Loaded only by the pinned integration-test runtime. Shareholding catalog lookups
- * use the production WEB-1571 adapter against catalogs the tests import.
+ * Registers the pools of fixture tenants that HTTP integration tests add after startup. Loaded only
+ * by the pinned integration-test runtime. Shareholding catalog lookups use the production WEB-1571
+ * adapter against catalogs the tests import.
  */
 @Component
 @Path("/v1/legal-figure-test-tenant")
@@ -39,9 +39,12 @@ public class LegalFigureTestTenant {
   @GET
   public void initializeTestTenant(@QueryParam("tenant") String tenant) throws SQLException {
     security.authenticatedUser().validateHasPermissionTo("ALL_FUNCTIONS");
-    if (tenant == null || !(tenant.startsWith("web1571") || tenant.startsWith("web1572"))) {
+    if (tenant == null
+        || !(tenant.startsWith("web1571")
+            || tenant.startsWith("web1572")
+            || tenant.equals("web1667"))) {
       throw new IllegalArgumentException(
-          "Only WEB-1571 and WEB-1572 fixture tenants can be initialized.");
+          "Only registered HTTP integration fixture tenants can be initialized.");
     }
     var previous = ThreadLocalContextUtil.getTenant();
     try {
