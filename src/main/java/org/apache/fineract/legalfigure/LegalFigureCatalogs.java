@@ -71,7 +71,7 @@ class LegalFigureCatalogs {
 
   void validateShareholding(LegalFigure.Shareholding shareholding) {
     LegalFigureEconomicCatalog catalog = economicCatalog.getIfAvailable();
-    if (catalog == null) {
+    if (catalog == null || !catalog.isAvailable()) {
       throw LegalFigureErrors.conflict(
           "shareholding.catalog.unavailable",
           "The authoritative SCIAN and SINCO catalogs are unavailable.");

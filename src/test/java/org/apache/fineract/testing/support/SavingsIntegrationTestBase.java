@@ -122,9 +122,9 @@ public abstract class SavingsIntegrationTestBase {
             .withCopyFileToContainer(
                 MountableFile.forHostPath(
                     Path.of(
-                        "target/test-classes/org/apache/fineract/legalfigure/LegalFigureTestCatalog.class"),
+                        "target/test-classes/org/apache/fineract/legalfigure/LegalFigureTestTenant.class"),
                     0644),
-                "/app/test-fixtures/org/apache/fineract/legalfigure/LegalFigureTestCatalog.class")
+                "/app/test-fixtures/org/apache/fineract/legalfigure/LegalFigureTestTenant.class")
             // Prepend the plugin JAR to the JIB container's classpath.
             .withCreateContainerCmdModifier(
                 cmd -> {

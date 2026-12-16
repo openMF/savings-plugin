@@ -140,5 +140,7 @@
   <include file="parts/115-base-teller-multi-deposit-session.xml" relativeToChangelogFile="true"/>
   <include file="parts/116-legal-figure.xml" relativeToChangelogFile="true"/>
   <include file="parts/117-legal-figure-integration.xml" relativeToChangelogFile="true"/>
+  <include file="parts/118-economic-classification-catalog.xml" relativeToChangelogFile="true"/>
+  <include file="parts/119-client-economic-activity.xml" relativeToChangelogFile="true"/>
 
 </databaseChangeLog>

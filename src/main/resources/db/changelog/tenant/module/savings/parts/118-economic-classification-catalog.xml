@@ -1,0 +1,224 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.3.xsd">
+  <!-- WEB-1571 BE-01: SCIAN economic activity and SINCO occupation catalogs, their risk levels,
+       the occupation major group to sector rules and the risk change log BE-02 rescores from. -->
+
+  <changeSet author="fineract" id="ss-118-classification-catalog-schema">
+    <!-- One row per catalog family. Imports and risk maintenance lock it, so they never
+         interleave, even when the family has no catalog version yet. -->
+    <createTable tableName="m_classification_catalog_lock">
+      <column name="catalog_type" type="VARCHAR(10)"><constraints nullable="false" primaryKey="true"/></column>
+    </createTable>
+    <insert tableName="m_classification_catalog_lock"><column name="catalog_type" value="INDUSTRY"/></insert>
+    <insert tableName="m_classification_catalog_lock"><column name="catalog_type" value="OCCUPATION"/></insert>
+
+    <createTable tableName="m_industry_catalog">
+      <column name="id" type="BIGINT" autoIncrement="true"><constraints nullable="false" primaryKey="true"/></column>
+      <column name="code" type="VARCHAR(20)"><constraints nullable="false"/></column>
+      <column name="version" type="VARCHAR(10)"><constraints nullable="false"/></column>
+      <column name="is_active" type="BOOLEAN" defaultValueBoolean="false"><constraints nullable="false"/></column>
+      <!-- Incremented by every change to the version's nodes or risk levels; read caches key on it. -->
+      <column name="revision" type="BIGINT" defaultValueNumeric="0"><constraints nullable="false"/></column>
+      <column name="created_on" type="DATETIME"><constraints nullable="false"/></column>
+      <column name="updated_on" type="DATETIME"><constraints nullable="false"/></column>
+    </createTable>
+    <addUniqueConstraint tableName="m_industry_catalog" columnNames="code, version" constraintName="uq_industry_catalog_version"/>
+
+    <createTable tableName="m_industry_node">
+      <column name="id" type="BIGINT" autoIncrement="true"><constraints nullable="false" primaryKey="true"/></column>
+      <column name="catalog_id" type="BIGINT"><constraints nullable="false" foreignKeyName="fk_industry_node_catalog" references="m_industry_catalog(id)"/></column>
+      <column name="code" type="VARCHAR(6)"><constraints nullable="false"/></column>
+      <column name="level" type="VARCHAR(9)"><constraints nullable="false"/></column>
+      <column name="parent_id" type="BIGINT"><constraints foreignKeyName="fk_industry_node_parent" references="m_industry_node(id)"/></column>
+      <column name="name" type="VARCHAR(300)"><constraints nullable="false"/></column>
+      <!-- Unaccented, lower-case and single-spaced name, maintained by the importer. -->
+      <column name="name_search" type="VARCHAR(300)"><constraints nullable="false"/></column>
+      <column name="display_code" type="VARCHAR(10)"><constraints nullable="false"/></column>
+      <column name="economic_group" type="VARCHAR(10)"/>
+      <!-- NULL means Compliance has not configured the class; it then counts as LOW. -->
+      <column name="risk_level" type="VARCHAR(6)"/>
+      <column name="is_active" type="BOOLEAN" defaultValueBoolean="true"><constraints nullable="false"/></column>
+    </createTable>
+    <addUniqueConstraint tableName="m_industry_node" columnNames="catalog_id, code" constraintName="uq_industry_node_catalog_code"/>
+    <createIndex tableName="m_industry_node" indexName="idx_industry_node_parent">
+      <column name="parent_id"/>
+      <column name="code"/>
+    </createIndex>
+    <createIndex tableName="m_industry_node" indexName="idx_industry_node_level_code">
+      <column name="catalog_id"/>
+      <column name="level"/>
+      <column name="code"/>
+    </createIndex>
+    <createIndex tableName="m_industry_node" indexName="idx_industry_node_level_name">
+      <column name="catalog_id"/>
+      <column name="level"/>
+      <column name="name_search"/>
+    </createIndex>
+
+    <createTable tableName="m_occupation_catalog">
+      <column name="id" type="BIGINT" autoIncrement="true"><constraints nullable="false" primaryKey="true"/></column>
+      <column name="code" type="VARCHAR(20)"><constraints nullable="false"/></column>
+      <column name="version" type="VARCHAR(10)"><constraints nullable="false"/></column>
+      <column name="is_active" type="BOOLEAN" defaultValueBoolean="false"><constraints nullable="false"/></column>
+      <column name="revision" type="BIGINT" defaultValueNumeric="0"><constraints nullable="false"/></column>
+      <column name="created_on" type="DATETIME"><constraints nullable="false"/></column>
+      <column name="updated_on" type="DATETIME"><constraints nullable="false"/></column>
+    </createTable>
+    <addUniqueConstraint tableName="m_occupation_catalog" columnNames="code, version" constraintName="uq_occupation_catalog_version"/>
+
+    <!-- SINCO unit groups (grupos unitarios), the selectable level. -->
+    <createTable tableName="m_occupation">
+      <column name="id" type="BIGINT" autoIncrement="true"><constraints nullable="false" primaryKey="true"/></column>
+      <column name="catalog_id" type="BIGINT"><constraints nullable="false" foreignKeyName="fk_occupation_catalog" references="m_occupation_catalog(id)"/></column>
+      <column name="code" type="VARCHAR(4)"><constraints nullable="false"/></column>
+      <column name="name" type="VARCHAR(300)"><constraints nullable="false"/></column>
+      <column name="name_search" type="VARCHAR(300)"><constraints nullable="false"/></column>
+      <column name="major_group" type="CHAR(1)"><constraints nullable="false"/></column>
+      <column name="risk_level" type="VARCHAR(6)"/>
+      <column name="is_active" type="BOOLEAN" defaultValueBoolean="true"><constraints nullable="false"/></column>
+    </createTable>
+    <addUniqueConstraint tableName="m_occupation" columnNames="catalog_id, code" constraintName="uq_occupation_catalog_code"/>
+    <createIndex tableName="m_occupation" indexName="idx_occupation_name">
+      <column name="catalog_id"/>
+      <column name="name_search"/>
+    </createIndex>
+    <createIndex tableName="m_occupation" indexName="idx_occupation_major_group">
+      <column name="catalog_id"/>
+      <column name="major_group"/>
+    </createIndex>
+
+    <createTable tableName="m_occupation_industry_rule">
+      <column name="id" type="BIGINT" autoIncrement="true"><constraints nullable="false" primaryKey="true"/></column>
+      <column name="occupation_catalog_id" type="BIGINT"><constraints nullable="false" foreignKeyName="fk_occupation_rule_catalog" references="m_occupation_catalog(id)"/></column>
+      <column name="occupation_major_group" type="CHAR(1)"><constraints nullable="false"/></column>
+      <column name="industry_sector_id" type="BIGINT"><constraints nullable="false" foreignKeyName="fk_occupation_rule_sector" references="m_industry_node(id)"/></column>
+      <column name="allowed" type="BOOLEAN"><constraints nullable="false"/></column>
+      <column name="updated_by" type="BIGINT"><constraints nullable="false" foreignKeyName="fk_occupation_rule_user" references="m_appuser(id)"/></column>
+      <column name="updated_on" type="DATETIME"><constraints nullable="false"/></column>
+    </createTable>
+    <addUniqueConstraint tableName="m_occupation_industry_rule"
+                         columnNames="occupation_catalog_id, occupation_major_group, industry_sector_id"
+                         constraintName="uq_occupation_industry_rule"/>
+
+    <!-- Summary of each committed import. Rejected imports roll back and leave no row. -->
+    <createTable tableName="m_classification_import">
+      <column name="id" type="BIGINT" autoIncrement="true"><constraints nullable="false" primaryKey="true"/></column>
+      <column name="catalog_type" type="VARCHAR(10)"><constraints nullable="false"/></column>
+      <column name="catalog_code" type="VARCHAR(20)"><constraints nullable="false"/></column>
+      <column name="catalog_version" type="VARCHAR(10)"><constraints nullable="false"/></column>
+      <column name="structure_sha256" type="CHAR(64)"/>
+      <column name="risk_sha256" type="CHAR(64)"/>
+      <column name="structure_rows" type="INT"><constraints nullable="false"/></column>
+      <column name="risk_rows" type="INT"><constraints nullable="false"/></column>
+      <column name="inserted" type="INT"><constraints nullable="false"/></column>
+      <column name="updated" type="INT"><constraints nullable="false"/></column>
+      <column name="deactivated" type="INT"><constraints nullable="false"/></column>
+      <column name="risk_changes" type="INT"><constraints nullable="false"/></column>
+      <column name="activated" type="BOOLEAN"><constraints nullable="false"/></column>
+      <column name="imported_by" type="BIGINT"><constraints nullable="false" foreignKeyName="fk_classification_import_user" references="m_appuser(id)"/></column>
+      <column name="imported_on" type="DATETIME"><constraints nullable="false"/></column>
+    </createTable>
+    <createIndex tableName="m_classification_import" indexName="idx_classification_import_type">
+      <column name="catalog_type"/>
+      <column name="id"/>
+    </createIndex>
+
+    <!-- Durable log of effective risk changes. BE-02 rescores the clients that use each entry
+         and stamps processed_on; BE-01 only appends. -->
+    <createTable tableName="m_classification_risk_change">
+      <column name="id" type="BIGINT" autoIncrement="true"><constraints nullable="false" primaryKey="true"/></column>
+      <column name="catalog_type" type="VARCHAR(10)"><constraints nullable="false"/></column>
+      <column name="catalog_code" type="VARCHAR(20)"><constraints nullable="false"/></column>
+      <column name="catalog_version" type="VARCHAR(10)"><constraints nullable="false"/></column>
+      <column name="entry_id" type="BIGINT"><constraints nullable="false"/></column>
+      <column name="entry_code" type="VARCHAR(6)"><constraints nullable="false"/></column>
+      <column name="previous_risk_level" type="VARCHAR(6)"><constraints nullable="false"/></column>
+      <column name="new_risk_level" type="VARCHAR(6)"><constraints nullable="false"/></column>
+      <column name="source" type="VARCHAR(10)"><constraints nullable="false"/></column>
+      <column name="import_id" type="BIGINT"><constraints foreignKeyName="fk_classification_risk_import" references="m_classification_import(id)"/></column>
+      <column name="changed_by" type="BIGINT"><constraints nullable="false" foreignKeyName="fk_classification_risk_user" references="m_appuser(id)"/></column>
+      <column name="changed_on" type="DATETIME"><constraints nullable="false"/></column>
+      <column name="processed_on" type="DATETIME"/>
+    </createTable>
+    <createIndex tableName="m_classification_risk_change" indexName="idx_classification_risk_pending">
+      <column name="processed_on"/>
+      <column name="id"/>
+    </createIndex>
+  </changeSet>
+
+  <changeSet author="fineract" id="ss-118-classification-catalog-constraints">
+    <sql>
+      ALTER TABLE m_industry_node ADD CONSTRAINT ck_industry_node_level CHECK (
+        (level = 'SECTOR' AND CHAR_LENGTH(code) = 2 AND parent_id IS NULL AND economic_group IS NOT NULL
+          AND economic_group IN ('PRIMARIA', 'SECUNDARIA', 'TERCIARIA') AND risk_level IS NULL)
+        OR (level = 'SUBSECTOR' AND CHAR_LENGTH(code) = 3 AND parent_id IS NOT NULL AND economic_group IS NULL AND risk_level IS NULL)
+        OR (level = 'RAMA' AND CHAR_LENGTH(code) = 4 AND parent_id IS NOT NULL AND economic_group IS NULL AND risk_level IS NULL)
+        OR (level = 'SUBRAMA' AND CHAR_LENGTH(code) = 5 AND parent_id IS NOT NULL AND economic_group IS NULL AND risk_level IS NULL)
+        OR (level = 'CLASE' AND CHAR_LENGTH(code) = 6 AND parent_id IS NOT NULL AND economic_group IS NULL
+          AND (risk_level IS NULL OR risk_level IN ('LOW', 'MEDIUM', 'HIGH')))
+      );
+      ALTER TABLE m_occupation ADD CONSTRAINT ck_occupation_entry CHECK (
+        CHAR_LENGTH(code) = 4 AND major_group = SUBSTRING(code, 1, 1)
+        AND (risk_level IS NULL OR risk_level IN ('LOW', 'MEDIUM', 'HIGH'))
+      );
+      ALTER TABLE m_classification_import ADD CONSTRAINT ck_classification_import_type
+        CHECK (catalog_type IN ('INDUSTRY', 'OCCUPATION'));
+      ALTER TABLE m_classification_risk_change ADD CONSTRAINT ck_classification_risk_change CHECK (
+        catalog_type IN ('INDUSTRY', 'OCCUPATION')
+        AND previous_risk_level IN ('LOW', 'MEDIUM', 'HIGH') AND new_risk_level IN ('LOW', 'MEDIUM', 'HIGH')
+        AND previous_risk_level &lt;&gt; new_risk_level
+        AND ((source = 'IMPORT' AND import_id IS NOT NULL) OR (source = 'COMMAND' AND import_id IS NULL))
+      );
+    </sql>
+  </changeSet>
+
+  <changeSet author="fineract" id="ss-118-classification-catalog-permissions">
+    <sql>
+      INSERT INTO m_permission (grouping, code, entity_name, action_name, can_maker_checker)
+      SELECT 'organisation', 'READ_CLASSIFICATION_CATALOG', 'CLASSIFICATION_CATALOG', 'READ', false
+      WHERE NOT EXISTS (SELECT 1 FROM m_permission WHERE code = 'READ_CLASSIFICATION_CATALOG');
+      INSERT INTO m_permission (grouping, code, entity_name, action_name, can_maker_checker)
+      SELECT 'organisation', 'IMPORT_CLASSIFICATION_CATALOG', 'CLASSIFICATION_CATALOG', 'IMPORT', false
+      WHERE NOT EXISTS (SELECT 1 FROM m_permission WHERE code = 'IMPORT_CLASSIFICATION_CATALOG');
+      INSERT INTO m_permission (grouping, code, entity_name, action_name, can_maker_checker)
+      SELECT 'organisation', 'UPDATE_INDUSTRY_CLASS_RISK', 'INDUSTRY_CLASS_RISK', 'UPDATE', true
+      WHERE NOT EXISTS (SELECT 1 FROM m_permission WHERE code = 'UPDATE_INDUSTRY_CLASS_RISK');
+      INSERT INTO m_permission (grouping, code, entity_name, action_name, can_maker_checker)
+      SELECT 'organisation', 'UPDATE_INDUSTRY_CLASS_RISK_CHECKER', 'INDUSTRY_CLASS_RISK', 'UPDATE_CHECKER', false
+      WHERE NOT EXISTS (SELECT 1 FROM m_permission WHERE code = 'UPDATE_INDUSTRY_CLASS_RISK_CHECKER');
+      INSERT INTO m_permission (grouping, code, entity_name, action_name, can_maker_checker)
+      SELECT 'organisation', 'UPDATE_OCCUPATION_RISK', 'OCCUPATION_RISK', 'UPDATE', true
+      WHERE NOT EXISTS (SELECT 1 FROM m_permission WHERE code = 'UPDATE_OCCUPATION_RISK');
+      INSERT INTO m_permission (grouping, code, entity_name, action_name, can_maker_checker)
+      SELECT 'organisation', 'UPDATE_OCCUPATION_RISK_CHECKER', 'OCCUPATION_RISK', 'UPDATE_CHECKER', false
+      WHERE NOT EXISTS (SELECT 1 FROM m_permission WHERE code = 'UPDATE_OCCUPATION_RISK_CHECKER');
+      INSERT INTO m_permission (grouping, code, entity_name, action_name, can_maker_checker)
+      SELECT 'organisation', 'UPDATE_OCCUPATION_INDUSTRY_RULE', 'OCCUPATION_INDUSTRY_RULE', 'UPDATE', true
+      WHERE NOT EXISTS (SELECT 1 FROM m_permission WHERE code = 'UPDATE_OCCUPATION_INDUSTRY_RULE');
+      INSERT INTO m_permission (grouping, code, entity_name, action_name, can_maker_checker)
+      SELECT 'organisation', 'UPDATE_OCCUPATION_INDUSTRY_RULE_CHECKER', 'OCCUPATION_INDUSTRY_RULE', 'UPDATE_CHECKER', false
+      WHERE NOT EXISTS (SELECT 1 FROM m_permission WHERE code = 'UPDATE_OCCUPATION_INDUSTRY_RULE_CHECKER');
+    </sql>
+  </changeSet>
+
+  <!-- WEB-1572 kept shareholding catalog references unconstrained until these tables existed.
+       Shareholder writes were refused while no catalog was installed, so no row can reference a
+       missing entry. If one does, the upgrade stops rather than drop or guess the reference. -->
+  <changeSet author="fineract" id="ss-118-legal-figure-catalog-keys">
+    <preConditions onFail="HALT" onFailMessage="m_legal_figure_shareholding references SCIAN or SINCO entries that do not exist. Correct those rows before upgrading.">
+      <sqlCheck expectedResult="0">
+        SELECT COUNT(*) FROM m_legal_figure_shareholding s
+        WHERE NOT EXISTS (SELECT 1 FROM m_industry_node n WHERE n.id = s.industry_class_id)
+          OR (s.occupation_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM m_occupation o WHERE o.id = s.occupation_id))
+      </sqlCheck>
+    </preConditions>
+    <addForeignKeyConstraint baseTableName="m_legal_figure_shareholding" baseColumnNames="industry_class_id"
+                             constraintName="fk_lf_shares_industry_class"
+                             referencedTableName="m_industry_node" referencedColumnNames="id"/>
+    <addForeignKeyConstraint baseTableName="m_legal_figure_shareholding" baseColumnNames="occupation_id"
+                             constraintName="fk_lf_shares_occupation"
+                             referencedTableName="m_occupation" referencedColumnNames="id"/>
+  </changeSet>
+</databaseChangeLog>

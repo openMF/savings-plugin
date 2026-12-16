@@ -22,6 +22,7 @@ import java.sql.DriverManager;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
+import org.apache.fineract.classification.ClassificationCatalogFixtures;
 import org.apache.fineract.testing.support.SavingsIntegrationTestBase;
 import org.apache.fineract.testing.support.SavingsTestUtils;
 import org.junit.jupiter.api.BeforeAll;
@@ -34,6 +35,9 @@ import org.junit.jupiter.api.Test;
  */
 class LegalFigureIntegrationHttpIntegrationTest extends SavingsIntegrationTestBase {
   private static final String TENANT = "web1572x";
+  // Ids of a synthetic SCIAN class and SINCO occupation imported through the WEB-1571 API.
+  private static long industryClassId;
+  private static long occupationId;
   private static final String DATABASE = "fineract_web1572x";
   private static final String API = "/fineract-provider/api/v1";
   private static final long READ_COMPANY = 9157301;
@@ -199,6 +203,14 @@ class LegalFigureIntegrationHttpIntegrationTest extends SavingsIntegrationTestBa
         INSERT INTO m_geo_settlement (id,city_id,name,settlement_type,postal_code)
           VALUES ('990010010001','99001001','Fixture Settlement','Fixture','99991');
         """);
+    // Shareholders cannot be captured until the tenant has SCIAN and SINCO catalogs.
+    get("mifos", root(READ_COMPANY) + "/template")
+        .then()
+        .statusCode(200)
+        .body("capabilities.shareholdingCatalogAvailable", equalTo(false));
+    ClassificationCatalogFixtures.importInto(getFineractPort(), TENANT);
+    industryClassId = Long.parseLong(query("SELECT id FROM m_industry_node WHERE code='211112'"));
+    occupationId = Long.parseLong(query("SELECT id FROM m_occupation WHERE code='2271'"));
   }
 
   @Test
@@ -901,15 +913,15 @@ class LegalFigureIntegrationHttpIntegrationTest extends SavingsIntegrationTestBa
           id_type VARCHAR(50), id_folio VARCHAR(30), id_expiry DATE);
         INSERT INTO entity_shareholding_individuals (client_id, tax_id, curp, first_name, paternal,
           maternal, nationality, percentage, scian, sinco, id_type, id_folio, id_expiry) VALUES
-          (9157305, ' mole850315ab2 ', 'MOLE850315MDFRPL04', 'Élodie', 'Moreno', 'Luna', 'mexicana', 25, 157201, 157202,
+          (9157305, ' mole850315ab2 ', 'MOLE850315MDFRPL04', 'Élodie', 'Moreno', 'Luna', 'mexicana', 25, SCIAN_ID, SINCO_ID,
             'Cédula profesional', 'CP-1001', NULL),
-          (9157305, 'PERJ770101QW7', 'PERJ770101HNERRN00', 'Pedro', 'Pérez', NULL, 'MEXICANA', 12.3456, 157201, 157202,
+          (9157305, 'PERJ770101QW7', 'PERJ770101HNERRN00', 'Pedro', 'Pérez', NULL, 'MEXICANA', 12.3456, SCIAN_ID, SINCO_ID,
             'Cédula profesional', 'CP-1002', NULL),
-          (9157305, NULL, 'LURE810202MDFCSS02', 'Rosa', 'Lucero', NULL, 'Mexicana', 2.5, 157201, 157202,
+          (9157305, NULL, 'LURE810202MDFCSS02', 'Rosa', 'Lucero', NULL, 'Mexicana', 2.5, SCIAN_ID, SINCO_ID,
             'Cédula profesional', 'CP-1003', NULL),
-          (9157305, 'GAMC880808K10', 'GAMC880808HDFMMB06', 'Gabriel', 'Gámez', NULL, 'Mexicana', 5, 157201, 157202,
+          (9157305, 'GAMC880808K10', 'GAMC880808HDFMMB06', 'Gabriel', 'Gámez', NULL, 'Mexicana', 5, SCIAN_ID, SINCO_ID,
             'INE', '123456789', DATE '2026-12-01'),
-          (9157306, 'BEHL700707PZA', 'BEHL700707MDFRRT00', 'Beatriz', 'Hernández', NULL, 'Mexicana', 10, 157201, 157202,
+          (9157306, 'BEHL700707PZA', 'BEHL700707MDFRRT00', 'Beatriz', 'Hernández', NULL, 'Mexicana', 10, SCIAN_ID, SINCO_ID,
             'Cédula profesional', 'CP-1005', NULL);
         INSERT INTO entity_ubo_natural_persons (client_id, rfc, curp, name, surname, second_surname,
           nationality, id_type, id_folio, id_expiry) VALUES
@@ -923,7 +935,9 @@ class LegalFigureIntegrationHttpIntegrationTest extends SavingsIntegrationTestBa
             'CP-2004', NULL),
           (9157307, 'MOLE850315AB2', 'MOLE850315MDFRPL04', 'Élodie', 'Moreno', 'Luna', 'Mexicana', 'Cédula profesional',
             'CP-2005', NULL);
-        """);
+        """
+            .replace("SCIAN_ID", Long.toString(industryClassId))
+            .replace("SINCO_ID", Long.toString(occupationId)));
     for (String table : List.of("entity_shareholding_individuals", "entity_ubo_natural_persons")) {
       request("mifos", "{}")
           .post(API + "/datatables/register/" + table + "/m_client")
@@ -1161,8 +1175,8 @@ class LegalFigureIntegrationHttpIntegrationTest extends SavingsIntegrationTestBa
     body.getAsJsonObject("identification")
         .addProperty("idTypeId", code("Customer Identifier", "CEDULA PROFESIONAL"));
     if (roles.contains(SHAREHOLDER)) {
-      body.getAsJsonObject("shareholding").addProperty("industryClassId", 157201);
-      body.getAsJsonObject("shareholding").addProperty("occupationId", 157202);
+      body.getAsJsonObject("shareholding").addProperty("industryClassId", industryClassId);
+      body.getAsJsonObject("shareholding").addProperty("occupationId", occupationId);
     }
     if (roles.contains(BOARD_MEMBER)) {
       body.getAsJsonObject("position")

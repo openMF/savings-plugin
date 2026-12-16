@@ -10,4 +10,12 @@ public interface LegalFigureEconomicCatalog {
   boolean isActiveScianClass(long id);
 
   boolean isActiveSincoOccupation(long id);
+
+  /**
+   * Whether the tenant has active SCIAN classes and SINCO occupations to choose from, so that
+   * shareholders can be captured.
+   */
+  default boolean isAvailable() {
+    return true;
+  }
 }
