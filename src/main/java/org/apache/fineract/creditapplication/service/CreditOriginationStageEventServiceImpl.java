@@ -9,6 +9,7 @@ package org.apache.fineract.creditapplication.service;
 import static org.apache.fineract.creditapplication.service.CreditOriginationBoardAssembler.COMPLETED;
 import static org.apache.fineract.creditapplication.service.CreditOriginationBoardAssembler.normalize;
 
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -18,10 +19,16 @@ import java.util.Map;
 import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.fineract.creditapplication.data.CreditCustomerProfile;
 import org.apache.fineract.creditapplication.data.CreditOriginationScoreComponent;
 import org.apache.fineract.creditapplication.data.CreditOriginationScoreComponentEventCommand;
 import org.apache.fineract.creditapplication.data.CreditOriginationStageCode;
 import org.apache.fineract.creditapplication.data.CreditOriginationStageEventCommand;
+import org.apache.fineract.creditapplication.service.CreditParametricScoreEvaluator.Evaluation;
+import org.apache.fineract.creditapplication.service.CreditParametricScoreEvaluator.Evidence;
+import org.apache.fineract.creditapplication.service.CreditParametricScoreEvaluator.Measurement;
+import org.apache.fineract.creditapplication.service.CreditParametricScoreEvaluator.Result;
+import org.apache.fineract.creditapplication.service.CreditParametricScoreEvaluator.State;
 import org.apache.fineract.infrastructure.core.exception.GeneralPlatformDomainRuleException;
 import org.apache.fineract.infrastructure.security.service.PlatformSecurityContext;
 import org.apache.fineract.useradministration.domain.AppUser;
@@ -43,11 +50,15 @@ public class CreditOriginationStageEventServiceImpl implements CreditOrigination
           "CANCELLED",
           "FAILED",
           "REJECTED",
-          "WITHDRAWN");
+          "WITHDRAWN",
+          CreditOriginationBoardAssembler.PAUSED);
   private static final Set<String> COMPONENT_STATUSES =
       Set.of("PENDING", "IN_PROGRESS", "COMPLETED", "FAILED", "REJECTED");
   private static final CreditOriginationStageCode SCORING =
       CreditOriginationStageCode.PARAMETRIC_SCORE;
+
+  /** Largest magnitude a DECIMAL(19,6) measurement column holds. */
+  private static final BigDecimal MAX_MEASUREMENT = new BigDecimal("1E13");
 
   private final NamedParameterJdbcTemplate jdbcTemplate;
   private final PlatformSecurityContext context;
@@ -77,6 +88,8 @@ public class CreditOriginationStageEventServiceImpl implements CreditOrigination
     }
     if (COMPLETED.equals(normalize(command.status()))) {
       validateCompletion(command);
+    } else if (CreditOriginationBoardAssembler.PAUSED.equals(normalize(command.status()))) {
+      validatePause(command);
     }
     insert(
         command.creditApplicationId(),
@@ -89,7 +102,8 @@ public class CreditOriginationStageEventServiceImpl implements CreditOrigination
         command.source(),
         command.sourceReference(),
         command.eventKey(),
-        command.reason());
+        command.reason(),
+        Measurement.EMPTY);
     return true;
   }
 
@@ -113,9 +127,21 @@ public class CreditOriginationStageEventServiceImpl implements CreditOrigination
                 command.sourceReference(),
                 command.eventKey(),
                 command.reason()));
+    final Measurement measurement =
+        new Measurement(
+            command.measuredValue(),
+            StringUtils.trimToNull(command.resultCode()),
+            command.paymentAmount(),
+            command.incomeAmount(),
+            command.commitmentsAmount(),
+            command.reportedPoints());
+    validateMeasurementShape(command.component(), measurement);
     lockVisibleApplication(command.creditApplicationId(), command.clientId(), user);
     if (isDuplicate(command.eventKey())) {
       return false;
+    }
+    if (COMPLETED.equals(normalize(command.status()))) {
+      validateMeasurement(command, measurement);
     }
     insert(
         command.creditApplicationId(),
@@ -128,8 +154,76 @@ public class CreditOriginationStageEventServiceImpl implements CreditOrigination
         command.source(),
         command.sourceReference(),
         command.eventKey(),
-        command.reason());
+        command.reason(),
+        measurement);
     return true;
+  }
+
+  /** Ranges and column limits that hold for any status, checked before any database access. */
+  private static void validateMeasurementShape(
+      final CreditOriginationScoreComponent component, final Measurement measurement) {
+    final boolean valid =
+        fits(measurement.measuredValue())
+            && fits(measurement.paymentAmount())
+            && fits(measurement.incomeAmount())
+            && fits(measurement.commitmentsAmount())
+            && (measurement.resultCode() == null || measurement.resultCode().length() <= 30)
+            && (measurement.reportedPoints() == null
+                || component.getKind() == CreditOriginationScoreComponent.Kind.BLOCK
+                    && measurement.reportedPoints() >= 0
+                    && measurement.reportedPoints() <= component.getMaxPoints());
+    if (!valid) {
+      throw new GeneralPlatformDomainRuleException(
+          "error.msg.credit.origination.score.component.measurement.invalid",
+          "Parametric score component measurement is invalid for " + component.name() + ".",
+          component.name());
+    }
+  }
+
+  /**
+   * A COMPLETED component must carry the measurement its policy scores, and points the orchestrator
+   * reported must match the policy; a mismatch is rejected rather than stored.
+   */
+  private void validateMeasurement(
+      final CreditOriginationScoreComponentEventCommand command, final Measurement measurement) {
+    final var result =
+        CreditParametricScoreEvaluator.evaluate(
+            command.component(),
+            scoringProfile(command.clientId()),
+            new Evidence(COMPLETED, measurement));
+    if (result.evaluation() == Evaluation.INVALID_EVIDENCE) {
+      throw new GeneralPlatformDomainRuleException(
+          "error.msg.credit.origination.score.component.measurement.invalid",
+          "Parametric score component "
+              + command.component().name()
+              + " cannot be completed: "
+              + result.detail(),
+          command.component().name(),
+          result.detail());
+    }
+  }
+
+  /**
+   * PAUSED records the deposit/investment offer of an application whose commitments consume at
+   * least 30% of income. It is only accepted for the parametric score, with the offer reference,
+   * when the recorded payment-capacity evidence actually pauses progression.
+   */
+  private void validatePause(final CreditOriginationStageEventCommand command) {
+    if (command.stage() != SCORING || StringUtils.isBlank(command.sourceReference())) {
+      throw new GeneralPlatformDomainRuleException(
+          "error.msg.credit.origination.parametric.score.pause.invalid",
+          "Only the parametric score can be paused, and the offer reference is required.");
+    }
+    final Result score =
+        CreditParametricScoreEvaluator.evaluate(
+            scoringProfile(command.clientId()),
+            componentEvidenceAsOf(
+                command.creditApplicationId(), command.clientId(), command.occurredOn()));
+    if (!score.paused()) {
+      throw new GeneralPlatformDomainRuleException(
+          "error.msg.credit.origination.parametric.score.pause.not.supported",
+          "Payment-capacity evidence does not show commitments of at least 30% of income.");
+    }
   }
 
   /**
@@ -146,14 +240,23 @@ public class CreditOriginationStageEventServiceImpl implements CreditOrigination
             "Parametric score is already completed for this credit application.",
             loanId);
       }
-      final List<String> missing =
-          CreditOriginationBoardAssembler.missingMandatoryComponents(
-              componentStatusesAsOf(loanId, clientId, command.occurredOn()));
-      if (!missing.isEmpty()) {
+      final Result score =
+          CreditParametricScoreEvaluator.evaluate(
+              scoringProfile(clientId),
+              componentEvidenceAsOf(loanId, clientId, command.occurredOn()));
+      if (score.paused()) {
+        throw new GeneralPlatformDomainRuleException(
+            "error.msg.credit.origination.parametric.score.paused",
+            "Parametric score is paused: commitments consume at least 30% of income.",
+            loanId);
+      }
+      if (score.state() != State.FINALIZED) {
+        final List<String> missing = score.pendingRequirements();
         throw new GeneralPlatformDomainRuleException(
             "error.msg.credit.origination.parametric.score.requirements.missing",
-            "Parametric score cannot be completed until SAT, Credit Bureau and Syntage evidence"
-                + " is completed. Missing: "
+            "Parametric score cannot be completed until every applicable mandatory filter is"
+                + " satisfied and Credit Bureau, payment capacity, Syntage and SAT are evaluated."
+                + " Missing: "
                 + String.join(", ", missing),
             missing.toArray());
       }
@@ -178,13 +281,15 @@ public class CreditOriginationStageEventServiceImpl implements CreditOrigination
     return statuses.isEmpty() ? null : normalize(statuses.getFirst());
   }
 
-  /** Latest status per component, ignoring evidence dated after the completion it must support. */
-  private Map<CreditOriginationScoreComponent, String> componentStatusesAsOf(
+  /** Latest evidence per component, ignoring evidence dated after the event it must support. */
+  private Map<CreditOriginationScoreComponent, Evidence> componentEvidenceAsOf(
       final Long loanId, final Long clientId, final OffsetDateTime asOf) {
-    final Map<CreditOriginationScoreComponent, String> statuses =
+    final Map<CreditOriginationScoreComponent, Evidence> statuses =
         new EnumMap<>(CreditOriginationScoreComponent.class);
     jdbcTemplate.query(
-        "SELECT e.component_code, e.new_status FROM m_credit_origination_stage_event e"
+        "SELECT e.component_code, e.new_status, e.measured_value, e.result_code,"
+            + " e.payment_amount, e.income_amount, e.commitments_amount, e.reported_points"
+            + " FROM m_credit_origination_stage_event e"
             + " WHERE e.loan_id = :loanId AND e.client_id = :clientId"
             + " AND e.stage_code = :stage AND e.component_code IS NOT NULL"
             + " AND e.occurred_on_utc <= :asOf"
@@ -194,12 +299,36 @@ public class CreditOriginationStageEventServiceImpl implements CreditOrigination
           try {
             statuses.putIfAbsent(
                 CreditOriginationScoreComponent.valueOf(rs.getString("component_code")),
-                normalize(rs.getString("new_status")));
+                new Evidence(
+                    normalize(rs.getString("new_status")),
+                    new Measurement(
+                        rs.getBigDecimal("measured_value"),
+                        rs.getString("result_code"),
+                        rs.getBigDecimal("payment_amount"),
+                        rs.getBigDecimal("income_amount"),
+                        rs.getBigDecimal("commitments_amount"),
+                        CreditOriginationStageDerivation.nullableInt(rs, "reported_points"))));
           } catch (IllegalArgumentException ignored) {
             // Unknown component codes are excluded by the table check constraint.
           }
         });
     return statuses;
+  }
+
+  /** Requirements profile from the Fineract legal form; PERSON and ENTITY share no filter set. */
+  private CreditCustomerProfile scoringProfile(final Long clientId) {
+    final List<Integer> legalForms =
+        jdbcTemplate.queryForList(
+            "SELECT c.legal_form_enum FROM m_client c WHERE c.id = :clientId",
+            Map.of("clientId", clientId),
+            Integer.class);
+    return CreditCustomerProfile.scoringProfile(
+        null, legalForms.isEmpty() ? null : legalForms.getFirst());
+  }
+
+  private static boolean fits(final BigDecimal value) {
+    return value == null
+        || value.abs().compareTo(MAX_MEASUREMENT) < 0 && value.stripTrailingZeros().scale() <= 6;
   }
 
   private void validate(final boolean typeSpecificValid, final EventFields fields) {
@@ -271,7 +400,8 @@ public class CreditOriginationStageEventServiceImpl implements CreditOrigination
       final String source,
       final String sourceReference,
       final String eventKey,
-      final String reason) {
+      final String reason,
+      final Measurement measurement) {
     final MapSqlParameterSource parameters =
         new MapSqlParameterSource()
             .addValue("loanId", loanId)
@@ -284,13 +414,25 @@ public class CreditOriginationStageEventServiceImpl implements CreditOrigination
             .addValue("source", source.trim())
             .addValue("sourceReference", StringUtils.trimToNull(sourceReference))
             .addValue("eventKey", eventKey.trim())
-            .addValue("reason", StringUtils.trimToNull(reason));
+            .addValue("reason", StringUtils.trimToNull(reason))
+            .addValue("measuredValue", measurement.measuredValue())
+            .addValue(
+                "resultCode",
+                measurement.resultCode() == null ? null : normalize(measurement.resultCode()))
+            .addValue("paymentAmount", measurement.paymentAmount())
+            .addValue("incomeAmount", measurement.incomeAmount())
+            .addValue("commitmentsAmount", measurement.commitmentsAmount())
+            .addValue("reportedPoints", measurement.reportedPoints());
     jdbcTemplate.update(
         "INSERT INTO m_credit_origination_stage_event"
             + " (loan_id, client_id, stage_code, component_code, new_status, occurred_on_utc,"
-            + " recorded_on_utc, actor_id, source, source_reference, event_key, reason)"
+            + " recorded_on_utc, actor_id, source, source_reference, event_key, reason,"
+            + " measured_value, result_code, payment_amount, income_amount, commitments_amount,"
+            + " reported_points)"
             + " VALUES (:loanId, :clientId, :stage, :component, :status, :occurredOn,"
-            + " CURRENT_TIMESTAMP, :actorId, :source, :sourceReference, :eventKey, :reason)",
+            + " CURRENT_TIMESTAMP, :actorId, :source, :sourceReference, :eventKey, :reason,"
+            + " :measuredValue, :resultCode, :paymentAmount, :incomeAmount, :commitmentsAmount,"
+            + " :reportedPoints)",
         parameters);
   }
 

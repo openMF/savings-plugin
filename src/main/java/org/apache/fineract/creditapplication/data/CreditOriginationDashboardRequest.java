@@ -26,6 +26,10 @@ public class CreditOriginationDashboardRequest {
   @QueryParam("productId")
   private Long productId;
 
+  @QueryParam("customerProfile")
+  @Parameter(description = "NATURAL_PERSON, SOLE_PROPRIETORSHIP or LEGAL_ENTITY")
+  private String customerProfile;
+
   @DefaultValue("0")
   @QueryParam("offset")
   @Parameter(description = "Offset into the stalled-application list")

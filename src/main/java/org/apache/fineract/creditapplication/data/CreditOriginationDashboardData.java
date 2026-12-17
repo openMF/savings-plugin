@@ -14,9 +14,13 @@ import org.apache.fineract.infrastructure.core.service.Page;
 
 /**
  * Office-scoped origination dashboard. The population is every active client credit application
- * (Fineract loan pending approval, approved or active) whose current phase is not inactive. Counts
- * named *Applications count credit applications; counts named *Prospects count distinct clients,
- * each of which resolves to at most one prospect registration (its latest).
+ * (Fineract loan pending approval, approved or active) whose current phase is not inactive, plus,
+ * since v1.3, every fresh Twenty CRM credit prospect that has no Fineract loan yet and is visible
+ * in the user's office hierarchy. Counts named *Applications count credit applications; counts
+ * named *Prospects count distinct customers (Fineract client, else the CRM idHash correlation).
+ * Every metric is computed over the whole authorized, filtered population, never over a page.
+ * Stalled means more than stalledThresholdDays without a recorded action (orange or red);
+ * stalledApplications lists only applications inactive for more than inactiveThresholdDays (red).
  */
 public record CreditOriginationDashboardData(
     LocalDate businessDate,
@@ -26,9 +30,16 @@ public record CreditOriginationDashboardData(
     Long productId,
     Summary summary,
     List<StageDistribution> stages,
-    Page<StalledApplication> stalledApplications) {
+    Page<StalledApplication> stalledApplications,
+    int inactiveThresholdDays,
+    String customerProfile,
+    CreditOriginationSyncData crmSync) {
 
-  /** progressRate stays null until the business defines its formula (availability UNDEFINED). */
+  /**
+   * progressRate and slaCompliance stay null until the business defines their formulas
+   * (availability UNDEFINED); the SLA is measured in business hours still being calibrated.
+   * inactivityRule counts the measurable active applications within the ten-day attention rule.
+   */
   public record Summary(
       long activeProspects,
       long activeApplications,
@@ -38,7 +49,22 @@ public record CreditOriginationDashboardData(
       long parametricScoreProspects,
       long parametricScoreApplications,
       BigDecimal progressRate,
-      String progressRateAvailability) {}
+      String progressRateAvailability,
+      long stalledOrangeProspects,
+      long stalledRedProspects,
+      long stalledOrangeApplications,
+      long stalledRedApplications,
+      ScoreDistribution scoreDistribution,
+      BigDecimal slaCompliance,
+      String slaComplianceAvailability,
+      InactivityRule inactivityRule) {}
+
+  /** Active applications by finalized score outcome; notFinalized have no final score yet. */
+  public record ScoreDistribution(
+      long preApproved, long humanReview, long rejected, long notFinalized) {}
+
+  /** withinThreshold of measured active applications had an action in the last ten days. */
+  public record InactivityRule(int thresholdDays, long withinThreshold, long measured) {}
 
   /** statusAvailability is DERIVED or EVENTS_ONLY (needs published stage events). */
   public record StageDistribution(
@@ -50,8 +76,14 @@ public record CreditOriginationDashboardData(
       long stalledProspectCount,
       long stalledApplicationCount,
       long unknownAgingApplicationCount,
-      String statusAvailability) {}
+      String statusAvailability,
+      long stalledOrangeApplicationCount,
+      long stalledRedApplicationCount) {}
 
+  /**
+   * creditApplicationId is null for a CRM prospect without a Fineract loan; applicationId is the
+   * CRM Application ID. daysInStage is null when the stage entry is unknown.
+   */
   public record StalledApplication(
       Long prospectId,
       Long creditApplicationId,
@@ -60,9 +92,16 @@ public record CreditOriginationDashboardData(
       String currentStage,
       String currentStageStatus,
       OffsetDateTime enteredOn,
-      long daysInStage,
+      Long daysInStage,
       Long responsibleStaffId,
       String responsibleStaffName,
       Long officeId,
-      Long productId) {}
+      Long productId,
+      String applicationId,
+      String customerProfile,
+      OffsetDateTime lastActionOn,
+      long daysSinceLastAction,
+      String trafficLight,
+      String responsibleParty,
+      String scoreOutcome) {}
 }

@@ -66,7 +66,24 @@ class CreditApplicationApiResourceTest {
         mock(CreditOriginationBoardReadPlatformService.class);
     final CreditOriginationBoardData board =
         new CreditOriginationBoardData(
-            7L, 8L, 7L, null, "ONBOARDING", List.of(), 1L, 2L, null, null, null);
+            7L,
+            8L,
+            7L,
+            null,
+            "ONBOARDING",
+            List.of(),
+            1L,
+            2L,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null);
     when(context.authenticatedUser()).thenReturn(user);
     when(boardService.retrieve(7L)).thenReturn(board);
     final CreditApplicationApiResource resource =
@@ -83,6 +100,49 @@ class CreditApplicationApiResourceTest {
   }
 
   @Test
+  void prospectBoardRequiresLoanReadPermissionAndDelegatesByApplicationId() {
+    final PlatformSecurityContext context = mock(PlatformSecurityContext.class);
+    final AppUser user = mock(AppUser.class);
+    final CreditOriginationBoardReadPlatformService boardService =
+        mock(CreditOriginationBoardReadPlatformService.class);
+    final CreditOriginationBoardData board =
+        new CreditOriginationBoardData(
+            null,
+            null,
+            null,
+            null,
+            "PARAMETRIC_SCORE",
+            List.of(),
+            1L,
+            2L,
+            null,
+            null,
+            null,
+            "SOL-26-04847",
+            null,
+            null,
+            null,
+            null,
+            null,
+            null);
+    when(context.authenticatedUser()).thenReturn(user);
+    when(boardService.retrieveProspect("SOL-26-04847")).thenReturn(board);
+    final CreditApplicationApiResource resource =
+        new CreditApplicationApiResource(
+            context,
+            mock(CreditApplicationReadPlatformService.class),
+            boardService,
+            mock(CreditOriginationDashboardReadPlatformService.class));
+
+    assertSame(board, resource.retrieveProspectOriginationBoard("SOL-26-04847"));
+    verify(user).validateHasReadPermission("LOAN");
+
+    doThrow(new SecurityException("denied")).when(user).validateHasReadPermission("LOAN");
+    assertThrows(SecurityException.class, () -> resource.retrieveProspectOriginationBoard("SOL-1"));
+    verify(boardService, never()).retrieveProspect("SOL-1");
+  }
+
+  @Test
   void originationDashboardRequiresLoanReadPermissionBeforeDelegating() {
     final PlatformSecurityContext context = mock(PlatformSecurityContext.class);
     final AppUser user = mock(AppUser.class);
@@ -91,7 +151,17 @@ class CreditApplicationApiResourceTest {
     final CreditOriginationDashboardRequest request = new CreditOriginationDashboardRequest();
     final CreditOriginationDashboardData dashboard =
         new CreditOriginationDashboardData(
-            null, 7, "CALENDAR_DAYS", null, null, null, List.of(), new Page<>(List.of(), 0));
+            null,
+            5,
+            "CALENDAR_DAYS",
+            null,
+            null,
+            null,
+            List.of(),
+            new Page<>(List.of(), 0),
+            10,
+            null,
+            null);
     when(context.authenticatedUser()).thenReturn(user);
     when(dashboardService.retrieve(request)).thenReturn(dashboard);
     final CreditApplicationApiResource resource =

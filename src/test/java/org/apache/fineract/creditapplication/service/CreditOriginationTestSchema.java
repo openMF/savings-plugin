@@ -31,12 +31,12 @@ final class CreditOriginationTestSchema {
     jdbc.execute(
         "CREATE TABLE m_client (id BIGINT PRIMARY KEY, office_id BIGINT,"
             + " transfer_to_office_id BIGINT, status_enum INT, activation_date DATE,"
-            + " display_name VARCHAR(100))");
+            + " display_name VARCHAR(100), legal_form_enum INT)");
     jdbc.execute(
         "CREATE TABLE m_loan (id BIGINT PRIMARY KEY, client_id BIGINT, product_id BIGINT,"
             + " loan_status_id INT, currency_code VARCHAR(3), approvedon_date DATE,"
             + " approvedon_userid BIGINT, disbursedon_date DATE, disbursedon_userid BIGINT,"
-            + " closedon_date DATE, loan_officer_id BIGINT)");
+            + " closedon_date DATE, loan_officer_id BIGINT, submittedon_date DATE)");
     jdbc.execute(
         "CREATE TABLE m_prospect_registration (id BIGINT PRIMARY KEY, client_id BIGINT,"
             + " registration_status VARCHAR(50), created_on_utc TIMESTAMP,"
@@ -59,9 +59,13 @@ final class CreditOriginationTestSchema {
             + " recorded_on_utc TIMESTAMP, actor_id BIGINT, source VARCHAR(100),"
             + " source_reference VARCHAR(255), event_key VARCHAR(150) UNIQUE,"
             + " reason VARCHAR(500), component_code VARCHAR(30),"
+            + " measured_value DECIMAL(19,6), result_code VARCHAR(30),"
+            + " payment_amount DECIMAL(19,6), income_amount DECIMAL(19,6),"
+            + " commitments_amount DECIMAL(19,6), reported_points INT,"
             + " CONSTRAINT ck_credit_stage_event_component CHECK (component_code IS NULL"
             + " OR (stage_code = 'PARAMETRIC_SCORE'"
-            + " AND component_code IN ('SAT', 'CREDIT_BUREAU', 'SYNTAGE', 'RUG', 'RPC'))))");
+            + " AND component_code IN ('IDENTITY', 'BANK_STATEMENTS', 'LEGAL_DOCUMENTATION',"
+            + " 'CREDIT_BUREAU', 'PAYMENT_CAPACITY', 'SYNTAGE', 'SAT', 'RUG', 'RPC'))))");
   }
 
   static void truncate(final JdbcTemplate jdbc) {
