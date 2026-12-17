@@ -254,6 +254,14 @@ class OnboardingCasesApiHttpIntegrationTest extends SavingsIntegrationTestBase {
 
   @Test
   void matchingClientIdsAreIsolatedAcrossTenantDatabases() throws Exception {
+    final long accountId = createAcquisitionAccount();
+    final String boardPath =
+        ONBOARDING_CASES_PATH
+            + "/"
+            + ACTIVE_CLIENT_ID
+            + "/accounts/"
+            + accountId
+            + "/acquisition-board";
     postgresCommand("createdb", "-U", "postgres", "fineract_web1667");
     postgresCommand(
         "sh",
@@ -296,7 +304,10 @@ class OnboardingCasesApiHttpIntegrationTest extends SavingsIntegrationTestBase {
         """
         UPDATE m_client SET display_name = 'Other Tenant Client', status_enum = 300,
           activation_date = DATE '2026-09-06', activatedon_userid = 1 WHERE id = 9105601;
-        """);
+        UPDATE m_savings_account SET status_enum = 200, approvedon_date = DATE '2026-09-08',
+          approvedon_userid = 1 WHERE id = %s;
+        """
+            .formatted(accountId));
     SavingsTestUtils.requestSpecWithAuth(getFineractPort(), "mifos", "password")
         .queryParam("tenant", SECOND_TENANT)
         .get(SavingsTestUtils.CONTEXT_PATH + "/api/v1/legal-figure-test-tenant")
@@ -323,6 +334,61 @@ class OnboardingCasesApiHttpIntegrationTest extends SavingsIntegrationTestBase {
         .body("pageItems[0].clientName", equalTo("Other Tenant Client"))
         .body("pageItems[0].enrollmentDashboard.mifosClientActive", equalTo(true))
         .body("pageItems[0].enrollmentDashboard.status", equalTo("UNKNOWN"));
+
+    SavingsTestUtils.requestSpecWithAuth(
+            getFineractPort(), NO_ENROLLMENT_PERMISSION_USERNAME, "password")
+        .get(boardPath)
+        .then()
+        .statusCode(403);
+    SavingsTestUtils.requestSpecWithAuth(getFineractPort(), "mifos", "password")
+        .get(boardPath)
+        .then()
+        .statusCode(200)
+        .body("stages.find { it.code == 'APPROVAL' }.status", equalTo("PENDING"))
+        .body("stages.find { it.code == 'APPROVAL' }.completedOn", equalTo(null));
+    given()
+        .relaxedHTTPSValidation()
+        .baseUri("https://localhost")
+        .port(getFineractPort())
+        .header("Authorization", SavingsTestUtils.basicAuthHeader("mifos", "password"))
+        .header("Fineract-Platform-TenantId", SECOND_TENANT)
+        .get(boardPath)
+        .then()
+        .statusCode(200)
+        .body("stages.find { it.code == 'APPROVAL' }.status", equalTo("COMPLETED"))
+        .body("stages.find { it.code == 'APPROVAL' }.completedOn", equalTo("2026-09-08"));
+  }
+
+  private static long createAcquisitionAccount() {
+    final long productId =
+        SavingsTestUtils.requestSpecWithAuth(getFineractPort(), "mifos", "password")
+            .body(
+                """
+                {"name":"WEB-1668 Savings","shortName":"W168","description":"Acquisition board test",
+                 "currencyCode":"USD","digitsAfterDecimal":2,"nominalAnnualInterestRate":0,
+                 "interestCompoundingPeriodType":1,"interestPostingPeriodType":4,
+                 "interestCalculationType":1,"interestCalculationDaysInYearType":365,
+                 "accountingRule":1,"locale":"en"}
+                """)
+            .post(SavingsTestUtils.CONTEXT_PATH + "/api/v1/savingsproducts")
+            .then()
+            .statusCode(200)
+            .extract()
+            .jsonPath()
+            .getLong("resourceId");
+    return SavingsTestUtils.requestSpecWithAuth(getFineractPort(), "mifos", "password")
+        .body(
+            """
+            {"clientId":%s,"productId":%s,"submittedOnDate":"2026-09-07","dateFormat":"yyyy-MM-dd",
+             "locale":"en"}
+            """
+                .formatted(ACTIVE_CLIENT_ID, productId))
+        .post(SavingsTestUtils.CONTEXT_PATH + "/api/v1/savingsaccounts")
+        .then()
+        .statusCode(200)
+        .extract()
+        .jsonPath()
+        .getLong("resourceId");
   }
 
   private static void postgresCommand(String... command) throws Exception {

@@ -6,6 +6,9 @@
  */
 package org.apache.fineract.onboarding.data;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.annotation.JsonProperty;
+import io.swagger.v3.oas.annotations.media.Schema;
 import java.math.BigDecimal;
 
 public record AcquisitionStageDetailsData(
@@ -18,4 +21,13 @@ public record AcquisitionStageDetailsData(
     Long transactionId,
     BigDecimal amount,
     String currencyCode,
-    String accountStatus) {}
+    String accountStatus) {
+
+  @JsonProperty("amountExact")
+  @JsonInclude(JsonInclude.Include.NON_NULL)
+  @Schema(
+      description = "Exact decimal amount as a string for clients with limited numeric precision")
+  public String amountExact() {
+    return amount == null ? null : amount.toPlainString();
+  }
+}

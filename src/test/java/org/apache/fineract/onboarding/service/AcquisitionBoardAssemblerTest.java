@@ -8,14 +8,18 @@ package org.apache.fineract.onboarding.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.math.BigDecimal;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 import org.apache.fineract.onboarding.data.AcquisitionBoardData;
 import org.apache.fineract.onboarding.data.AcquisitionStageCode;
+import org.apache.fineract.onboarding.data.AcquisitionStageDetailsData;
 import org.apache.fineract.onboarding.service.AcquisitionBoardAssembler.StageEvidence;
 import org.junit.jupiter.api.Test;
+import tools.jackson.databind.ObjectMapper;
 
 class AcquisitionBoardAssemblerTest {
 
@@ -82,6 +86,28 @@ class AcquisitionBoardAssemblerTest {
 
     assertEquals("COMPLIANCE", board.currentStage());
     assertEquals("REJECTED", board.stages().get(1).status());
+  }
+
+  @Test
+  void transactionDetailsKeepTheNumericAmountAndAnExactDecimalForClients() {
+    final var details =
+        new AcquisitionStageDetailsData(
+            "m_savings_account_transaction",
+            "POSTED",
+            null,
+            null,
+            "50",
+            null,
+            50L,
+            new BigDecimal("9007199254740.123456"),
+            "USD",
+            null);
+    final var mapper = new ObjectMapper();
+    final var json = mapper.readTree(mapper.writeValueAsString(details));
+
+    assertTrue(json.get("amount").isNumber());
+    assertEquals("9007199254740.123456", json.get("amountExact").asString());
+    assertEquals("USD", json.get("currencyCode").asString());
   }
 
   @Test
