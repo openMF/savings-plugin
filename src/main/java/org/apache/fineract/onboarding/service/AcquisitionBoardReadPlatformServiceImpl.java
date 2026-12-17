@@ -10,9 +10,8 @@ import java.math.BigDecimal;
 import java.sql.Date;
 import java.sql.ResultSet;
 import java.sql.SQLException;
-import java.sql.Timestamp;
 import java.time.LocalDate;
-import java.time.OffsetDateTime;
+import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.EnumMap;
 import java.util.HashMap;
@@ -263,7 +262,7 @@ public class AcquisitionBoardReadPlatformServiceImpl
                 new ProspectStageEvent(
                     rs.getString("stage_code"),
                     rs.getString("new_status"),
-                    offsetDateTime(rs, "occurred_on_utc"),
+                    utcDateTime(rs, "occurred_on_utc"),
                     nullableLong(rs, "actor_id"),
                     rs.getString("actor_name"),
                     rs.getString("source"),
@@ -313,6 +312,7 @@ public class AcquisitionBoardReadPlatformServiceImpl
             "SELECT t.id, t.transaction_type_enum, t.transaction_date, t.amount"
                 + " FROM m_savings_account_transaction t"
                 + " WHERE t.savings_account_id = :accountId AND t.is_reversed = false"
+                + " AND t.is_reversal = false"
                 + " AND t.transaction_type_enum IN (:depositType, :withdrawalType)"
                 + " ORDER BY t.transaction_date, t.id",
             parameters,
@@ -415,12 +415,9 @@ public class AcquisitionBoardReadPlatformServiceImpl
     return date == null ? null : date.toLocalDate();
   }
 
-  private static String offsetDateTime(final ResultSet rs, final String column)
-      throws SQLException {
-    final Timestamp timestamp = rs.getTimestamp(column);
-    return timestamp == null
-        ? null
-        : OffsetDateTime.ofInstant(timestamp.toInstant(), ZoneOffset.UTC).toString();
+  private static String utcDateTime(final ResultSet rs, final String column) throws SQLException {
+    final LocalDateTime timestamp = rs.getObject(column, LocalDateTime.class);
+    return timestamp == null ? null : timestamp.atOffset(ZoneOffset.UTC).toString();
   }
 
   private record AccountLifecycle(
