@@ -142,5 +142,6 @@
   <include file="parts/117-legal-figure-integration.xml" relativeToChangelogFile="true"/>
   <include file="parts/118-economic-classification-catalog.xml" relativeToChangelogFile="true"/>
   <include file="parts/119-client-economic-activity.xml" relativeToChangelogFile="true"/>
+  <include file="parts/120-credit-origination-parametric-score-v13.xml" relativeToChangelogFile="true"/>
 
 </databaseChangeLog>

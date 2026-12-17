@@ -190,10 +190,37 @@ class CreditApplicationApiHttpIntegrationTest extends SavingsIntegrationTestBase
         .body("productId", equalTo((int) PRODUCT_ID))
         .body(
             "stages[2].scoreComponents.code",
-            contains("SAT", "CREDIT_BUREAU", "SYNTAGE", "RUG", "RPC"))
-        .body("stages[2].pendingRequirements", contains("SAT", "CREDIT_BUREAU", "SYNTAGE"))
-        .body("currentStageAging.status", equalTo("UNKNOWN"))
-        .body("currentStageAging.thresholdDays", equalTo(7));
+            contains(
+                "IDENTITY",
+                "BANK_STATEMENTS",
+                "LEGAL_DOCUMENTATION",
+                "CREDIT_BUREAU",
+                "PAYMENT_CAPACITY",
+                "SYNTAGE",
+                "SAT",
+                "RUG",
+                "RPC"))
+        .body(
+            "stages[2].pendingRequirements",
+            contains(
+                "IDENTITY",
+                "BANK_STATEMENTS",
+                "CREDIT_BUREAU",
+                "PAYMENT_CAPACITY",
+                "SYNTAGE",
+                "SAT"))
+        .body("parametricScore.state", equalTo("FILTERS_PENDING"))
+        .body("parametricScore.scoringProfile", equalTo("NATURAL_PERSON"))
+        .body("parametricScore.accumulatedPoints", nullValue())
+        .body("parametricScore.finalScore", nullValue())
+        .body("customerName", equalTo("WEB Applicant"))
+        .body("crmSync.status", equalTo("UNAVAILABLE"))
+        // The 2026-09-01 submission is the last recorded action: more than ten days ago.
+        .body("currentStageAging.lastActionSource", equalTo("m_loan.submittedon_date"))
+        .body("currentStageAging.status", equalTo("STALLED"))
+        .body("currentStageAging.trafficLight", equalTo("RED"))
+        .body("currentStageAging.thresholdDays", equalTo(5))
+        .body("currentStageAging.inactiveThresholdDays", equalTo(10));
 
     given(SavingsTestUtils.requestSpecWithAuth(getFineractPort(), "mifos", "password"))
         .queryParam("productId", PRODUCT_ID)
@@ -207,12 +234,46 @@ class CreditApplicationApiHttpIntegrationTest extends SavingsIntegrationTestBase
         .body("agingUnit", equalTo("CALENDAR_DAYS"))
         .body("summary.activeApplications", equalTo(1))
         .body("summary.activeProspects", equalTo(1))
-        .body("summary.unknownAgingApplications", equalTo(1))
+        .body("summary.unknownAgingApplications", equalTo(0))
+        .body("summary.stalledRedApplications", equalTo(1))
         .body("summary.progressRate", nullValue())
         .body("summary.progressRateAvailability", equalTo("UNDEFINED"))
+        .body("summary.slaCompliance", nullValue())
+        .body("summary.slaComplianceAvailability", equalTo("UNDEFINED"))
+        .body("summary.scoreDistribution.notFinalized", equalTo(1))
+        .body("stalledThresholdDays", equalTo(5))
+        .body("inactiveThresholdDays", equalTo(10))
+        .body("crmSync.status", equalTo("UNAVAILABLE"))
         .body("stages.size()", equalTo(9))
         .body("stages[1].applicationCount", equalTo(1))
-        .body("stalledApplications.totalFilteredRecords", equalTo(0));
+        .body("stalledApplications.totalFilteredRecords", equalTo(1))
+        .body("stalledApplications.pageItems[0].creditApplicationId", equalTo((int) LOAN_ID))
+        .body("stalledApplications.pageItems[0].trafficLight", equalTo("RED"));
+
+    given(SavingsTestUtils.requestSpecWithAuth(getFineractPort(), "mifos", "password"))
+        .queryParam("productId", PRODUCT_ID)
+        .queryParam("customerProfile", "LEGAL_ENTITY")
+        .when()
+        .get(CREDIT_APPLICATIONS_PATH + "/origination-dashboard")
+        .then()
+        .statusCode(200)
+        .body("customerProfile", equalTo("LEGAL_ENTITY"))
+        .body("summary.activeApplications", equalTo(0));
+
+    given(SavingsTestUtils.requestSpecWithAuth(getFineractPort(), "mifos", "password"))
+        .queryParam("customerProfile", "COOPERATIVE")
+        .when()
+        .get(CREDIT_APPLICATIONS_PATH + "/origination-dashboard")
+        .then()
+        .statusCode(400)
+        .body("errors[0].parameterName", equalTo("customerProfile"));
+
+    // No CRM adapter is deployed: a prospect board fails closed instead of guessing a loan.
+    given(SavingsTestUtils.requestSpecWithAuth(getFineractPort(), "mifos", "password"))
+        .when()
+        .get(CREDIT_APPLICATIONS_PATH + "/prospects/SOL-26-04847/origination-board")
+        .then()
+        .statusCode(503);
 
     given(SavingsTestUtils.requestSpecWithAuth(getFineractPort(), "mifos", "password"))
         .queryParam("limit", 0)
