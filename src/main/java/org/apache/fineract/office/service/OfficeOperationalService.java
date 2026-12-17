@@ -183,6 +183,7 @@ public class OfficeOperationalService {
 
   @Transactional
   public CommandProcessingResult changeStatus(long id, String command, String body) {
+    jdbc.execute("SET TRANSACTION ISOLATION LEVEL READ COMMITTED");
     boolean disable = "disable".equalsIgnoreCase(command);
     if (!disable && !"enable".equalsIgnoreCase(command)) {
       throw error(400, "error.msg.office.invalid.command", "Use enable or disable.");
@@ -348,6 +349,7 @@ public class OfficeOperationalService {
 
   @Transactional
   public void reopenIfDue(long id, LocalDate today) {
+    jdbc.execute("SET TRANSACTION ISOLATION LEVEL READ COMMITTED");
     OfficeOperationalGuard.lockStatusChange(jdbc, id);
     jdbc.queryForObject("SELECT id FROM m_office WHERE id=? FOR UPDATE", Long.class, id);
     Profile profile = readProfile(id);
@@ -380,6 +382,9 @@ public class OfficeOperationalService {
       LocalDate effectiveFrom,
       LocalDate reenableOn,
       String username) {
+    // Every office has this row, including offices that have never had a profile. Advance its
+    // version so a posting with an older fixed snapshot cannot observe the previous status.
+    jdbc.update("UPDATE m_office SET name=name WHERE id=?", id);
     jdbc.update(
         """
         UPDATE m_office_operational_profile

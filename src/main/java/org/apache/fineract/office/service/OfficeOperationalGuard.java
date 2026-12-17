@@ -63,6 +63,16 @@ public class OfficeOperationalGuard {
 
   public static void requireActive(JdbcTemplate jdbc, long officeId) {
     lockPosting(jdbc, officeId);
+    // With a fixed snapshot, a status change can hide the new profile or its new status.
+    // A locking read of the office version makes PostgreSQL reject that stale snapshot.
+    jdbc.query(
+        """
+        SELECT id FROM m_office WHERE id=?
+          AND current_setting('transaction_isolation') IN ('repeatable read', 'serializable')
+        FOR SHARE
+        """,
+        rs -> null,
+        officeId);
     checkStatus(jdbc, officeId);
   }
 

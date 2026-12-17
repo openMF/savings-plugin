@@ -193,6 +193,7 @@ public class TransactionReversalPlatformService {
     validateRequest(request);
     canonical(request.historyId(), actor, false);
     Source source = source(request.historyId(), actor, false);
+    if (source != null) OfficeOperationalGuard.checkStatus(jdbc, source.officeId());
     requireEligible(source, request.historyId(), actor);
     authorization(authorizationNumber, request.historyId(), source, actor, false);
     return prepare(request, source, actor);
@@ -247,8 +248,8 @@ public class TransactionReversalPlatformService {
             """
             INSERT INTO m_transaction_reversal(idempotency_key,request_fingerprint,original_history_id,source_type,source_id,
               business_date,office_id,teller_id,cashier_id,currency_code,amount,cash_effect,check_effect,
-              authorization_id,authorized_by,authorized_at,reversed_by,source_reversal_reference,status)
-            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, 'COMPLETED') RETURNING id
+              authorization_id,authorized_by,authorized_at,reversed_by,source_reversal_reference,reversed_at,status)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,clock_timestamp() AT TIME ZONE 'UTC','COMPLETED') RETURNING id
             """,
             Long.class,
             request.idempotencyKey(),
@@ -302,6 +303,7 @@ public class TransactionReversalPlatformService {
     AppUser supervisor = user(AUTHORIZE);
     canonical(historyId, supervisor, true);
     Source source = source(historyId, supervisor, true);
+    if (source != null) OfficeOperationalGuard.requireActive(jdbc, source.officeId());
     if (source == null
         || source.ineligibleReason() != null
         || source.cashierId() == null
@@ -315,19 +317,19 @@ public class TransactionReversalPlatformService {
         Boolean.TRUE.equals(
             named.queryForObject(
                 """
-            SELECT EXISTS(
-              SELECT 1 FROM m_appuser u JOIN m_staff s ON s.id=u.staff_id
-              JOIN m_cashiers c ON c.staff_id=s.id JOIN m_tellers t ON t.id=c.teller_id
-              JOIN m_office o ON o.id=t.office_id JOIN m_office cashier_office ON cashier_office.id=u.office_id
-              WHERE u.id=:userId AND c.id=:cashierId AND t.office_id=:officeId
-                AND u.staff_id<>:supervisorStaffId
-                AND u.enabled AND u.nonlocked AND u.nonexpired AND u.nonexpired_credentials AND NOT u.is_deleted
-                AND o.hierarchy LIKE :supervisorHierarchy
-                AND o.hierarchy LIKE CONCAT(cashier_office.hierarchy,'%')
-                AND EXISTS(SELECT 1 FROM m_appuser_role ur JOIN m_role active_role ON active_role.id=ur.role_id AND NOT active_role.is_disabled JOIN m_role_permission rp ON rp.role_id=ur.role_id JOIN m_permission p ON p.id=rp.permission_id
-                  WHERE ur.appuser_id=u.id AND p.code IN (:permission, 'ALL_FUNCTIONS'))
-                AND
-            """
+                SELECT EXISTS(
+                  SELECT 1 FROM m_appuser u JOIN m_staff s ON s.id=u.staff_id
+                  JOIN m_cashiers c ON c.staff_id=s.id JOIN m_tellers t ON t.id=c.teller_id
+                  JOIN m_office o ON o.id=t.office_id JOIN m_office cashier_office ON cashier_office.id=u.office_id
+                  WHERE u.id=:userId AND c.id=:cashierId AND t.office_id=:officeId
+                    AND u.staff_id<>:supervisorStaffId
+                    AND u.enabled AND u.nonlocked AND u.nonexpired AND u.nonexpired_credentials AND NOT u.is_deleted
+                    AND o.hierarchy LIKE :supervisorHierarchy
+                    AND o.hierarchy LIKE CONCAT(cashier_office.hierarchy,'%')
+                    AND EXISTS(SELECT 1 FROM m_appuser_role ur JOIN m_role active_role ON active_role.id=ur.role_id AND NOT active_role.is_disabled JOIN m_role_permission rp ON rp.role_id=ur.role_id JOIN m_permission p ON p.id=rp.permission_id
+                      WHERE ur.appuser_id=u.id AND p.code IN (:permission, 'ALL_FUNCTIONS'))
+                    AND
+                """
                     + ACTIVE_ASSIGNMENT
                     + ")",
                 Map.of(
@@ -806,6 +808,7 @@ public class TransactionReversalPlatformService {
   private void lockCustody(Source source, String sourceType) {
     // Same PostgreSQL custody boundary as WEB-1258, including writers that lack drawer locks.
     jdbc.queryForObject("SELECT id FROM m_cash_exchange_mutex WHERE id=1 FOR UPDATE", Long.class);
+    OfficeOperationalGuard.lockPosting(jdbc, source.officeId());
     // Fence native readers too: a core reversal must not prepare a stale unreversed entity
     // while this orchestration is posting its native command and physical correction.
     switch (sourceType) {
@@ -822,7 +825,6 @@ public class TransactionReversalPlatformService {
           jdbc.execute("LOCK TABLE acc_gl_journal_entry,acc_gl_closure IN ACCESS EXCLUSIVE MODE");
       default -> {}
     }
-    OfficeOperationalGuard.lockPosting(jdbc, source.officeId());
     jdbc.queryForObject(
         "SELECT id FROM m_office WHERE id=? FOR UPDATE", Long.class, source.officeId());
     jdbc.queryForObject(

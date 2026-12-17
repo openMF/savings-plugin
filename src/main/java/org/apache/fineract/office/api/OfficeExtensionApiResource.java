@@ -141,6 +141,7 @@ public class OfficeExtensionApiResource {
     return serviceSerializer.serializeResult(result);
   }
 
+  /** Fields accepted for a standalone or catalog-linked office service assignment. */
   public record OfficeServiceRequest(
       @Schema(
               example = "Apply for a loan",

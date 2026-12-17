@@ -56,6 +56,7 @@ public final class OfficeServiceData {
     return instance(id, officeId, serviceName, serviceExternalId, workingHours, null, true, null);
   }
 
+  /** Creates an office service with its optional catalog link and availability flags. */
   public static OfficeServiceData instance(
       Long id,
       Long officeId,
@@ -76,14 +77,17 @@ public final class OfficeServiceData {
         catalogActive);
   }
 
+  /** Returns the linked catalog service identifier, if assigned. */
   public Long getCatalogServiceId() {
     return catalogServiceId;
   }
 
+  /** Returns whether this office assignment is active. */
   public boolean isActive() {
     return active;
   }
 
+  /** Returns whether the linked catalog entry is active, or null for a standalone assignment. */
   public Boolean getCatalogActive() {
     return catalogActive;
   }

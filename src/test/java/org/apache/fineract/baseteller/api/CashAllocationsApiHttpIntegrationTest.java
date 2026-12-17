@@ -204,82 +204,74 @@ class CashAllocationsApiHttpIntegrationTest extends SavingsIntegrationTestBase {
     var drawer = createDrawer(admin, date);
     provisionDrawer(admin, drawer, date);
     int remaining = 10 - alreadyReturned;
-    String configuration =
-        API
-            + "/v1/configurations/"
-            + querySingleValueInDefaultTenant(
-                "SELECT id FROM c_configuration WHERE name='enable-business-date'");
-    Boolean enabled =
-        given(admin).get(configuration).then().statusCode(200).extract().path("enabled");
-    given(admin).body(Map.of("enabled", true)).put(configuration).then().statusCode(200);
     String nextDay = LocalDate.parse(date).plusDays(1).toString();
-    try {
-      setBusinessDate(admin, nextDay);
-      assertEquals(nextDay, businessDate(admin));
-      if (alreadyReturned > 0) {
-        moveNativeCash(admin, drawer, nextDay, "settle", alreadyReturned);
-        moveNativeCash(admin, drawer, nextDay, "allocate", 20);
-      }
-      disable(admin, drawer.officeId(), nextDay, 403)
-          .body("userMessageGlobalisationCode", equalTo("error.msg.office.open.teller.sessions"));
-      String closings = API + "/v2/base-teller/closings";
-      var position =
-          given(admin)
-              .queryParam("cashierId", drawer.cashierId())
-              .queryParam("currencyCode", currency)
-              .queryParam("businessDate", date)
-              .get(closings + "/context")
-              .then()
-              .log()
-              .ifValidationFails()
-              .statusCode(200)
-              .body("registerStatus", equalTo("OPEN"))
-              .extract()
-              .jsonPath();
-      assertEquals((double) remaining, position.getDouble("expectedAmount"));
-      var closing = closingRequest(drawer, date, alreadyReturned == 0 ? 9 : remaining);
-      for (int attempt = 0; attempt < 2; attempt++) {
-        given(admin)
-            .body(closing)
-            .post(closings)
-            .then()
-            .log()
-            .ifValidationFails()
-            .statusCode(200)
-            .body("status", equalTo("COMPLETED"))
-            .body("businessDate", equalTo(date))
-            .body("differenceType", equalTo(alreadyReturned == 0 ? "SHORTAGE" : "BALANCED"));
-      }
-      assertEquals(
-          String.valueOf(remaining),
-          querySingleValueInDefaultTenant(
-              "SELECT TRIM_SCALE(settled_cash_total) FROM m_cashier_reconciliation WHERE"
-                  + " cashier_id="
-                  + drawer.cashierId()));
-      assertEquals(
-          remaining == 0 ? "0" : "1",
-          querySingleValueInDefaultTenant(
-              "SELECT COUNT(*) FROM m_cashier_reconciliation r JOIN m_cashier_transactions ct"
-                  + " ON ct.id=r.cashier_transaction_id WHERE r.cashier_id="
-                  + drawer.cashierId()
-                  + " AND ct.txn_date=r.business_date AND ct.txn_amount="
-                  + remaining));
-      if (alreadyReturned > 0) {
-        assertEquals(
-            "20",
-            querySingleValueInDefaultTenant(
-                "SELECT TRIM_SCALE(SUM(CASE WHEN txn_type=101 THEN txn_amount ELSE -txn_amount"
-                    + " END)) FROM m_cashier_transactions WHERE txn_type IN (101,102) AND"
-                    + " cashier_id="
-                    + drawer.cashierId()));
-        disable(admin, drawer.officeId(), nextDay, 403);
-        moveNativeCash(admin, drawer, nextDay, "settle", 20);
-      }
-      disable(admin, drawer.officeId(), nextDay, 200);
-    } finally {
-      setBusinessDate(admin, date);
-      given(admin).body(Map.of("enabled", enabled)).put(configuration).then().statusCode(200);
-    }
+    withBusinessDateEnabled(
+        admin,
+        () -> {
+          setBusinessDate(admin, nextDay);
+          assertEquals(nextDay, businessDate(admin));
+          if (alreadyReturned > 0) {
+            moveNativeCash(admin, drawer, nextDay, "settle", alreadyReturned);
+            moveNativeCash(admin, drawer, nextDay, "allocate", 20);
+          }
+          disable(admin, drawer.officeId(), nextDay, 403)
+              .body(
+                  "userMessageGlobalisationCode", equalTo("error.msg.office.open.teller.sessions"));
+          String closings = API + "/v2/base-teller/closings";
+          var position =
+              given(admin)
+                  .queryParam("cashierId", drawer.cashierId())
+                  .queryParam("currencyCode", currency)
+                  .queryParam("businessDate", date)
+                  .get(closings + "/context")
+                  .then()
+                  .log()
+                  .ifValidationFails()
+                  .statusCode(200)
+                  .body("registerStatus", equalTo("OPEN"))
+                  .extract()
+                  .jsonPath();
+          assertEquals((double) remaining, position.getDouble("expectedAmount"));
+          var closing = closingRequest(drawer, date, alreadyReturned == 0 ? 9 : remaining);
+          for (int attempt = 0; attempt < 2; attempt++) {
+            given(admin)
+                .body(closing)
+                .post(closings)
+                .then()
+                .log()
+                .ifValidationFails()
+                .statusCode(200)
+                .body("status", equalTo("COMPLETED"))
+                .body("businessDate", equalTo(date))
+                .body("differenceType", equalTo(alreadyReturned == 0 ? "SHORTAGE" : "BALANCED"));
+          }
+          assertEquals(
+              String.valueOf(remaining),
+              querySingleValueInDefaultTenant(
+                  "SELECT TRIM_SCALE(settled_cash_total) FROM m_cashier_reconciliation WHERE"
+                      + " cashier_id="
+                      + drawer.cashierId()));
+          assertEquals(
+              remaining == 0 ? "0" : "1",
+              querySingleValueInDefaultTenant(
+                  "SELECT COUNT(*) FROM m_cashier_reconciliation r JOIN m_cashier_transactions ct"
+                      + " ON ct.id=r.cashier_transaction_id WHERE r.cashier_id="
+                      + drawer.cashierId()
+                      + " AND ct.txn_date=r.business_date AND ct.txn_amount="
+                      + remaining));
+          if (alreadyReturned > 0) {
+            assertEquals(
+                "20",
+                querySingleValueInDefaultTenant(
+                    "SELECT TRIM_SCALE(SUM(CASE WHEN txn_type=101 THEN txn_amount ELSE -txn_amount"
+                        + " END)) FROM m_cashier_transactions WHERE txn_type IN (101,102) AND"
+                        + " cashier_id="
+                        + drawer.cashierId()));
+            disable(admin, drawer.officeId(), nextDay, 403);
+            moveNativeCash(admin, drawer, nextDay, "settle", 20);
+          }
+          disable(admin, drawer.officeId(), nextDay, 200);
+        });
   }
 
   @Test
@@ -312,7 +304,6 @@ class CashAllocationsApiHttpIntegrationTest extends SavingsIntegrationTestBase {
     provisionDrawer(admin, drawer, firstDay);
     withBusinessDateEnabled(
         admin,
-        firstDay,
         () -> {
           setBusinessDate(admin, secondDay);
           provisionDrawer(admin, drawer, secondDay);
@@ -350,7 +341,6 @@ class CashAllocationsApiHttpIntegrationTest extends SavingsIntegrationTestBase {
     provisionDrawer(admin, drawer, firstDay);
     withBusinessDateEnabled(
         admin,
-        firstDay,
         () -> {
           setBusinessDate(admin, secondDay);
           provisionDrawer(admin, drawer, secondDay);
@@ -368,6 +358,37 @@ class CashAllocationsApiHttpIntegrationTest extends SavingsIntegrationTestBase {
               .statusCode(200)
               .body("differenceType", equalTo("BALANCED"));
           assertClosingPosition(admin, drawer, secondDay, 0, 10);
+        });
+  }
+
+  @Test
+  void currentDateOverageLeavesPriorDateCashUnsettled() {
+    var admin = SavingsTestUtils.requestSpecWithAuth(getFineractPort(), "mifos", "password");
+    String firstDay = businessDate(admin);
+    String secondDay = LocalDate.parse(firstDay).plusDays(1).toString();
+    var drawer = createDrawer(admin, firstDay);
+    provisionDrawer(admin, drawer, firstDay);
+    withBusinessDateEnabled(
+        admin,
+        () -> {
+          setBusinessDate(admin, secondDay);
+          provisionDrawer(admin, drawer, secondDay);
+          given(admin)
+              .body(closingRequest(drawer, secondDay, 15))
+              .post(CLOSINGS)
+              .then()
+              .log()
+              .ifValidationFails()
+              .statusCode(200)
+              .body("differenceType", equalTo("OVERAGE"));
+          assertClosingPosition(admin, drawer, firstDay, 10, 0);
+          assertClosingPosition(admin, drawer, secondDay, 0, 10);
+          assertEquals(
+              "10",
+              querySingleValueInDefaultTenant(
+                  "SELECT TRIM_SCALE(settled_cash_total) FROM m_cashier_reconciliation WHERE"
+                      + " cashier_id="
+                      + drawer.cashierId()));
         });
   }
 
@@ -441,8 +462,12 @@ class CashAllocationsApiHttpIntegrationTest extends SavingsIntegrationTestBase {
     assertEquals((double) settled, position.getDouble("previousSettlements"));
   }
 
-  private static void withBusinessDateEnabled(
-      RequestSpecification admin, String originalDate, Runnable scenario) {
+  private interface TestCleanup extends AutoCloseable {
+    @Override
+    void close();
+  }
+
+  private static void withBusinessDateEnabled(RequestSpecification admin, Runnable scenario) {
     String configuration =
         API
             + "/v1/configurations/"
@@ -450,12 +475,30 @@ class CashAllocationsApiHttpIntegrationTest extends SavingsIntegrationTestBase {
                 "SELECT id FROM c_configuration WHERE name='enable-business-date'");
     Boolean enabled =
         given(admin).get(configuration).then().statusCode(200).extract().path("enabled");
-    given(admin).body(Map.of("enabled", true)).put(configuration).then().statusCode(200);
-    try {
+    String storedDates =
+        querySingleValueInDefaultTenant(
+            """
+            SELECT COALESCE(json_agg(d), '[]'::json) FROM m_business_date d
+            WHERE type IN ('BUSINESS_DATE', 'COB_DATE')
+            """);
+    try (TestCleanup restoreFlag =
+            () ->
+                given(admin)
+                    .body(Map.of("enabled", enabled))
+                    .put(configuration)
+                    .then()
+                    .statusCode(200);
+        TestCleanup restoreDates =
+            () ->
+                executeSqlInDefaultTenant(
+                    """
+                    DELETE FROM m_business_date WHERE type IN ('BUSINESS_DATE', 'COB_DATE');
+                    INSERT INTO m_business_date
+                    SELECT * FROM json_populate_recordset(NULL::m_business_date, %s::json);
+                    """,
+                    storedDates)) {
+      given(admin).body(Map.of("enabled", true)).put(configuration).then().statusCode(200);
       scenario.run();
-    } finally {
-      setBusinessDate(admin, originalDate);
-      given(admin).body(Map.of("enabled", enabled)).put(configuration).then().statusCode(200);
     }
   }
 

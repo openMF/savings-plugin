@@ -39,6 +39,19 @@ class OfficeMobileStopsApiHttpIntegrationTest extends SavingsIntegrationTestBase
     long office = office();
     String profile = base(office) + "/operational-profile";
     String stops = base(office) + "/mobile-stops";
+    assertInitiallyFixed(profile, stops);
+    changeType(office, "MOBILE");
+    long stop = id(request(ADMIN, "POST", stops, STOP, 200));
+    long early = createMondayStop(stops);
+    String item = stops + "/" + stop;
+    assertSortedStopsAndCoordinates(stops, early);
+    assertPartialStopUpdate(stops, item);
+    assertStopCannotBeChangedFromAnotherOffice(stop);
+    assertStopsAreRetainedAcrossTypeChanges(office, stops, item);
+    assertSoftDelete(stops, item, stop, early);
+  }
+
+  private static void assertInitiallyFixed(String profile, String stops) {
     request(ADMIN, "GET", profile, null, 200)
         .then()
         .body("officeType", equalTo("FIXED"))
@@ -46,26 +59,27 @@ class OfficeMobileStopsApiHttpIntegrationTest extends SavingsIntegrationTestBase
     request(ADMIN, "POST", stops, STOP, 400)
         .then()
         .body("userMessageGlobalisationCode", equalTo("error.msg.office.not.mobile"));
+  }
 
-    changeType(office, "MOBILE");
-    long stop = id(request(ADMIN, "POST", stops, STOP, 200));
-    long early =
-        id(
-            request(
-                ADMIN,
-                "POST",
-                stops,
-                Map.of(
-                    "stopName",
-                    "Library",
-                    "weekday",
-                    "MONDAY",
-                    "arrivalTime",
-                    "08:30",
-                    "departureTime",
-                    "10:30"),
-                200));
-    String item = stops + "/" + stop;
+  private static long createMondayStop(String stops) {
+    return id(
+        request(
+            ADMIN,
+            "POST",
+            stops,
+            Map.of(
+                "stopName",
+                "Library",
+                "weekday",
+                "MONDAY",
+                "arrivalTime",
+                "08:30",
+                "departureTime",
+                "10:30"),
+            200));
+  }
+
+  private static void assertSortedStopsAndCoordinates(String stops, long early) {
     var list = request(ADMIN, "GET", stops, null, 200);
     list.then()
         .body("$", hasSize(2))
@@ -83,19 +97,26 @@ class OfficeMobileStopsApiHttpIntegrationTest extends SavingsIntegrationTestBase
         0,
         new BigDecimal("-99.0589796500000")
             .compareTo(coordinates.get("longitude").getAsBigDecimal()));
+  }
 
+  private static void assertPartialStopUpdate(String stops, String item) {
     request(ADMIN, "PUT", item, Map.of("arrivalTime", "10:00"), 200);
     request(ADMIN, "GET", stops, null, 200)
         .then()
         .body("[1].arrivalTime", equalTo("10:00"))
         .body("[1].stopName", equalTo("Village market"));
+  }
 
+  private static void assertStopCannotBeChangedFromAnotherOffice(long stop) {
     long otherOffice = office();
     changeType(otherOffice, "MOBILE");
     request(
         ADMIN, "PUT", base(otherOffice) + "/mobile-stops/" + stop, Map.of("active", false), 404);
     request(ADMIN, "DELETE", base(otherOffice) + "/mobile-stops/" + stop, null, 404);
+  }
 
+  private static void assertStopsAreRetainedAcrossTypeChanges(
+      long office, String stops, String item) {
     changeType(office, "FIXED");
     request(ADMIN, "GET", stops, null, 200)
         .then()
@@ -106,7 +127,9 @@ class OfficeMobileStopsApiHttpIntegrationTest extends SavingsIntegrationTestBase
     request(ADMIN, "GET", stops, null, 200).then().body("[1].active", equalTo(false));
     request(ADMIN, "PUT", item, Map.of("active", true), 200);
     request(ADMIN, "GET", stops, null, 200).then().body("[1].active", equalTo(true));
+  }
 
+  private static void assertSoftDelete(String stops, String item, long stop, long early) {
     request(ADMIN, "DELETE", item, null, 200);
     request(ADMIN, "GET", stops, null, 200)
         .then()
@@ -127,12 +150,7 @@ class OfficeMobileStopsApiHttpIntegrationTest extends SavingsIntegrationTestBase
   void rejectsInvalidScheduleAndCoordinates() {
     long office = office();
     String stops = base(office) + "/mobile-stops";
-    request(
-        ADMIN,
-        "PUT",
-        base(office) + "/operational-profile",
-        Map.of("officeType", "TEMPORARY"),
-        400);
+    assertInvalidOfficeType(office);
     changeType(office, "MOBILE");
     long stop = id(request(ADMIN, "POST", stops, STOP, 200));
     String item = stops + "/" + stop;
@@ -143,6 +161,19 @@ class OfficeMobileStopsApiHttpIntegrationTest extends SavingsIntegrationTestBase
     request(ADMIN, "PUT", item, Map.of("longitude", "180.0000000000001"), 400);
     request(ADMIN, "PUT", item, Map.of("active", "true"), 400);
     request(ADMIN, "PUT", item, "{\"latitude\":null}", 400);
+    assertOriginalStopSchedule(stops);
+  }
+
+  private static void assertInvalidOfficeType(long office) {
+    request(
+        ADMIN,
+        "PUT",
+        base(office) + "/operational-profile",
+        Map.of("officeType", "TEMPORARY"),
+        400);
+  }
+
+  private static void assertOriginalStopSchedule(String stops) {
     request(ADMIN, "GET", stops, null, 200)
         .then()
         .body("$", hasSize(1))
@@ -157,6 +188,14 @@ class OfficeMobileStopsApiHttpIntegrationTest extends SavingsIntegrationTestBase
     changeType(office, "MOBILE");
     String stops = base(office) + "/mobile-stops";
     long stop = id(request(ADMIN, "POST", stops, STOP, 200));
+    seedOfficeUsers(office);
+    request("mx743-reader", "GET", stops, null, 200);
+    request("mx743-outsider", "GET", stops, null, 403);
+    request("mx743-reader", "GET", base(otherOffice) + "/mobile-stops", null, 404);
+    assertOfficeReaderCannotUpdate(office, stops, stop);
+  }
+
+  private static void seedOfficeUsers(long office) {
     executeSqlInDefaultTenant(
         """
         INSERT INTO m_role (name,description,is_disabled) VALUES
@@ -174,9 +213,9 @@ class OfficeMobileStopsApiHttpIntegrationTest extends SavingsIntegrationTestBase
            OR (u.username='mx743-outsider' AND r.name='MX743 office outsider');
         """,
         office);
-    request("mx743-reader", "GET", stops, null, 200);
-    request("mx743-outsider", "GET", stops, null, 403);
-    request("mx743-reader", "GET", base(otherOffice) + "/mobile-stops", null, 404);
+  }
+
+  private static void assertOfficeReaderCannotUpdate(long office, String stops, long stop) {
     request("mx743-reader", "POST", stops, STOP, 403);
     request("mx743-reader", "PUT", stops + "/" + stop, Map.of("active", false), 403);
     request("mx743-reader", "DELETE", stops + "/" + stop, null, 403);

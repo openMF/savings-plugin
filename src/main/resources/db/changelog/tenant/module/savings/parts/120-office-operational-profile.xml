@@ -42,16 +42,29 @@
         </createIndex>
     </changeSet>
 
-    <changeSet author="fineract" id="mx-743-office-lifecycle-permissions">
-        <preConditions><tableExists tableName="m_permission"/></preConditions>
-        <sql>
-            INSERT INTO m_permission (grouping, code, entity_name, action_name, can_maker_checker)
-            SELECT 'organisation', 'ENABLE_OFFICE', 'OFFICE', 'ENABLE', false
-            WHERE NOT EXISTS (SELECT 1 FROM m_permission WHERE code='ENABLE_OFFICE');
+    <changeSet author="fineract" id="mx-743-office-lifecycle-permissions-enable" objectQuotingStrategy="QUOTE_ALL_OBJECTS">
+        <preConditions onFail="MARK_RAN">
+            <sqlCheck expectedResult="0">SELECT COUNT(*) FROM m_permission WHERE code='ENABLE_OFFICE'</sqlCheck>
+        </preConditions>
+        <insert tableName="m_permission">
+            <column name="grouping" value="organisation"/>
+            <column name="code" value="ENABLE_OFFICE"/>
+            <column name="entity_name" value="OFFICE"/>
+            <column name="action_name" value="ENABLE"/>
+            <column name="can_maker_checker" valueBoolean="false"/>
+        </insert>
+    </changeSet>
 
-            INSERT INTO m_permission (grouping, code, entity_name, action_name, can_maker_checker)
-            SELECT 'organisation', 'DISABLE_OFFICE', 'OFFICE', 'DISABLE', false
-            WHERE NOT EXISTS (SELECT 1 FROM m_permission WHERE code='DISABLE_OFFICE');
-        </sql>
+    <changeSet author="fineract" id="mx-743-office-lifecycle-permissions-disable" objectQuotingStrategy="QUOTE_ALL_OBJECTS">
+        <preConditions onFail="MARK_RAN">
+            <sqlCheck expectedResult="0">SELECT COUNT(*) FROM m_permission WHERE code='DISABLE_OFFICE'</sqlCheck>
+        </preConditions>
+        <insert tableName="m_permission">
+            <column name="grouping" value="organisation"/>
+            <column name="code" value="DISABLE_OFFICE"/>
+            <column name="entity_name" value="OFFICE"/>
+            <column name="action_name" value="DISABLE"/>
+            <column name="can_maker_checker" valueBoolean="false"/>
+        </insert>
     </changeSet>
 </databaseChangeLog>

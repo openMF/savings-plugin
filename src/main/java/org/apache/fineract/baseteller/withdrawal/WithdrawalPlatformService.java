@@ -201,9 +201,7 @@ public class WithdrawalPlatformService {
             "Idempotency key belongs to a different withdrawal or operator.");
       return stored(old.id(), actor);
     }
-    lockInventory();
     WithdrawalData prepared = prepare(request, actor, true);
-    OfficeOperationalGuard.requireActive(jdbc, prepared.cashier().officeId());
     if (aml.isHolding()) {
       aml.beforePosting(
           new TellerAmlData.Transaction(
@@ -349,7 +347,7 @@ public class WithdrawalPlatformService {
     return stored(id, user("REPRINT"));
   }
 
-  private WithdrawalData prepare(WithdrawalRequest r, AppUser actor, boolean refresh) {
+  private WithdrawalData prepare(WithdrawalRequest r, AppUser actor, boolean posting) {
     WithdrawalValidation.validate(r, false);
     if (configuration.isMakerCheckerEnabledForTask("WITHDRAWAL_SAVINGSACCOUNT"))
       throw invalid(
@@ -357,9 +355,10 @@ public class WithdrawalPlatformService {
           "Cash delivery requires synchronous posting; native maker-checker withdrawal is"
               + " enabled.");
     LocalDate date = DateUtils.getBusinessLocalDate();
-    Cashier cashier = source(actor, date);
+    Cashier cashier = source(actor, date, posting);
+    if (posting) lockInventory();
     Customer customer = customer(r.clientId(), actor);
-    SavingsAccount a = domain(r.accountId(), actor, refresh);
+    SavingsAccount a = domain(r.accountId(), actor, posting);
     if (!Objects.equals(a.getClient().getId(), r.clientId()))
       throw invalid("account.owner", "Source account must belong to the selected customer.");
     nativeValidator.validateTransactionWithPivotDate(date, a);
@@ -592,44 +591,61 @@ public class WithdrawalPlatformService {
   }
 
   private Cashier source(AppUser actor, LocalDate date) {
+    return source(actor, date, false);
+  }
+
+  private Cashier source(AppUser actor, LocalDate date, boolean posting) {
     if (actor.getStaffId() == null)
       throw invalid("source.forbidden", "Authenticated staff cashier assignment is required.");
-    var rows =
+    record Assignment(Cashier cashier, boolean ready) {}
+    var assignments =
         jdbc.query(
             """
-            SELECT c.id,c.staff_id,s.display_name,t.id,t.name,o.id,o.name FROM m_cashiers c
+            SELECT c.id,c.staff_id,s.display_name,t.id,t.name,o.id,o.name,
+              NOT EXISTS(SELECT 1 FROM m_cashier_reconciliation r WHERE r.cashier_id=c.id AND r.business_date=?)
+              AND EXISTS(SELECT 1 FROM m_cash_allocation a WHERE a.destination_cashier_id=c.id AND a.business_date=? AND a.status='COMPLETED' AND a.amount>0) AS ready
+            FROM m_cashiers c
             JOIN m_tellers t ON t.id=c.teller_id JOIN m_staff s ON s.id=c.staff_id JOIN m_office o ON o.id=t.office_id
             WHERE c.staff_id=? AND o.hierarchy LIKE ? AND s.is_active=true AND t.state=300
             AND (t.valid_from IS NULL OR t.valid_from<=?) AND (t.valid_to IS NULL OR t.valid_to>=?)
             AND (c.start_date IS NULL OR c.start_date<=?) AND (c.end_date IS NULL OR c.end_date>=?)
             AND (c.full_day=true OR (c.full_day=false AND CAST(? AS time) BETWEEN CAST(c.start_time AS time) AND CAST(c.end_time AS time)))
-            AND NOT EXISTS(SELECT 1 FROM m_cashier_reconciliation r WHERE r.cashier_id=c.id AND r.business_date=?)
-            AND EXISTS(SELECT 1 FROM m_cash_allocation a WHERE a.destination_cashier_id=c.id AND a.business_date=? AND a.status='COMPLETED' AND a.amount>0)
             ORDER BY c.id
             """,
             (rs, i) ->
-                new Cashier(
-                    rs.getLong(1),
-                    rs.getLong(2),
-                    rs.getString(3),
-                    rs.getLong(4),
-                    rs.getString(5),
-                    rs.getLong(6),
-                    rs.getString(7)),
+                new Assignment(
+                    new Cashier(
+                        rs.getLong(1),
+                        rs.getLong(2),
+                        rs.getString(3),
+                        rs.getLong(4),
+                        rs.getString(5),
+                        rs.getLong(6),
+                        rs.getString(7)),
+                    rs.getBoolean("ready")),
+            date,
+            date,
             actor.getStaffId(),
             hierarchy(actor),
             date,
             date,
             date,
             date,
-            DateUtils.getOffsetDateTimeOfTenant().toLocalTime(),
-            date,
-            date);
-    if (rows.size() != 1)
+            DateUtils.getOffsetDateTimeOfTenant().toLocalTime());
+    var ready = assignments.stream().filter(Assignment::ready).map(Assignment::cashier).toList();
+    if (posting) {
+      if (ready.size() == 1) {
+        OfficeOperationalGuard.requireActive(jdbc, ready.getFirst().officeId());
+      } else {
+        var offices = assignments.stream().map(a -> a.cashier().officeId()).distinct().toList();
+        if (offices.size() == 1) OfficeOperationalGuard.requireActive(jdbc, offices.getFirst());
+      }
+    }
+    if (ready.size() != 1)
       throw invalid(
           "source.assignment",
           "Exactly one active open funded drawer is required for the authenticated staff member.");
-    return rows.getFirst();
+    return ready.getFirst();
   }
 
   private WithdrawalData stored(Long id, AppUser actor) {

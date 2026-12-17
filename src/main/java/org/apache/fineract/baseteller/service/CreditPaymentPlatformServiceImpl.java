@@ -517,7 +517,7 @@ public class CreditPaymentPlatformServiceImpl
     jdbcTemplate.update(connection -> {
       final PreparedStatement ps = connection.prepareStatement(
           "INSERT INTO m_cashier_transactions (cashier_id,txn_type,txn_date,txn_amount,created_date,txn_note,"
-              + " entity_type,entity_id,currency_code) VALUES (?,?,?,?,CURRENT_TIMESTAMP,?,?,?,?)",
+              + " entity_type,entity_id,currency_code) VALUES (?,?,?,?,(clock_timestamp() AT TIME ZONE 'UTC'),?,?,?,?)",
           new String[] {"id"});
       ps.setLong(1, cashier.getId()); ps.setInt(2, CASHIER_TXN_CASH_IN); ps.setObject(3, DateUtils.getBusinessLocalDate());
       ps.setBigDecimal(4, amount); ps.setString(5, StringUtils.defaultIfBlank(note, "Loan cash repayment"));

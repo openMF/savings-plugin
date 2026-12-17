@@ -28,6 +28,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+/** Manages weekly mobile stops for offices in the authenticated user's hierarchy. */
 @Service
 @RequiredArgsConstructor
 public class OfficeMobileStopService {
@@ -44,6 +45,7 @@ public class OfficeMobileStopService {
   private final OfficeOperationalService offices;
   private final FromJsonHelper json;
 
+  /** A weekly stop and its availability at a mobile office. */
   public record Stop(
       Long id,
       long officeId,
@@ -56,6 +58,7 @@ public class OfficeMobileStopService {
       String departureTime,
       boolean active) {}
 
+  /** Lists retained stops in the caller's office hierarchy with READ_OFFICE permission. */
   @Transactional(readOnly = true)
   public List<Stop> list(long officeId) {
     context.authenticatedUser().validateHasReadPermission("OFFICE");
@@ -66,6 +69,7 @@ public class OfficeMobileStopService {
         officeId);
   }
 
+  /** Adds a stop to a mobile office in scope with UPDATE_OFFICE permission. */
   @Transactional
   public CommandProcessingResult create(long officeId, String body) {
     var actor = context.authenticatedUser();
@@ -73,29 +77,35 @@ public class OfficeMobileStopService {
     requireMobile(officeId);
     var stop =
         parse(body, new Stop(null, officeId, null, null, null, null, null, null, null, true));
-    Long id =
-        jdbc.queryForObject(
-            """
-            INSERT INTO m_office_mobile_stop
-                (office_id, stop_name, address, latitude, longitude, weekday, arrival_time,
-                 departure_time, is_active, created_by, updated_by)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?) RETURNING id
-            """,
-            Long.class,
-            officeId,
-            stop.stopName(),
-            stop.address(),
-            stop.latitude(),
-            stop.longitude(),
-            DayOfWeek.valueOf(stop.weekday()).getValue(),
-            LocalTime.parse(stop.arrivalTime()),
-            LocalTime.parse(stop.departureTime()),
-            stop.active(),
-            actor.getUsername(),
-            actor.getUsername());
-    return result(officeId, id);
+    return result(officeId, insertStop(stop, actor.getUsername()));
   }
 
+  private Long insertStop(Stop stop, String username) {
+    return jdbc.queryForObject(
+        """
+        INSERT INTO m_office_mobile_stop
+            (office_id, stop_name, address, latitude, longitude, weekday, arrival_time,
+             departure_time, is_active, created_by, updated_by)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?) RETURNING id
+        """,
+        Long.class,
+        stop.officeId(),
+        stop.stopName(),
+        stop.address(),
+        stop.latitude(),
+        stop.longitude(),
+        DayOfWeek.valueOf(stop.weekday()).getValue(),
+        LocalTime.parse(stop.arrivalTime()),
+        LocalTime.parse(stop.departureTime()),
+        stop.active(),
+        username,
+        username);
+  }
+
+  /**
+   * Updates a mobile stop in scope with UPDATE_OFFICE permission. Omitted fields retain their
+   * values. Set both coordinates to null to clear them.
+   */
   @Transactional
   public CommandProcessingResult update(long officeId, long stopId, String body) {
     var actor = context.authenticatedUser();
@@ -108,6 +118,11 @@ public class OfficeMobileStopService {
             .findFirst()
             .orElseThrow(OfficeMobileStopService::stopNotFound);
     Stop stop = parse(body, current);
+    updateStop(stop, actor.getUsername());
+    return result(officeId, stopId);
+  }
+
+  private void updateStop(Stop stop, String username) {
     jdbc.update(
         """
         UPDATE m_office_mobile_stop
@@ -123,12 +138,12 @@ public class OfficeMobileStopService {
         LocalTime.parse(stop.arrivalTime()),
         LocalTime.parse(stop.departureTime()),
         stop.active(),
-        actor.getUsername(),
-        officeId,
-        stopId);
-    return result(officeId, stopId);
+        username,
+        stop.officeId(),
+        stop.id());
   }
 
+  /** Soft-deletes a stop in scope with UPDATE_OFFICE permission. */
   @Transactional
   public CommandProcessingResult delete(long officeId, long stopId) {
     var actor = context.authenticatedUser();
@@ -162,17 +177,45 @@ public class OfficeMobileStopService {
       throw invalid("body", "A mobile stop request must be an object.");
     }
     JsonObject fields = request.getAsJsonObject();
-    String name = text(fields, "stopName", current.stopName());
+    String name = stopName(fields, current.stopName());
+    String address = text(fields, "address", current.address());
+    Coordinates coordinates = coordinates(fields, current);
+    Schedule schedule = schedule(fields, current);
+    return new Stop(
+        current.id(),
+        current.officeId(),
+        name,
+        address,
+        coordinates.latitude(),
+        coordinates.longitude(),
+        schedule.weekday().name(),
+        schedule.arrival().toString(),
+        schedule.departure().toString(),
+        active(fields, current.active()));
+  }
+
+  private static String stopName(JsonObject fields, String fallback) {
+    String name = text(fields, "stopName", fallback);
     if (name == null || name.isBlank() || name.codePointCount(0, name.length()) > 255) {
       throw invalid("stopName", "stopName must contain 1 to 255 characters.");
     }
-    String address = text(fields, "address", current.address());
+    return name;
+  }
+
+  private record Coordinates(BigDecimal latitude, BigDecimal longitude) {}
+
+  private static Coordinates coordinates(JsonObject fields, Stop current) {
     BigDecimal latitude = coordinate(fields, "latitude", current.latitude(), 90);
     BigDecimal longitude = coordinate(fields, "longitude", current.longitude(), 180);
     if ((latitude == null) != (longitude == null)) {
       throw invalid("coordinates", "Send latitude and longitude together.");
     }
+    return new Coordinates(latitude, longitude);
+  }
 
+  private record Schedule(DayOfWeek weekday, LocalTime arrival, LocalTime departure) {}
+
+  private static Schedule schedule(JsonObject fields, Stop current) {
     String day = text(fields, "weekday", current.weekday());
     DayOfWeek weekday;
     try {
@@ -186,21 +229,16 @@ public class OfficeMobileStopService {
       throw invalid(
           "departureTime", "departureTime must be later than arrivalTime on the same day.");
     }
+    return new Schedule(weekday, arrival, departure);
+  }
+
+  private static boolean active(JsonObject fields, boolean fallback) {
     JsonElement active = fields.get("active");
-    if (active != null && (!active.isJsonPrimitive() || !active.getAsJsonPrimitive().isBoolean())) {
+    if (active == null) return fallback;
+    if (!active.isJsonPrimitive() || !active.getAsJsonPrimitive().isBoolean()) {
       throw invalid("active", "active must be true or false.");
     }
-    return new Stop(
-        current.id(),
-        current.officeId(),
-        name,
-        address,
-        latitude,
-        longitude,
-        weekday.name(),
-        arrival.toString(),
-        departure.toString(),
-        active == null ? current.active() : active.getAsBoolean());
+    return active.getAsBoolean();
   }
 
   private static String text(JsonObject fields, String field, String fallback) {

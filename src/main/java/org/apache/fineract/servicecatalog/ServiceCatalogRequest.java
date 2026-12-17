@@ -11,7 +11,9 @@ import static org.apache.fineract.office.service.OfficeOperationalService.error;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import org.apache.fineract.infrastructure.core.serialization.FromJsonHelper;
 
 record ServiceCatalogRequest(JsonObject fields) {
@@ -84,9 +86,10 @@ record ServiceCatalogRequest(JsonObject fields) {
       throw invalid("documentTypeIds", "documentTypeIds must be an array of positive IDs.");
     }
     List<Long> ids = new ArrayList<>();
+    Set<Long> seen = new HashSet<>();
     for (JsonElement item : value.getAsJsonArray()) {
       Long id = nullableId("documentTypeIds", item);
-      if (id == null || ids.contains(id)) {
+      if (id == null || !seen.add(id)) {
         throw invalid("documentTypeIds", "Each document type ID must be present and unique.");
       }
       ids.add(id);

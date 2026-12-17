@@ -19,7 +19,25 @@
             <column name="updated_on" type="timestamp" defaultValueComputed="CURRENT_TIMESTAMP"><constraints nullable="false"/></column>
             <column name="deleted_on" type="timestamp"/>
         </createTable>
+    </changeSet>
+
+    <changeSet author="fineract" id="mx-743-service-catalog-live-code-pg" dbms="postgresql">
+        <preConditions onFail="MARK_RAN">
+            <not><indexExists tableName="m_service_catalog" indexName="uq_service_catalog_code"/></not>
+        </preConditions>
         <sql>CREATE UNIQUE INDEX uq_service_catalog_code ON m_service_catalog (code) WHERE deleted_on IS NULL</sql>
+    </changeSet>
+
+    <changeSet author="fineract" id="mx-743-service-catalog-live-code-mysql" dbms="mysql,mariadb">
+        <preConditions onFail="MARK_RAN">
+            <not><indexExists tableName="m_service_catalog" indexName="uq_service_catalog_code"/></not>
+        </preConditions>
+        <sql>
+            ALTER TABLE m_service_catalog
+                ADD COLUMN live_code varchar(100)
+                    GENERATED ALWAYS AS (CASE WHEN deleted_on IS NULL THEN code ELSE NULL END) STORED,
+                ADD UNIQUE INDEX uq_service_catalog_code (live_code)
+        </sql>
     </changeSet>
 
     <changeSet author="fineract" id="mx-743-service-requirement">
@@ -69,13 +87,55 @@
         </createIndex>
     </changeSet>
 
-    <changeSet author="fineract" id="mx-743-service-catalog-permissions">
-        <preConditions><tableExists tableName="m_permission"/></preConditions>
-        <sql>
-            INSERT INTO m_permission (grouping, code, entity_name, action_name, can_maker_checker)
-            SELECT 'organisation', a.action || '_SERVICECATALOG', 'SERVICECATALOG', a.action, false
-            FROM (VALUES ('READ'), ('CREATE'), ('UPDATE'), ('DELETE')) AS a(action)
-            WHERE NOT EXISTS (SELECT 1 FROM m_permission p WHERE p.code=a.action || '_SERVICECATALOG');
-        </sql>
+    <changeSet author="fineract" id="mx-743-service-catalog-permissions-read" objectQuotingStrategy="QUOTE_ALL_OBJECTS">
+        <preConditions onFail="MARK_RAN">
+            <sqlCheck expectedResult="0">SELECT COUNT(*) FROM m_permission WHERE code='READ_SERVICECATALOG'</sqlCheck>
+        </preConditions>
+        <insert tableName="m_permission">
+            <column name="grouping" value="organisation"/>
+            <column name="code" value="READ_SERVICECATALOG"/>
+            <column name="entity_name" value="SERVICECATALOG"/>
+            <column name="action_name" value="READ"/>
+            <column name="can_maker_checker" valueBoolean="false"/>
+        </insert>
+    </changeSet>
+
+    <changeSet author="fineract" id="mx-743-service-catalog-permissions-create" objectQuotingStrategy="QUOTE_ALL_OBJECTS">
+        <preConditions onFail="MARK_RAN">
+            <sqlCheck expectedResult="0">SELECT COUNT(*) FROM m_permission WHERE code='CREATE_SERVICECATALOG'</sqlCheck>
+        </preConditions>
+        <insert tableName="m_permission">
+            <column name="grouping" value="organisation"/>
+            <column name="code" value="CREATE_SERVICECATALOG"/>
+            <column name="entity_name" value="SERVICECATALOG"/>
+            <column name="action_name" value="CREATE"/>
+            <column name="can_maker_checker" valueBoolean="false"/>
+        </insert>
+    </changeSet>
+
+    <changeSet author="fineract" id="mx-743-service-catalog-permissions-update" objectQuotingStrategy="QUOTE_ALL_OBJECTS">
+        <preConditions onFail="MARK_RAN">
+            <sqlCheck expectedResult="0">SELECT COUNT(*) FROM m_permission WHERE code='UPDATE_SERVICECATALOG'</sqlCheck>
+        </preConditions>
+        <insert tableName="m_permission">
+            <column name="grouping" value="organisation"/>
+            <column name="code" value="UPDATE_SERVICECATALOG"/>
+            <column name="entity_name" value="SERVICECATALOG"/>
+            <column name="action_name" value="UPDATE"/>
+            <column name="can_maker_checker" valueBoolean="false"/>
+        </insert>
+    </changeSet>
+
+    <changeSet author="fineract" id="mx-743-service-catalog-permissions-delete" objectQuotingStrategy="QUOTE_ALL_OBJECTS">
+        <preConditions onFail="MARK_RAN">
+            <sqlCheck expectedResult="0">SELECT COUNT(*) FROM m_permission WHERE code='DELETE_SERVICECATALOG'</sqlCheck>
+        </preConditions>
+        <insert tableName="m_permission">
+            <column name="grouping" value="organisation"/>
+            <column name="code" value="DELETE_SERVICECATALOG"/>
+            <column name="entity_name" value="SERVICECATALOG"/>
+            <column name="action_name" value="DELETE"/>
+            <column name="can_maker_checker" valueBoolean="false"/>
+        </insert>
     </changeSet>
 </databaseChangeLog>

@@ -81,6 +81,7 @@ public class CashManagementPlatformServiceImpl
   @Transactional(readOnly = true)
   public CashierClosingContextData closingContext(
       final Long cashierId, final String currencyCode, final LocalDate businessDate) {
+    jdbcTemplate.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ");
     final AppUser user = context.authenticatedUser();
     user.validateHasPermissionTo("READ_CASHIER_CLOSING");
     return context(cashierId, currencyCode, dateOrToday(businessDate), user, false);
@@ -159,11 +160,10 @@ public class CashManagementPlatformServiceImpl
             overdue ? date : null);
     final BigDecimal checkTotal = sumChecks(checks);
     final BigDecimal actual = cashTotal.add(checkTotal);
-    // The historical position includes cash returned after the drawer's business date.
-    final BigDecimal settledCash =
-        overdue
-            ? position.expectedAmount().subtract(sumChecks(position.eligibleChecks()))
-            : cashTotal;
+    // A closing can settle only cash attributed to its own business date.
+    final BigDecimal drawerCash =
+        position.expectedAmount().subtract(sumChecks(position.eligibleChecks()));
+    final BigDecimal settledCash = overdue ? drawerCash : cashTotal.min(drawerCash);
     if (settledCash.signum() < 0) {
       throw invalid(
           "closing.balance.negative",
@@ -316,7 +316,8 @@ public class CashManagementPlatformServiceImpl
             request.idempotencyKey() + ":settlement");
     jdbcTemplate.update(
         "UPDATE m_cashier_reconciliation SET cashier_transaction_id=?, accounting_transaction_id=?,"
-            + " settled_cash_total=? WHERE id=?",
+            + " settled_cash_total=?, completed_on_utc=(clock_timestamp() AT TIME ZONE 'UTC')"
+            + " WHERE id=?",
         settlement.resourceId(),
         settlement.transactionId(),
         settledCash,
@@ -830,7 +831,10 @@ public class CashManagementPlatformServiceImpl
     }
     if (cutoff != null) {
       sql +=
-          " AND CAST(d.created_on_utc AS date)<=:cutoff AND (pc.id IS NULL OR EXISTS"
+          " AND COALESCE((SELECT st.transaction_date FROM m_savings_account_transaction st"
+              + " WHERE st.id=d.savings_transaction_id),"
+              + " CAST(COALESCE(d.completed_on_utc,d.created_on_utc) AS date))<=:cutoff"
+              + " AND (pc.id IS NULL OR EXISTS"
               + " (SELECT 1 FROM m_cash_drawer_pickup_currency p WHERE p.id=pc.pickup_currency_id"
               + " AND p.business_date<=:cutoff))";
       params.put("cutoff", cutoff);

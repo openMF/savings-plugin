@@ -106,7 +106,7 @@ class ServicePaymentCatalogApiHttpIntegrationTest extends SavingsIntegrationTest
         FROM m_currency WHERE code=%s;
         """,
         noDenominationCurrency);
-    long office = seedCashier("WEB1495 Service Office", CASHIER);
+    long office = seedCashier("WEB1495 Service Office", CASHIER, "mifos");
     seedTeller(office);
   }
 
@@ -221,7 +221,7 @@ class ServicePaymentCatalogApiHttpIntegrationTest extends SavingsIntegrationTest
             .jsonPath()
             .getLong("id");
     String disabledCashier = "mx743-disabled-service-cashier";
-    long officeId = seedCashier("MX743 Empty Service Office", disabledCashier);
+    long officeId = seedCashier("MX743 Empty Service Office", disabledCashier, TELLER);
     String branch = "/v2/offices/" + officeId;
     ok(
         "mifos",
@@ -448,7 +448,7 @@ class ServicePaymentCatalogApiHttpIntegrationTest extends SavingsIntegrationTest
         + "}";
   }
 
-  private static long seedCashier(String officeName, String username) {
+  private static long seedCashier(String officeName, String username, String roleSourceUser) {
     final long office =
         resource(
             ok(
@@ -496,7 +496,6 @@ class ServicePaymentCatalogApiHttpIntegrationTest extends SavingsIntegrationTest
             + "\",\"endDate\":\""
             + LocalDate.parse(date).plusDays(1)
             + "\",\"dateFormat\":\"yyyy-MM-dd\",\"locale\":\"en\"}");
-    // The cashier posts payments with the administrator role, as in the WEB-1259 suite.
     executeSqlInDefaultTenant(
         """
         INSERT INTO m_appuser (
@@ -507,10 +506,10 @@ class ServicePaymentCatalogApiHttpIntegrationTest extends SavingsIntegrationTest
                  true,true,true,true,CURRENT_DATE,true FROM m_appuser WHERE username='mifos';
         INSERT INTO m_appuser_role (appuser_id,role_id)
         SELECT u.id,ar.role_id FROM m_appuser u,m_appuser_role ar JOIN m_appuser m
-          ON m.id=ar.appuser_id AND m.username='mifos'
+          ON m.id=ar.appuser_id AND m.username=%s
         WHERE u.username=%s ON CONFLICT DO NOTHING;
         """,
-        office, staff, username, username + "@example.test", username);
+        office, staff, username, username + "@example.test", roleSourceUser, username);
     return office;
   }
 

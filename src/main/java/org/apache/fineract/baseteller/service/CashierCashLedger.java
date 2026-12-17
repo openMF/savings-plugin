@@ -47,17 +47,20 @@ public final class CashierCashLedger {
       SELECT ct.cashier_id, UPPER(ct.currency_code) currency, ct.txn_date movement_date,
         CASE ct.txn_type
           WHEN 101 THEN 'CREDIT'
-          WHEN 102 THEN CASE WHEN
-            NOT EXISTS (SELECT 1 FROM m_cash_allocation a WHERE a.source_cashier_transaction_id=ct.id)
+          WHEN 102 THEN CASE
+            WHEN EXISTS (SELECT 1 FROM m_cashier_reconciliation r WHERE r.cashier_transaction_id=ct.id)
+              THEN 'CLOSING_DEBIT'
+            WHEN NOT EXISTS (SELECT 1 FROM m_cash_allocation a WHERE a.source_cashier_transaction_id=ct.id)
             AND NOT EXISTS (SELECT 1 FROM m_cash_teller_transfer_currency t WHERE t.source_cashier_transaction_id=ct.id)
             AND NOT EXISTS (SELECT 1 FROM m_cash_drawer_pickup_currency p WHERE p.source_cashier_transaction_id=ct.id)
             AND NOT EXISTS (SELECT 1 FROM m_cash_operation_transaction p WHERE p.cashier_transaction_id=ct.id)
-            AND NOT EXISTS (SELECT 1 FROM m_cashier_reconciliation r WHERE r.cashier_transaction_id=ct.id)
             THEN 'UNASSIGNED_SETTLEMENT' ELSE 'DEBIT' END
           WHEN 103 THEN 'CREDIT'
           WHEN 104 THEN 'DEBIT'
         END kind, ct.txn_amount amount,
-        COALESCE(ct.created_date, CAST(ct.txn_date AS timestamp)) posted_at, ct.id sort_id
+        GREATEST(COALESCE(ct.created_date, CAST(ct.txn_date AS timestamp)),
+          (SELECT MAX(r.completed_on_utc) FROM m_cashier_reconciliation r
+            WHERE r.cashier_transaction_id=ct.id AND ct.txn_type=102)) posted_at, ct.id sort_id
       FROM m_cashier_transactions ct JOIN drawers d ON d.id=ct.cashier_id
       WHERE ct.txn_type IN (101,102,103,104)
       UNION ALL
@@ -87,6 +90,10 @@ public final class CashierCashLedger {
 
   private CashierCashLedger() {}
 
+  /**
+   * Returns cash attributed to the requested drawer business date using known movements through the
+   * current business date. Later returns through that cutoff can reduce the dated balance.
+   */
   public static BigDecimal balanceOn(
       NamedParameterJdbcTemplate jdbc,
       long cashierId,
@@ -113,6 +120,7 @@ public final class CashierCashLedger {
     return ledger.days.getOrDefault(date, BigDecimal.ZERO);
   }
 
+  /** Returns cashiers in the office with unsettled cash on any recorded business date. */
   public static List<Long> cashiersWithUnsettledCash(
       NamedParameterJdbcTemplate jdbc, long officeId) {
     String sql =
@@ -149,21 +157,27 @@ public final class CashierCashLedger {
   private enum Movement {
     CREDIT,
     DEBIT,
+    CLOSING_DEBIT,
     CLOSING_SHORTAGE,
     UNASSIGNED_SETTLEMENT
   }
 
   private static final class DrawerBalance {
     private final TreeMap<LocalDate, BigDecimal> days = new TreeMap<>();
+    private BigDecimal unmatchedDebits = BigDecimal.ZERO;
 
     void apply(LocalDate date, Movement movement, BigDecimal amount) {
       if (amount.signum() <= 0) return;
       if (movement == Movement.CREDIT) {
-        days.merge(date, amount, BigDecimal::add);
+        // Legacy transaction-start timestamps can list a refund before its funding.
+        BigDecimal matched = unmatchedDebits.min(amount);
+        unmatchedDebits = unmatchedDebits.subtract(matched);
+        BigDecimal available = amount.subtract(matched);
+        if (available.signum() > 0) days.merge(date, available, BigDecimal::add);
         return;
       }
-      if (movement == Movement.CLOSING_SHORTAGE) {
-        // A cashier already accounted for this missing cash in the completed closing.
+      if (movement == Movement.CLOSING_DEBIT || movement == Movement.CLOSING_SHORTAGE) {
+        // Linked settlements and recorded shortages belong solely to the closing's business date.
         debit(date, amount);
         return;
       }
@@ -176,6 +190,7 @@ public final class CashierCashLedger {
       while (remaining.signum() > 0 && !days.isEmpty()) {
         remaining = debit(days.firstKey(), remaining);
       }
+      unmatchedDebits = unmatchedDebits.add(remaining);
     }
 
     private BigDecimal debit(LocalDate date, BigDecimal amount) {

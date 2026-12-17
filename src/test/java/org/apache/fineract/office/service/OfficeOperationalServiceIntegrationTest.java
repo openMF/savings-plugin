@@ -16,6 +16,7 @@ import static org.mockito.Mockito.when;
 
 import com.google.gson.JsonParser;
 import jakarta.ws.rs.WebApplicationException;
+import java.sql.SQLException;
 import java.time.LocalDate;
 import java.util.HashMap;
 import java.util.Map;
@@ -43,6 +44,7 @@ import org.apache.fineract.useradministration.domain.AppUser;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.dao.ConcurrencyFailureException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
@@ -137,7 +139,7 @@ class OfficeOperationalServiceIntegrationTest {
               .findCorrectDatabaseImplementation(new JdbcConnection(connection));
       var liquibase =
           new Liquibase(
-              "db/changelog/tenant/module/savings/parts/118-office-operational-profile.xml",
+              "db/changelog/tenant/module/savings/parts/120-office-operational-profile.xml",
               new ClassLoaderResourceAccessor(),
               database);
       liquibase.update(new Contexts(), new LabelExpression());
@@ -276,6 +278,63 @@ class OfficeOperationalServiceIntegrationTest {
     }
     assertEquals(
         0L, jdbc.queryForObject("SELECT COUNT(*) FROM m_cashier_transactions", Long.class));
+  }
+
+  @Test
+  void fixedSnapshotCannotPostAfterFirstDisable() {
+    try (var executor = Executors.newSingleThreadExecutor()) {
+      var rejected =
+          assertThrows(
+              ConcurrencyFailureException.class,
+              () ->
+                  transaction.executeWithoutResult(
+                      ignored -> {
+                        jdbc.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ");
+                        assertEquals(Status.ACTIVE, service.profile(2).status());
+                        OfficeOperationalGuard.requireActive(jdbc, 1);
+                        try {
+                          executor
+                              .submit(
+                                  () -> {
+                                    ThreadLocalContextUtil.setBusinessDates(
+                                        new HashMap<>(
+                                            Map.of(BusinessDateType.BUSINESS_DATE, TODAY)));
+                                    try {
+                                      transaction.executeWithoutResult(
+                                          status -> service.changeStatus(2, "disable", BODY));
+                                    } finally {
+                                      ThreadLocalContextUtil.setBusinessDates(new HashMap<>());
+                                    }
+                                  })
+                              .get(10, TimeUnit.SECONDS);
+                        } catch (InterruptedException e) {
+                          Thread.currentThread().interrupt();
+                          throw new AssertionError(e);
+                        } catch (ExecutionException | TimeoutException e) {
+                          throw new AssertionError(e);
+                        }
+                        OfficeOperationalGuard.requireActive(jdbc, 2);
+                      }));
+      assertEquals("40001", ((SQLException) rejected.getMostSpecificCause()).getSQLState());
+    }
+    assertEquals(Status.DISABLED, service.profile(2).status());
+  }
+
+  @Test
+  void refundOrderedBeforeItsFundingDoesNotLeaveDrawerCashOutstanding() {
+    jdbc.update("INSERT INTO m_tellers VALUES (3, 2)");
+    jdbc.update("INSERT INTO m_cashiers VALUES (7, 3)");
+    jdbc.update(
+        """
+        INSERT INTO m_cashier_transactions
+          (id, cashier_id, txn_type, txn_date, currency_code, txn_amount, created_date)
+        VALUES (10, 7, 101, ?, 'USD', 100, TIMESTAMP '2026-12-12 13:01:00'),
+               (11, 7, 102, ?, 'USD', 100, TIMESTAMP '2026-12-12 13:00:00')
+        """,
+        TODAY,
+        TODAY);
+    transaction.executeWithoutResult(ignored -> service.changeStatus(2, "disable", BODY));
+    assertEquals(Status.DISABLED, service.profile(2).status());
   }
 
   private WebApplicationException rejectedDisable(long officeId) {

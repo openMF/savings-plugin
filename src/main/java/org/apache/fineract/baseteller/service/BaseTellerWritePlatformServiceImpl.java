@@ -307,7 +307,7 @@ public class BaseTellerWritePlatformServiceImpl implements BaseTellerWritePlatfo
     }
     jdbcTemplate.update(
         "UPDATE m_base_teller_returned_check_payment SET cashier_transaction_id = ?,"
-            + " completed_on_utc = CURRENT_TIMESTAMP WHERE id = ?",
+            + " completed_on_utc = (clock_timestamp() AT TIME ZONE 'UTC') WHERE id = ?",
         cashierTransactionId,
         settlementId);
     return readPlatformService.retrieveReturnedCheckReceipt(receiptNumber);
@@ -422,8 +422,8 @@ public class BaseTellerWritePlatformServiceImpl implements BaseTellerWritePlatfo
 
   private void completeOpeningOperation(final String idempotencyKey) {
     jdbcTemplate.update(
-        "UPDATE m_base_teller_savings_opening SET status = ?, completed_on_utc = CURRENT_TIMESTAMP"
-            + " WHERE idempotency_key = ?",
+        "UPDATE m_base_teller_savings_opening SET status = ?, completed_on_utc = (clock_timestamp()"
+            + " AT TIME ZONE 'UTC') WHERE idempotency_key = ?",
         BaseTellerOpeningStatus.COMPLETED.name(),
         idempotencyKey);
   }
@@ -579,8 +579,8 @@ public class BaseTellerWritePlatformServiceImpl implements BaseTellerWritePlatfo
 
   private void completeDepositOperation(final String idempotencyKey) {
     jdbcTemplate.update(
-        "UPDATE m_base_teller_deposit SET status = ?, completed_on_utc = CURRENT_TIMESTAMP"
-            + " WHERE idempotency_key = ?",
+        "UPDATE m_base_teller_deposit SET status = ?, completed_on_utc = (clock_timestamp() AT TIME"
+            + " ZONE 'UTC') WHERE idempotency_key = ?",
         BaseTellerDepositStatus.COMPLETED.name(),
         idempotencyKey);
   }
@@ -620,7 +620,7 @@ public class BaseTellerWritePlatformServiceImpl implements BaseTellerWritePlatfo
             "SELECT rc.id, rc.amount, rc.currency_code, rc.status, rc.office_id, rc.origin_type"
                 + " FROM m_base_teller_returned_check rc"
                 + " JOIN m_office off ON off.id = rc.office_id"
-                + " WHERE rc.id = :id AND off.hierarchy LIKE :officeHierarchy FOR UPDATE",
+                + " WHERE rc.id = :id AND off.hierarchy LIKE :officeHierarchy FOR UPDATE OF rc",
             Map.of("id", returnedCheckId, "officeHierarchy", user.getOffice().getHierarchy() + "%"),
             (rs, row) ->
                 new ReturnedCheckForSettlement(
@@ -716,7 +716,7 @@ public class BaseTellerWritePlatformServiceImpl implements BaseTellerWritePlatfo
         "INSERT INTO m_cashier_transactions"
             + " (cashier_id, txn_type, txn_date, txn_amount, txn_note, entity_type,"
             + " entity_id, currency_code, created_date)"
-            + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)",
+            + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, (clock_timestamp() AT TIME ZONE 'UTC'))",
         cashier.getId(),
         CASHIER_TXN_CASH_IN,
         transactionDate,

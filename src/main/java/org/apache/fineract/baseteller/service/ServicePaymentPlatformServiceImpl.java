@@ -433,7 +433,7 @@ public class ServicePaymentPlatformServiceImpl
     jdbcTemplate.update(
         "INSERT INTO m_cashier_transactions"
             + " (cashier_id,txn_type,txn_date,txn_amount,txn_note,entity_type,entity_id,currency_code,created_date)"
-            + " VALUES (?,?,?,?,?,?,?,?,CURRENT_TIMESTAMP)",
+            + " VALUES (?,?,?,?,?,?,?,?,(clock_timestamp() AT TIME ZONE 'UTC'))",
         cashier.getId(),
         CASH_IN,
         date,

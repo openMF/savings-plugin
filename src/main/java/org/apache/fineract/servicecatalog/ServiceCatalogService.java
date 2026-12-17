@@ -26,6 +26,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
+/** Manages the tenant service catalog, its requirements and office assignment links. */
 @Service
 @RequiredArgsConstructor
 public class ServiceCatalogService {
@@ -49,6 +50,7 @@ public class ServiceCatalogService {
   private final PlatformSecurityContext context;
   private final FromJsonHelper json;
 
+  /** A catalog service and its current availability. */
   public record CatalogEntry(
       Long id,
       String code,
@@ -58,6 +60,7 @@ public class ServiceCatalogService {
       String customerInstructions,
       boolean active) {}
 
+  /** A service requirement with its accepted document type identifiers. */
   public record Requirement(
       Long id,
       long serviceId,
@@ -70,6 +73,7 @@ public class ServiceCatalogService {
 
   private record CatalogRow(CatalogEntry entry, boolean codeLocked) {}
 
+  /** Lists live catalog services that match the supplied filters. */
   public List<CatalogEntry> list(String active, String category, String query) {
     actor("READ");
     StringBuilder sql = new StringBuilder(CATALOG);
@@ -99,11 +103,13 @@ public class ServiceCatalogService {
     return named.query(sql.toString(), params, (rs, row) -> catalog(rs, row).entry());
   }
 
+  /** Returns a live catalog service by identifier. */
   public CatalogEntry get(long id) {
     actor("READ");
     return catalog(id, false).entry();
   }
 
+  /** Creates a catalog service with a unique live code. */
   @Transactional
   public CommandProcessingResult create(String body) {
     String username = actor("CREATE");
@@ -133,6 +139,7 @@ public class ServiceCatalogService {
     }
   }
 
+  /** Updates a catalog service and propagates its inherited name. */
   @Transactional
   public CommandProcessingResult update(long id, String body) {
     String username = actor("UPDATE");
@@ -176,6 +183,7 @@ public class ServiceCatalogService {
     return result(id);
   }
 
+  /** Updates the availability of a catalog service. */
   @Transactional
   public CommandProcessingResult changeAvailability(long id, String command) {
     String username = actor("UPDATE");
@@ -193,6 +201,7 @@ public class ServiceCatalogService {
     return result(id);
   }
 
+  /** Soft-deletes a catalog service that has no office assignments. */
   @Transactional
   public CommandProcessingResult delete(long id) {
     String username = actor("DELETE");
@@ -231,6 +240,7 @@ public class ServiceCatalogService {
     return service.entry().name();
   }
 
+  /** Lists live requirements of a service in display order. */
   public List<Requirement> listRequirements(long id) {
     actor("READ");
     catalog(id, false);
@@ -238,11 +248,13 @@ public class ServiceCatalogService {
         REQUIREMENTS + " ORDER BY r.display_order, r.id", ServiceCatalogService::requirement, id);
   }
 
+  /** Returns a live requirement belonging to the catalog service. */
   public Requirement getRequirement(long id, long requirementId) {
     actor("READ");
     return requirement(id, requirementId);
   }
 
+  /** Adds a requirement and its accepted document types. */
   @Transactional
   public CommandProcessingResult createRequirement(long id, String body) {
     String username = actor("CREATE");
@@ -269,6 +281,7 @@ public class ServiceCatalogService {
     return result(requirementId);
   }
 
+  /** Updates a requirement and its accepted document types. */
   @Transactional
   public CommandProcessingResult updateRequirement(long id, long requirementId, String body) {
     String username = actor("UPDATE");
@@ -293,6 +306,7 @@ public class ServiceCatalogService {
     return result(requirementId);
   }
 
+  /** Soft-deletes a requirement belonging to the catalog service. */
   @Transactional
   public CommandProcessingResult deleteRequirement(long id, long requirementId) {
     String username = actor("DELETE");
@@ -314,10 +328,15 @@ public class ServiceCatalogService {
     var p = ServiceCatalogRequest.parse(json, body);
     Long category = p.id("categoryCvId", current.categoryCvId());
     if (category != null) validateCodeValues("categoryCvId", List.of(category));
+    String name = p.text("name", current.name(), 255, true);
+    // Assignments use Fineract's String.length() validation when they inherit this name.
+    if (name.length() > 255) {
+      throw invalid("name", "name must contain 1 to 255 characters.");
+    }
     return new CatalogEntry(
         current.id(),
         p.text("code", current.code(), 100, true),
-        p.text("name", current.name(), 255, true),
+        name,
         p.text("description", current.description(), Integer.MAX_VALUE, false),
         category,
         p.text("customerInstructions", current.customerInstructions(), Integer.MAX_VALUE, false),
