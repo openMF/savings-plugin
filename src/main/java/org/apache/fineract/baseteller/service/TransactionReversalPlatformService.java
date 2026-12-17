@@ -549,6 +549,9 @@ public class TransactionReversalPlatformService {
                                     : accountingClosed(source, historyId)
                                         ? "The accounting period is closed."
                                         : null;
+    if (reason == null && OfficeOperationalGuard.isDisabled(jdbc, source.officeId())) {
+      reason = "This office is disabled.";
+    }
     if (reason == null) {
       String permission = nativePermission(historyId, source);
       if (permission != null

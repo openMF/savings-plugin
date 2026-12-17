@@ -467,6 +467,29 @@ class TransactionReversalsApiHttpIntegrationTest extends SavingsIntegrationTestB
             "denominations.find { it.denominationId == '" + denomination + "' }.availableQuantity");
   }
 
+  private static void assertDisabledOfficeDiscovery(String history, String searchPath) {
+    executeSqlInDefaultTenant(
+        """
+        INSERT INTO m_office_operational_profile(office_id,status,created_by,updated_by)
+        VALUES (%s,'DISABLED','mifos','mifos');
+        """,
+        officeId);
+    try {
+      var detail = ok(ACTOR, "GET", ROOT + "/" + history, null).jsonPath();
+      assertFalse(detail.getBoolean("eligibility.reversible"));
+      assertEquals("This office is disabled.", detail.getString("eligibility.reason"));
+      var search = ok(ACTOR, "GET", searchPath, null).jsonPath();
+      int index = search.getList("items.original.historyId", String.class).indexOf(history);
+      assertTrue(index >= 0);
+      String eligibility = "items[" + index + "].eligibility.";
+      assertFalse(search.getBoolean(eligibility + "reversible"));
+      assertEquals("This office is disabled.", search.getString(eligibility + "reason"));
+    } finally {
+      executeSqlInDefaultTenant(
+          "DELETE FROM m_office_operational_profile WHERE office_id=%s;", officeId);
+    }
+  }
+
   private static String snapshot() {
     return querySingleValueInDefaultTenant(
         "SELECT CONCAT((SELECT COUNT(*) FROM m_transaction_reversal WHERE cashier_id="
@@ -503,6 +526,7 @@ class TransactionReversalsApiHttpIntegrationTest extends SavingsIntegrationTestB
         ok(ACTOR, "GET", ROOT + "/" + history, null)
             .jsonPath()
             .getBoolean("eligibility.reversible"));
+    assertDisabledOfficeDiscovery(history, searchPath);
     var original =
         ok(SUPERVISOR, "GET", "/v2/base-teller/transaction-history/" + history, null).jsonPath();
     assertEquals(history, original.getString("historyId"));

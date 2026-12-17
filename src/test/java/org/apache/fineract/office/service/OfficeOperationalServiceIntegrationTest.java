@@ -16,10 +16,12 @@ import static org.mockito.Mockito.when;
 
 import com.google.gson.JsonParser;
 import jakarta.ws.rs.WebApplicationException;
+import java.math.BigDecimal;
 import java.sql.SQLException;
 import java.time.LocalDate;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.TimeZone;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
@@ -33,6 +35,7 @@ import liquibase.Liquibase;
 import liquibase.database.DatabaseFactory;
 import liquibase.database.jvm.JdbcConnection;
 import liquibase.resource.ClassLoaderResourceAccessor;
+import org.apache.fineract.baseteller.service.CashierCashLedger;
 import org.apache.fineract.infrastructure.businessdate.domain.BusinessDateType;
 import org.apache.fineract.infrastructure.core.serialization.FromJsonHelper;
 import org.apache.fineract.infrastructure.core.service.ThreadLocalContextUtil;
@@ -44,6 +47,8 @@ import org.apache.fineract.useradministration.domain.AppUser;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.ResourceLock;
+import org.junit.jupiter.api.parallel.Resources;
 import org.springframework.dao.ConcurrencyFailureException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
@@ -335,6 +340,65 @@ class OfficeOperationalServiceIntegrationTest {
         TODAY);
     transaction.executeWithoutResult(ignored -> service.changeStatus(2, "disable", BODY));
     assertEquals(Status.DISABLED, service.profile(2).status());
+  }
+
+  @Test
+  void legacyReversalWaitsForItsOwnPaymentBeforeDebitingCash() {
+    var priorDay = TODAY.minusDays(1);
+    jdbc.update(
+        """
+        INSERT INTO m_cashier_transactions
+          (id, cashier_id, txn_type, txn_date, currency_code, txn_amount, created_date, entity_type, entity_id)
+        VALUES (10, 7, 103, ?, 'USD', 100, TIMESTAMP '2026-12-12 08:00:00', 'BASE_TELLER_SERVICE_PAYMENT', 1),
+               (11, 7, 103, ?, 'USD', 100, TIMESTAMP '2026-12-12 10:00:00', 'BASE_TELLER_SERVICE_PAYMENT', 2)
+        """,
+        priorDay,
+        TODAY);
+    jdbc.update(
+        """
+        INSERT INTO m_transaction_reversal
+          (cashier_id, currency_code, business_date, cash_effect, reversed_at, source_type, source_id)
+        VALUES (7, 'USD', ?, -100, TIMESTAMP '2026-12-12 09:00:00', 'SERVICE_PAYMENT', 2)
+        """,
+        TODAY);
+
+    assertCashBalance(priorDay, 100);
+    assertCashBalance(TODAY, 0);
+  }
+
+  @Test
+  @ResourceLock(Resources.TIME_ZONE)
+  void nativeAndPluginCashMovementsUseTheSameClock() {
+    TimeZone originalZone = TimeZone.getDefault();
+    TimeZone.setDefault(TimeZone.getTimeZone("Asia/Tokyo"));
+    try {
+      var priorDay = TODAY.minusDays(1);
+      jdbc.update(
+          """
+          INSERT INTO m_cashier_transactions
+            (id, cashier_id, txn_type, txn_date, currency_code, txn_amount, created_date, entity_type)
+          VALUES (10, 7, 103, ?, 'USD', 100, TIMESTAMP '2026-12-12 11:00:00', 'BASE_TELLER_SERVICE_PAYMENT'),
+                 (11, 7, 103, ?, 'USD', 100, TIMESTAMP '2026-12-12 09:00:00', 'BASE_TELLER_SERVICE_PAYMENT'),
+                 (12, 7, 102, ?, 'USD', 100, TIMESTAMP '2026-12-12 19:00:00', NULL)
+          """,
+          priorDay,
+          TODAY,
+          TODAY);
+
+      // The native return at 19:00 JST occurred before the backdated credit at 11:00 UTC.
+      assertCashBalance(priorDay, 100);
+      assertCashBalance(TODAY, 0);
+    } finally {
+      TimeZone.setDefault(originalZone);
+    }
+  }
+
+  private void assertCashBalance(LocalDate date, int expected) {
+    var ledger = new NamedParameterJdbcTemplate(jdbc);
+    assertEquals(
+        0,
+        CashierCashLedger.balanceOn(ledger, 7, "USD", date, TODAY)
+            .compareTo(BigDecimal.valueOf(expected)));
   }
 
   private WebApplicationException rejectedDisable(long officeId) {

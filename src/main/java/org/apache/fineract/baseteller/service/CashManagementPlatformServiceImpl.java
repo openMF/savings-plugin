@@ -163,7 +163,7 @@ public class CashManagementPlatformServiceImpl
     // A closing can settle only cash attributed to its own business date.
     final BigDecimal drawerCash =
         position.expectedAmount().subtract(sumChecks(position.eligibleChecks()));
-    final BigDecimal settledCash = overdue ? drawerCash : cashTotal.min(drawerCash);
+    final BigDecimal settledCash = cashTotal.min(drawerCash);
     if (settledCash.signum() < 0) {
       throw invalid(
           "closing.balance.negative",
@@ -538,6 +538,7 @@ public class CashManagementPlatformServiceImpl
   @Transactional(readOnly = true)
   public List<CashHoldingData> cashHoldings(
       final LocalDate businessDate, final Long cashierId, final String currencyCode) {
+    jdbcTemplate.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ");
     final AppUser user = context.authenticatedUser();
     user.validateHasPermissionTo("READ_CASH_HOLDINGS");
     final LocalDate date = dateOrToday(businessDate);

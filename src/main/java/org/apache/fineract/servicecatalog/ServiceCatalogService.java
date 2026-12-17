@@ -11,6 +11,9 @@ import static org.apache.fineract.servicecatalog.ServiceCatalogRequest.invalid;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
@@ -22,6 +25,7 @@ import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -39,9 +43,9 @@ public class ServiceCatalogService {
   private static final String REQUIREMENTS =
       """
       SELECT r.id, r.service_id, r.requirement_type, r.name, r.description, r.is_mandatory, r.display_order,
-        ARRAY(SELECT d.code_value_id FROM m_service_requirement_doc_type d
-              WHERE d.requirement_id=r.id ORDER BY d.code_value_id) AS document_type_ids
+        d.code_value_id
       FROM m_service_requirement r JOIN m_service_catalog s ON s.id=r.service_id
+      LEFT JOIN m_service_requirement_doc_type d ON d.requirement_id=r.id
       WHERE r.deleted_on IS NULL AND s.deleted_on IS NULL AND r.service_id=?
       """;
 
@@ -96,7 +100,8 @@ public class ServiceCatalogService {
       }
     }
     if (query != null && !query.isBlank()) {
-      sql.append(" AND (strpos(lower(code),lower(:q))>0 OR strpos(lower(name),lower(:q))>0)");
+      sql.append(
+          " AND (POSITION(lower(:q) IN lower(code))>0 OR POSITION(lower(:q) IN lower(name))>0)");
       params.addValue("q", query.strip());
     }
     sql.append(" ORDER BY lower(name), id");
@@ -116,23 +121,26 @@ public class ServiceCatalogService {
     CatalogEntry entry =
         catalogInput(body, new CatalogEntry(null, null, null, null, null, null, true));
     try {
-      Long id =
-          jdbc.queryForObject(
-              """
-              INSERT INTO m_service_catalog
-                  (code,name,description,category_cv_id,customer_instructions,is_active,created_by,updated_by)
-              VALUES (?,?,?,?,?,?,?,?) RETURNING id
-              """,
-              Long.class,
-              entry.code(),
-              entry.name(),
-              entry.description(),
-              entry.categoryCvId(),
-              entry.customerInstructions(),
-              entry.active(),
-              username,
-              username);
-      return result(id);
+      var params =
+          new MapSqlParameterSource()
+              .addValue("code", entry.code())
+              .addValue("name", entry.name())
+              .addValue("description", entry.description())
+              .addValue("categoryCvId", entry.categoryCvId())
+              .addValue("instructions", entry.customerInstructions())
+              .addValue("active", entry.active())
+              .addValue("username", username);
+      var key = new GeneratedKeyHolder();
+      named.update(
+          """
+          INSERT INTO m_service_catalog
+              (code,name,description,category_cv_id,customer_instructions,is_active,created_by,updated_by)
+          VALUES (:code,:name,:description,:categoryCvId,:instructions,:active,:username,:username)
+          """,
+          params,
+          key,
+          new String[] {"id"});
+      return result(key.getKey().longValue());
     } catch (DuplicateKeyException e) {
       throw error(
           400, "error.msg.service.catalog.code.duplicate", "This catalog code already exists.");
@@ -245,7 +253,9 @@ public class ServiceCatalogService {
     actor("READ");
     catalog(id, false);
     return jdbc.query(
-        REQUIREMENTS + " ORDER BY r.display_order, r.id", ServiceCatalogService::requirement, id);
+        REQUIREMENTS + " ORDER BY r.display_order, r.id, d.code_value_id",
+        ServiceCatalogService::requirements,
+        id);
   }
 
   /** Returns a live requirement belonging to the catalog service. */
@@ -261,22 +271,26 @@ public class ServiceCatalogService {
     catalog(id, true);
     Requirement req =
         requirementInput(body, new Requirement(null, id, null, null, null, true, 0, List.of()));
-    Long requirementId =
-        jdbc.queryForObject(
-            """
-            INSERT INTO m_service_requirement
-              (service_id,requirement_type,name,description,is_mandatory,display_order,created_by,updated_by)
-            VALUES (?,?,?,?,?,?,?,?) RETURNING id
-            """,
-            Long.class,
-            id,
-            req.requirementType(),
-            req.name(),
-            req.description(),
-            req.mandatory(),
-            req.displayOrder(),
-            username,
-            username);
+    var params =
+        new MapSqlParameterSource()
+            .addValue("serviceId", id)
+            .addValue("type", req.requirementType())
+            .addValue("name", req.name())
+            .addValue("description", req.description())
+            .addValue("mandatory", req.mandatory())
+            .addValue("displayOrder", req.displayOrder())
+            .addValue("username", username);
+    var key = new GeneratedKeyHolder();
+    named.update(
+        """
+        INSERT INTO m_service_requirement
+          (service_id,requirement_type,name,description,is_mandatory,display_order,created_by,updated_by)
+        VALUES (:serviceId,:type,:name,:description,:mandatory,:displayOrder,:username,:username)
+        """,
+        params,
+        key,
+        new String[] {"id"});
+    long requirementId = key.getKey().longValue();
     saveDocuments(requirementId, req.documentTypeIds());
     return result(requirementId);
   }
@@ -350,9 +364,11 @@ public class ServiceCatalogService {
         && named
                 .queryForList(
                     """
-                    SELECT cv.id FROM m_code_value cv JOIN m_code c ON c.id=cv.code_id
-                    WHERE cv.id IN (:ids) AND c.code_name='Customer Identifier'
-                    ORDER BY cv.id FOR KEY SHARE OF cv
+                    SELECT cv.id FROM m_code_value cv
+                    WHERE cv.id IN (:ids) AND EXISTS (
+                      SELECT 1 FROM m_code c WHERE c.id=cv.code_id AND c.code_name='Customer Identifier'
+                    )
+                    ORDER BY cv.id FOR UPDATE
                     """,
                     Map.of("ids", docs),
                     Long.class)
@@ -376,7 +392,7 @@ public class ServiceCatalogService {
     if (!ids.isEmpty()
         && named
                 .queryForList(
-                    "SELECT id FROM m_code_value WHERE id IN (:ids) ORDER BY id FOR KEY SHARE",
+                    "SELECT id FROM m_code_value WHERE id IN (:ids) ORDER BY id FOR UPDATE",
                     Map.of("ids", ids),
                     Long.class)
                 .size()
@@ -401,7 +417,11 @@ public class ServiceCatalogService {
 
   private Requirement requirement(long id, long requirementId) {
     return jdbc
-        .query(REQUIREMENTS + " AND r.id=?", ServiceCatalogService::requirement, id, requirementId)
+        .query(
+            REQUIREMENTS + " AND r.id=? ORDER BY d.code_value_id",
+            ServiceCatalogService::requirements,
+            id,
+            requirementId)
         .stream()
         .findFirst()
         .orElseThrow(ServiceCatalogService::requirementNotFound);
@@ -435,16 +455,32 @@ public class ServiceCatalogService {
         rs.getBoolean("code_locked"));
   }
 
-  private static Requirement requirement(ResultSet rs, int row) throws SQLException {
-    return new Requirement(
-        rs.getLong("id"),
-        rs.getLong("service_id"),
-        rs.getString("requirement_type"),
-        rs.getString("name"),
-        rs.getString("description"),
-        rs.getBoolean("is_mandatory"),
-        rs.getInt("display_order"),
-        List.of((Long[]) rs.getArray("document_type_ids").getArray()));
+  private static List<Requirement> requirements(ResultSet rs) throws SQLException {
+    record Row(Requirement requirement, List<Long> documentIds) {}
+    var rows = new LinkedHashMap<Long, Row>();
+    while (rs.next()) {
+      long id = rs.getLong("id");
+      Row row = rows.get(id);
+      if (row == null) {
+        List<Long> documentIds = new ArrayList<>();
+        row =
+            new Row(
+                new Requirement(
+                    id,
+                    rs.getLong("service_id"),
+                    rs.getString("requirement_type"),
+                    rs.getString("name"),
+                    rs.getString("description"),
+                    rs.getBoolean("is_mandatory"),
+                    rs.getInt("display_order"),
+                    Collections.unmodifiableList(documentIds)),
+                documentIds);
+        rows.put(id, row);
+      }
+      Long documentId = rs.getObject("code_value_id", Long.class);
+      if (documentId != null) row.documentIds().add(documentId);
+    }
+    return rows.values().stream().map(Row::requirement).toList();
   }
 
   private static CommandProcessingResult result(long id) {

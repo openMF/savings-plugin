@@ -85,14 +85,19 @@ public class OfficeOperationalGuard {
   }
 
   public static void checkStatus(JdbcTemplate jdbc, long officeId) {
-    if (!jdbc.queryForList(
+    if (isDisabled(jdbc, officeId)) {
+      throw new OfficeDisabledException(officeId);
+    }
+  }
+
+  /** Returns the office status visible to the current transaction. */
+  public static boolean isDisabled(JdbcTemplate jdbc, long officeId) {
+    return !jdbc.queryForList(
             "SELECT office_id FROM m_office_operational_profile WHERE office_id=? AND"
                 + " status='DISABLED'",
             Long.class,
             officeId)
-        .isEmpty()) {
-      throw new OfficeDisabledException(officeId);
-    }
+        .isEmpty();
   }
 
   static void lockStatusChange(JdbcTemplate jdbc, long officeId) {

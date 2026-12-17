@@ -232,7 +232,8 @@ class CashAllocationsApiHttpIntegrationTest extends SavingsIntegrationTestBase {
                   .extract()
                   .jsonPath();
           assertEquals((double) remaining, position.getDouble("expectedAmount"));
-          var closing = closingRequest(drawer, date, alreadyReturned == 0 ? 9 : remaining);
+          int counted = alreadyReturned == 0 ? 9 : remaining;
+          var closing = closingRequest(drawer, date, counted);
           for (int attempt = 0; attempt < 2; attempt++) {
             given(admin)
                 .body(closing)
@@ -246,19 +247,35 @@ class CashAllocationsApiHttpIntegrationTest extends SavingsIntegrationTestBase {
                 .body("differenceType", equalTo(alreadyReturned == 0 ? "SHORTAGE" : "BALANCED"));
           }
           assertEquals(
-              String.valueOf(remaining),
+              String.valueOf(counted),
               querySingleValueInDefaultTenant(
                   "SELECT TRIM_SCALE(settled_cash_total) FROM m_cashier_reconciliation WHERE"
                       + " cashier_id="
                       + drawer.cashierId()));
           assertEquals(
-              remaining == 0 ? "0" : "1",
+              counted == 0 ? "0" : "1",
               querySingleValueInDefaultTenant(
                   "SELECT COUNT(*) FROM m_cashier_reconciliation r JOIN m_cashier_transactions ct"
                       + " ON ct.id=r.cashier_transaction_id WHERE r.cashier_id="
                       + drawer.cashierId()
                       + " AND ct.txn_date=r.business_date AND ct.txn_amount="
-                      + remaining));
+                      + counted));
+          if (alreadyReturned == 0) {
+            setBusinessDate(admin, date);
+            double vaultInflows =
+                given(admin)
+                    .queryParam("custodianKey", "VAULT:" + drawer.officeId())
+                    .queryParam("currencyCode", currency)
+                    .queryParam("transactionType", "CASH")
+                    .get(API + "/v2/base-teller/cash-inventory")
+                    .then()
+                    .statusCode(200)
+                    .extract()
+                    .jsonPath()
+                    .getDouble("[0].accumulatedInflows");
+            assertEquals((double) counted, vaultInflows);
+            setBusinessDate(admin, nextDay);
+          }
           if (alreadyReturned > 0) {
             assertEquals(
                 "20",

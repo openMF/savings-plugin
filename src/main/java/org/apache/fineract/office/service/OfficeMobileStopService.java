@@ -25,6 +25,9 @@ import org.apache.fineract.infrastructure.core.serialization.FromJsonHelper;
 import org.apache.fineract.infrastructure.security.service.PlatformSecurityContext;
 import org.apache.fineract.office.service.OfficeOperationalService.OfficeType;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -41,6 +44,7 @@ public class OfficeMobileStopService {
       """;
 
   private final JdbcTemplate jdbc;
+  private final NamedParameterJdbcTemplate namedJdbc;
   private final PlatformSecurityContext context;
   private final OfficeOperationalService offices;
   private final FromJsonHelper json;
@@ -81,25 +85,31 @@ public class OfficeMobileStopService {
   }
 
   private Long insertStop(Stop stop, String username) {
-    return jdbc.queryForObject(
+    var params =
+        new MapSqlParameterSource()
+            .addValue("officeId", stop.officeId())
+            .addValue("stopName", stop.stopName())
+            .addValue("address", stop.address())
+            .addValue("latitude", stop.latitude())
+            .addValue("longitude", stop.longitude())
+            .addValue("weekday", DayOfWeek.valueOf(stop.weekday()).getValue())
+            .addValue("arrival", LocalTime.parse(stop.arrivalTime()))
+            .addValue("departure", LocalTime.parse(stop.departureTime()))
+            .addValue("active", stop.active())
+            .addValue("username", username);
+    var key = new GeneratedKeyHolder();
+    namedJdbc.update(
         """
         INSERT INTO m_office_mobile_stop
             (office_id, stop_name, address, latitude, longitude, weekday, arrival_time,
              departure_time, is_active, created_by, updated_by)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?) RETURNING id
+        VALUES (:officeId,:stopName,:address,:latitude,:longitude,:weekday,:arrival,
+                :departure,:active,:username,:username)
         """,
-        Long.class,
-        stop.officeId(),
-        stop.stopName(),
-        stop.address(),
-        stop.latitude(),
-        stop.longitude(),
-        DayOfWeek.valueOf(stop.weekday()).getValue(),
-        LocalTime.parse(stop.arrivalTime()),
-        LocalTime.parse(stop.departureTime()),
-        stop.active(),
-        username,
-        username);
+        params,
+        key,
+        new String[] {"id"});
+    return key.getKey().longValue();
   }
 
   /**

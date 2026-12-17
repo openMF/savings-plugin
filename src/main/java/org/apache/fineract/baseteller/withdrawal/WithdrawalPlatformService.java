@@ -356,7 +356,14 @@ public class WithdrawalPlatformService {
               + " enabled.");
     LocalDate date = DateUtils.getBusinessLocalDate();
     Cashier cashier = source(actor, date, posting);
-    if (posting) lockInventory();
+    if (posting) {
+      lockInventory();
+      Cashier current = source(actor, date);
+      if (!Objects.equals(current.officeId(), cashier.officeId())) {
+        throw invalid("source.assignment.changed", "The cashier assignment changed. Try again.");
+      }
+      cashier = current;
+    }
     Customer customer = customer(r.clientId(), actor);
     SavingsAccount a = domain(r.accountId(), actor, posting);
     if (!Objects.equals(a.getClient().getId(), r.clientId()))
