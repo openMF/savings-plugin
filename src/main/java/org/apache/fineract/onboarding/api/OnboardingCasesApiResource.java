@@ -60,9 +60,13 @@ public class OnboardingCasesApiResource {
       summary = "Retrieve the acquisition status board for a savings account",
       description =
           "Returns the six acquisition stages from explicit prospect events, Fineract savings"
-              + " lifecycle state, and posted non-reversed savings transactions. The supplied"
+              + " lifecycle state, and posted savings deposits and withdrawals, excluding reversed"
+              + " transactions and reversal entries. The supplied"
               + " account must belong to the supplied client and the authenticated user's office"
-              + " hierarchy.")
+              + " hierarchy. Completion values use UTC timestamps for prospect events and calendar"
+              + " dates for account lifecycle and transactions. A completed stage may have no"
+              + " recorded completion date. Transaction details include the numeric amount,"
+              + " its exact decimal representation (amountExact), and the account currency.")
   public AcquisitionBoardData retrieveAcquisitionBoard(
       @PathParam("clientId") final Long clientId,
       @PathParam("savingsAccountId") final Long savingsAccountId) {
