@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+ Copyright since 2026 Mifos Initiative
+
+ This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy
+ of the MPL was not distributed with this file, You can obtain one at http://mozilla.org/MPL/2.0/.
+-->
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.3.xsd">
+    <!--
+     WEB-1747: dual control. A second person signs a cash allocation from their own authenticated
+     session: the second custodian of a vault opening, or the receiving cashier of a drawer supply.
+     The signature is a single-use number, stored only as a hash, bound to the exact request (its
+     fingerprint), the initiator, the office and the business date, and it expires.
+    -->
+    <changeSet author="fineract" id="ss-125-1">
+        <comment>Create cash allocation signatures</comment>
+        <createTable tableName="m_cash_allocation_signature">
+            <column name="id" type="bigint" autoIncrement="true"><constraints primaryKey="true" nullable="false"/></column>
+            <column name="token_hash" type="varchar(64)"><constraints nullable="false" unique="true" uniqueConstraintName="uk_cash_allocation_signature_token"/></column>
+            <column name="request_fingerprint" type="varchar(64)"><constraints nullable="false"/></column>
+            <column name="operation_type" type="varchar(40)"><constraints nullable="false"/></column>
+            <column name="office_id" type="bigint"><constraints nullable="false"/></column>
+            <column name="business_date" type="date"><constraints nullable="false"/></column>
+            <column name="initiator_id" type="bigint"><constraints nullable="false"/></column>
+            <column name="signer_id" type="bigint"><constraints nullable="false"/></column>
+            <column name="signer_role" type="varchar(20)"><constraints nullable="false"/></column>
+            <column name="created_on_utc" type="TIMESTAMP"><constraints nullable="false"/></column>
+            <column name="expires_on_utc" type="TIMESTAMP"><constraints nullable="false"/></column>
+            <column name="consumed_on_utc" type="TIMESTAMP"/>
+            <column name="allocation_id" type="bigint"/>
+        </createTable>
+        <createIndex tableName="m_cash_allocation_signature" indexName="idx_cash_allocation_signature_signer">
+            <column name="signer_id"/>
+            <column name="business_date"/>
+        </createIndex>
+        <addForeignKeyConstraint baseTableName="m_cash_allocation_signature" baseColumnNames="office_id" referencedTableName="m_office" referencedColumnNames="id" constraintName="fk_cash_signature_office"/>
+        <addForeignKeyConstraint baseTableName="m_cash_allocation_signature" baseColumnNames="initiator_id" referencedTableName="m_appuser" referencedColumnNames="id" constraintName="fk_cash_signature_initiator"/>
+        <addForeignKeyConstraint baseTableName="m_cash_allocation_signature" baseColumnNames="signer_id" referencedTableName="m_appuser" referencedColumnNames="id" constraintName="fk_cash_signature_signer"/>
+        <addForeignKeyConstraint baseTableName="m_cash_allocation_signature" baseColumnNames="allocation_id" referencedTableName="m_cash_allocation" referencedColumnNames="id" constraintName="fk_cash_signature_allocation"/>
+        <!-- Liquibase ignores the checkConstraint attribute, so the checks are added explicitly. -->
+        <sql>
+            ALTER TABLE m_cash_allocation_signature
+            ADD CONSTRAINT ck_cash_signature_role CHECK (signer_role IN ('CUSTODIAN','RECEIVER'));
+            ALTER TABLE m_cash_allocation_signature
+            ADD CONSTRAINT ck_cash_signature_two_people CHECK (signer_id &lt;&gt; initiator_id);
+        </sql>
+    </changeSet>
+
+    <changeSet author="fineract" id="ss-125-2">
+        <comment>Record the second signer of each cash allocation</comment>
+        <addColumn tableName="m_cash_allocation">
+            <column name="cosigned_by" type="bigint"/>
+            <column name="cosign_role" type="varchar(20)"/>
+            <column name="cosigned_on_utc" type="TIMESTAMP"/>
+        </addColumn>
+        <addForeignKeyConstraint baseTableName="m_cash_allocation" baseColumnNames="cosigned_by" referencedTableName="m_appuser" referencedColumnNames="id" constraintName="fk_cash_allocation_cosigner"/>
+    </changeSet>
+
+    <!--
+     Signing is its own permission: a cashier who receives cash needs it without being able to open
+     the vault. Dual control is off until an administrator enables it under global configuration,
+     so existing screens keep working until the redesigned ones are deployed.
+    -->
+    <changeSet author="fineract" id="ss-125-3">
+        <comment>Cash allocation signature permission and dual control setting</comment>
+        <sql>
+            INSERT INTO m_permission (grouping,code,entity_name,action_name,can_maker_checker)
+            SELECT 'portfolio','SIGN_BASE_TELLER_CASH_ALLOCATION','BASE_TELLER_CASH_ALLOCATION','SIGN',false
+            WHERE NOT EXISTS (SELECT 1 FROM m_permission WHERE code='SIGN_BASE_TELLER_CASH_ALLOCATION');
+            INSERT INTO m_role_permission (role_id,permission_id)
+            SELECT r.id,p.id FROM m_role r,m_permission p
+            WHERE r.name='Super user' AND p.code='SIGN_BASE_TELLER_CASH_ALLOCATION'
+              AND NOT EXISTS (SELECT 1 FROM m_role_permission rp
+                              WHERE rp.role_id=r.id AND rp.permission_id=p.id);
+            INSERT INTO c_configuration (name,enabled,is_trap_door,description)
+            SELECT 'base-teller-cash-allocation-dual-control',false,false,
+                   'Require a second custodian or the receiving cashier to sign Base Teller cash allocations'
+            WHERE NOT EXISTS (SELECT 1 FROM c_configuration WHERE name='base-teller-cash-allocation-dual-control');
+        </sql>
+    </changeSet>
+</databaseChangeLog>

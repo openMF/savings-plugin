@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+ Copyright since 2026 Mifos Initiative
+
+ This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy
+ of the MPL was not distributed with this file, You can obtain one at http://mozilla.org/MPL/2.0/.
+-->
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.3.xsd">
+    <!--
+     WEB-1747: the standard fund is the bill and coin mix a vault is usually opened with, per office
+     and currency; the screen fills the count with it. Only positive quantities are stored.
+    -->
+    <changeSet author="fineract" id="ss-124-1">
+        <comment>Create vault standard funds</comment>
+        <createTable tableName="m_cash_allocation_standard_fund">
+            <column name="id" type="bigint" autoIncrement="true"><constraints primaryKey="true" nullable="false"/></column>
+            <column name="office_id" type="bigint"><constraints nullable="false"/></column>
+            <column name="currency_code" type="varchar(3)"><constraints nullable="false"/></column>
+            <column name="updated_by" type="bigint"><constraints nullable="false"/></column>
+            <column name="updated_on_utc" type="TIMESTAMP"><constraints nullable="false"/></column>
+        </createTable>
+        <addUniqueConstraint tableName="m_cash_allocation_standard_fund"
+                             columnNames="office_id,currency_code"
+                             constraintName="uk_cash_allocation_standard_fund"/>
+        <addForeignKeyConstraint baseTableName="m_cash_allocation_standard_fund" baseColumnNames="office_id" referencedTableName="m_office" referencedColumnNames="id" constraintName="fk_cash_standard_fund_office"/>
+        <addForeignKeyConstraint baseTableName="m_cash_allocation_standard_fund" baseColumnNames="currency_code" referencedTableName="m_currency" referencedColumnNames="code" constraintName="fk_cash_standard_fund_currency"/>
+        <addForeignKeyConstraint baseTableName="m_cash_allocation_standard_fund" baseColumnNames="updated_by" referencedTableName="m_appuser" referencedColumnNames="id" constraintName="fk_cash_standard_fund_user"/>
+
+        <createTable tableName="m_cash_allocation_standard_fund_denomination">
+            <column name="id" type="bigint" autoIncrement="true"><constraints primaryKey="true" nullable="false"/></column>
+            <column name="standard_fund_id" type="bigint"><constraints nullable="false"/></column>
+            <column name="denomination_identifier" type="varchar(100)"><constraints nullable="false"/></column>
+            <column name="quantity" type="bigint"><constraints nullable="false"/></column>
+        </createTable>
+        <addUniqueConstraint tableName="m_cash_allocation_standard_fund_denomination"
+                             columnNames="standard_fund_id,denomination_identifier"
+                             constraintName="uk_cash_standard_fund_denomination"/>
+        <!-- Liquibase ignores the checkConstraint attribute, so the check is added explicitly. -->
+        <sql>
+            ALTER TABLE m_cash_allocation_standard_fund_denomination
+            ADD CONSTRAINT ck_cash_standard_fund_quantity CHECK (quantity &gt; 0);
+        </sql>
+        <addForeignKeyConstraint baseTableName="m_cash_allocation_standard_fund_denomination" baseColumnNames="standard_fund_id" referencedTableName="m_cash_allocation_standard_fund" referencedColumnNames="id" constraintName="fk_cash_standard_fund_denomination" onDelete="CASCADE"/>
+    </changeSet>
+
+    <!--
+     Funding sources are where a vault opening's cash comes from. Each names the GL account the
+     opening credits instead of the opening balances contra mapping. Sources are tenant-wide, like
+     GL accounts, and are deactivated rather than deleted because openings refer to them.
+    -->
+    <changeSet author="fineract" id="ss-124-2">
+        <comment>Create vault funding sources</comment>
+        <createTable tableName="m_cash_allocation_funding_source">
+            <column name="id" type="bigint" autoIncrement="true"><constraints primaryKey="true" nullable="false"/></column>
+            <column name="name" type="varchar(100)"><constraints nullable="false" unique="true" uniqueConstraintName="uk_cash_funding_source_name"/></column>
+            <column name="gl_account_id" type="bigint"><constraints nullable="false"/></column>
+            <column name="active" type="boolean"><constraints nullable="false"/></column>
+            <column name="created_by" type="bigint"><constraints nullable="false"/></column>
+            <column name="created_on_utc" type="TIMESTAMP"><constraints nullable="false"/></column>
+            <column name="updated_by" type="bigint"><constraints nullable="false"/></column>
+            <column name="updated_on_utc" type="TIMESTAMP"><constraints nullable="false"/></column>
+        </createTable>
+        <addForeignKeyConstraint baseTableName="m_cash_allocation_funding_source" baseColumnNames="gl_account_id" referencedTableName="acc_gl_account" referencedColumnNames="id" constraintName="fk_cash_funding_source_account"/>
+        <addForeignKeyConstraint baseTableName="m_cash_allocation_funding_source" baseColumnNames="created_by" referencedTableName="m_appuser" referencedColumnNames="id" constraintName="fk_cash_funding_source_creator"/>
+        <addForeignKeyConstraint baseTableName="m_cash_allocation_funding_source" baseColumnNames="updated_by" referencedTableName="m_appuser" referencedColumnNames="id" constraintName="fk_cash_funding_source_updater"/>
+    </changeSet>
+
+    <!--
+     An opening keeps the source it was funded from and the account it credited, so renaming a
+     source or changing its account never rewrites a receipt; the name is kept in source_name.
+    -->
+    <changeSet author="fineract" id="ss-124-3">
+        <comment>Record the funding source of each vault opening</comment>
+        <addColumn tableName="m_cash_allocation">
+            <column name="funding_source_id" type="bigint"/>
+            <column name="funding_gl_account_id" type="bigint"/>
+        </addColumn>
+        <addForeignKeyConstraint baseTableName="m_cash_allocation" baseColumnNames="funding_source_id" referencedTableName="m_cash_allocation_funding_source" referencedColumnNames="id" constraintName="fk_cash_allocation_funding_source"/>
+    </changeSet>
+</databaseChangeLog>

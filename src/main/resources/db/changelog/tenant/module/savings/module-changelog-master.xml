@@ -144,5 +144,9 @@
   <include file="parts/119-client-economic-activity.xml" relativeToChangelogFile="true"/>
   <include file="parts/120-credit-origination-parametric-score-v13.xml" relativeToChangelogFile="true"/>
   <include file="parts/121-financial-panel-permission.xml" relativeToChangelogFile="true"/>
+  <include file="parts/122-cash-allocation-drawer-top-ups.xml" relativeToChangelogFile="true"/>
+  <include file="parts/123-cash-allocation-vault-limit.xml" relativeToChangelogFile="true"/>
+  <include file="parts/124-cash-allocation-standard-fund-and-funding-sources.xml" relativeToChangelogFile="true"/>
+  <include file="parts/125-cash-allocation-signatures.xml" relativeToChangelogFile="true"/>
 
 </databaseChangeLog>
