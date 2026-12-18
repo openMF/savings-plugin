@@ -108,7 +108,7 @@ class OfficeServiceLiquibaseAndCrudIntegrationTest {
         "INSERT INTO m_selfservice_office_service (office_id,service_name) VALUES (1,'Legacy"
             + " walk-in')");
     for (int pass = 0; pass < 2; pass++) {
-      migrate("db/changelog/tenant/module/savings/parts/120-office-operational-profile.xml");
+      migrate("db/changelog/tenant/module/savings/parts/mx-743-m_office_operational_profile.xml");
       migrate("db/changelog/tenant/module/savings/parts/121-office-mobile-stop.xml");
       migrate("db/changelog/tenant/module/savings/parts/122-service-catalog.xml");
     }
