@@ -25,18 +25,22 @@ final class CreditOriginationTestSchema {
   private CreditOriginationTestSchema() {}
 
   static void create(final JdbcTemplate jdbc) {
-    jdbc.execute("CREATE TABLE m_office (id BIGINT PRIMARY KEY, hierarchy VARCHAR(100))");
+    jdbc.execute(
+        "CREATE TABLE m_office (id BIGINT PRIMARY KEY, hierarchy VARCHAR(100), name VARCHAR(100))");
     jdbc.execute("CREATE TABLE m_appuser (id BIGINT PRIMARY KEY, username VARCHAR(100))");
-    jdbc.execute("CREATE TABLE m_staff (id BIGINT PRIMARY KEY, display_name VARCHAR(100))");
+    jdbc.execute(
+        "CREATE TABLE m_staff (id BIGINT PRIMARY KEY, display_name VARCHAR(100), office_id BIGINT)");
+    jdbc.execute("CREATE TABLE m_product_loan (id BIGINT PRIMARY KEY, name VARCHAR(100))");
     jdbc.execute(
         "CREATE TABLE m_client (id BIGINT PRIMARY KEY, office_id BIGINT,"
             + " transfer_to_office_id BIGINT, status_enum INT, activation_date DATE,"
-            + " display_name VARCHAR(100), legal_form_enum INT)");
+            + " display_name VARCHAR(100), legal_form_enum INT, staff_id BIGINT)");
     jdbc.execute(
         "CREATE TABLE m_loan (id BIGINT PRIMARY KEY, client_id BIGINT, product_id BIGINT,"
             + " loan_status_id INT, currency_code VARCHAR(3), approvedon_date DATE,"
             + " approvedon_userid BIGINT, disbursedon_date DATE, disbursedon_userid BIGINT,"
-            + " closedon_date DATE, loan_officer_id BIGINT, submittedon_date DATE)");
+            + " closedon_date DATE, loan_officer_id BIGINT, submittedon_date DATE,"
+            + " account_no VARCHAR(20))");
     jdbc.execute(
         "CREATE TABLE m_prospect_registration (id BIGINT PRIMARY KEY, client_id BIGINT,"
             + " registration_status VARCHAR(50), created_on_utc TIMESTAMP,"
@@ -72,7 +76,7 @@ final class CreditOriginationTestSchema {
     jdbc.execute(
         "TRUNCATE m_credit_origination_stage_event, m_loan_transaction,"
             + " m_client_kyc_decision, m_client_kyc_verification, m_prospect_registration,"
-            + " m_loan, m_client, m_staff, m_appuser, m_office RESTART IDENTITY");
+            + " m_loan, m_client, m_product_loan, m_staff, m_appuser, m_office RESTART IDENTITY");
   }
 
   static PlatformSecurityContext userIn(final String hierarchy) {

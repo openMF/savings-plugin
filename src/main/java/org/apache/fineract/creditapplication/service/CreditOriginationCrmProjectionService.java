@@ -14,10 +14,12 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.EnumMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.Predicate;
 import lombok.RequiredArgsConstructor;
 import org.apache.commons.lang3.StringUtils;
@@ -92,12 +94,16 @@ class CreditOriginationCrmProjectionService {
     }
     final Instant now = clock.instant();
     final List<CrmProjection> projections = new ArrayList<>();
+    final Set<Long> staleLoanIds = new HashSet<>();
     Instant oldest = null;
     long stale = 0;
     for (Snapshot snapshot : snapshots == null ? List.<Snapshot>of() : snapshots) {
       final String status = assess(snapshot, tenant, now, ignored -> true);
       if (STALE.equals(status)) {
         stale++;
+        if (snapshot.linkedLoanId() != null) {
+          staleLoanIds.add(snapshot.linkedLoanId());
+        }
       } else if (AVAILABLE.equals(status)) {
         projections.add(translate(snapshot));
         oldest =
@@ -106,7 +112,8 @@ class CreditOriginationCrmProjectionService {
                 : oldest;
       }
     }
-    return new Pipeline(sync(AVAILABLE, oldest, stale), List.copyOf(projections));
+    return new Pipeline(
+        sync(AVAILABLE, oldest, stale), List.copyOf(projections), Set.copyOf(staleLoanIds));
   }
 
   /** AVAILABLE, MISSING (not a verified credit correlation) or STALE for one snapshot. */
@@ -350,5 +357,12 @@ class CreditOriginationCrmProjectionService {
   /** sync describes the CRM source; projection is null unless it is AVAILABLE. */
   record Lookup(CreditOriginationSyncData sync, CrmProjection projection) {}
 
-  record Pipeline(CreditOriginationSyncData sync, List<CrmProjection> projections) {}
+  /** staleLoanIds are the Fineract loans whose verified snapshot was older than one minute. */
+  record Pipeline(
+      CreditOriginationSyncData sync, List<CrmProjection> projections, Set<Long> staleLoanIds) {
+
+    Pipeline(final CreditOriginationSyncData sync, final List<CrmProjection> projections) {
+      this(sync, projections, Set.of());
+    }
+  }
 }
