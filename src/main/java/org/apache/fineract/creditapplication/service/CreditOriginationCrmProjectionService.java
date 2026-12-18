@@ -60,6 +60,10 @@ class CreditOriginationCrmProjectionService {
   static final String STALE = "STALE";
   static final String UNAVAILABLE = "UNAVAILABLE";
 
+  private static final Set<ProductKind> CREDIT_ONLY = Set.of(ProductKind.CREDIT);
+  private static final Set<ProductKind> NON_CREDIT =
+      Set.of(ProductKind.DEPOSIT, ProductKind.INVESTMENT);
+
   private final ObjectProvider<CreditOriginationProjectionReader> readers;
 
   /** Replaceable in tests; production always uses the system clock. */
@@ -81,6 +85,19 @@ class CreditOriginationCrmProjectionService {
 
   /** One bulk read of the tenant pipeline; never one CRM call per application. */
   Pipeline pipeline() {
+    return pipeline(CreditOriginationProjectionReader::findCreditPipeline, CREDIT_ONLY);
+  }
+
+  /**
+   * One bulk read of the tenant's deposit and investment prospects (WEB-1671), verified exactly
+   * like credit snapshots: same tenant, Application ID and idHash, fresh within one minute. Credit
+   * snapshots returned by this call are ignored; they belong to {@link #pipeline()}.
+   */
+  Pipeline prospectPipeline() {
+    return pipeline(CreditOriginationProjectionReader::findProspectPipeline, NON_CREDIT);
+  }
+
+  private Pipeline pipeline(final BulkCall call, final Set<ProductKind> kinds) {
     final CreditOriginationProjectionReader reader = readers.getIfAvailable();
     final TenantScope tenant = tenant();
     if (reader == null || tenant == null) {
@@ -88,7 +105,7 @@ class CreditOriginationCrmProjectionService {
     }
     final List<Snapshot> snapshots;
     try {
-      snapshots = reader.findCreditPipeline(tenant);
+      snapshots = call.find(reader, tenant);
     } catch (CreditOriginationProjectionReader.UnavailableException e) {
       return new Pipeline(sync(UNAVAILABLE, null, 0), List.of());
     }
@@ -98,7 +115,7 @@ class CreditOriginationCrmProjectionService {
     Instant oldest = null;
     long stale = 0;
     for (Snapshot snapshot : snapshots == null ? List.<Snapshot>of() : snapshots) {
-      final String status = assess(snapshot, tenant, now, ignored -> true);
+      final String status = assess(snapshot, tenant, now, ignored -> true, kinds);
       if (STALE.equals(status)) {
         stale++;
         if (snapshot.linkedLoanId() != null) {
@@ -122,11 +139,22 @@ class CreditOriginationCrmProjectionService {
       final TenantScope tenant,
       final Instant now,
       final Predicate<Snapshot> correlation) {
+    return assess(snapshot, tenant, now, correlation, CREDIT_ONLY);
+  }
+
+  /** As {@link #assess(Snapshot, TenantScope, Instant, Predicate)} for the given product kinds. */
+  static String assess(
+      final Snapshot snapshot,
+      final TenantScope tenant,
+      final Instant now,
+      final Predicate<Snapshot> correlation,
+      final Set<ProductKind> kinds) {
     if (snapshot == null
         || !tenant.equals(snapshot.tenant())
         || StringUtils.isBlank(snapshot.applicationId())
         || StringUtils.isBlank(snapshot.idHash())
-        || snapshot.productKind() != ProductKind.CREDIT
+        || snapshot.productKind() == null
+        || !kinds.contains(snapshot.productKind())
         || !correlation.test(snapshot)) {
       return MISSING;
     }
@@ -347,6 +375,11 @@ class CreditOriginationCrmProjectionService {
 
   private static OffsetDateTime utc(final Instant instant) {
     return instant == null ? null : instant.atOffset(ZoneOffset.UTC);
+  }
+
+  @FunctionalInterface
+  private interface BulkCall {
+    List<Snapshot> find(CreditOriginationProjectionReader reader, TenantScope tenant);
   }
 
   @FunctionalInterface
