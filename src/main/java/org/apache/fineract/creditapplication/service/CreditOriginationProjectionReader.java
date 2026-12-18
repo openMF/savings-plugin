@@ -38,6 +38,16 @@ public interface CreditOriginationProjectionReader {
   /** Every open or recently closed credit Opportunity of the tenant, in one call. */
   List<Snapshot> findCreditPipeline(TenantScope tenant);
 
+  /**
+   * Every open deposit and investment Opportunity of the tenant still in registration or
+   * verification, in one call (WEB-1671 financial panel). Credit Opportunities stay in {@link
+   * #findCreditPipeline}. An adapter that cannot enumerate them keeps this default, so the panel
+   * reports the deposit and investment prospect source as UNAVAILABLE instead of an empty list.
+   */
+  default List<Snapshot> findProspectPipeline(TenantScope tenant) {
+    throw new UnavailableException();
+  }
+
   record TenantScope(String tenantIdentifier) {}
 
   enum ProductKind {

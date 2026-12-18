@@ -172,6 +172,59 @@ class CreditOriginationCrmProjectionServiceTest {
   }
 
   @Test
+  void prospectPipelineKeepsOnlyFreshDepositAndInvestmentSnapshots() {
+    when(reader.findProspectPipeline(TENANT))
+        .thenReturn(
+            List.of(
+                prospect("DEP-1", PipelineStatus.NEW).kind(ProductKind.DEPOSIT).build(),
+                prospect("INV-1", PipelineStatus.NEW).kind(ProductKind.INVESTMENT).build(),
+                prospect("CRD-1", PipelineStatus.NEW).build(),
+                prospect("DEP-2", PipelineStatus.NEW)
+                    .kind(ProductKind.DEPOSIT)
+                    .observedAt(NOW.minusSeconds(61))
+                    .build()));
+
+    final Pipeline pipeline = CreditOriginationCrmFixtures.service(reader).prospectPipeline();
+
+    assertEquals(
+        List.of("DEP-1", "INV-1"),
+        pipeline.projections().stream().map(p -> p.snapshot().applicationId()).toList());
+    assertEquals("AVAILABLE", pipeline.sync().status());
+    assertEquals(1, pipeline.sync().staleCount());
+  }
+
+  @Test
+  void adaptersWithoutAProspectFeedReportItUnavailable() {
+    assertEquals(
+        "UNAVAILABLE",
+        CreditOriginationCrmFixtures.service(CREDIT_ONLY_READER)
+            .prospectPipeline()
+            .sync()
+            .status());
+  }
+
+  /** An adapter written before WEB-1671, implementing only the credit methods. */
+  private static final CreditOriginationProjectionReader CREDIT_ONLY_READER =
+      new CreditOriginationProjectionReader() {
+        @Override
+        public Optional<Snapshot> findByApplicationId(
+            final TenantScope tenant, final String applicationId) {
+          return Optional.empty();
+        }
+
+        @Override
+        public Optional<Snapshot> findByLoan(
+            final TenantScope tenant, final Long clientId, final Long loanId) {
+          return Optional.empty();
+        }
+
+        @Override
+        public List<Snapshot> findCreditPipeline(final TenantScope tenant) {
+          return List.of();
+        }
+      };
+
+  @Test
   void statusMapsToItsStageAndEarlierStagesAreCompleted() {
     final Instant at = Instant.parse("2026-01-10T09:00:00Z");
     final CrmProjection projection =
