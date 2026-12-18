@@ -2,7 +2,7 @@
 <databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
                    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
                    xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.3.xsd">
-    <changeSet author="fineract" id="mx-743-office-mobile-stop">
+    <changeSet author="fineract" id="121-office-mobile-stop-1">
         <preConditions onFail="MARK_RAN"><not><tableExists tableName="m_office_mobile_stop"/></not></preConditions>
         <createTable tableName="m_office_mobile_stop">
             <column name="id" type="bigint" autoIncrement="true"><constraints primaryKey="true" nullable="false"/></column>

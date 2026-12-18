@@ -2,7 +2,7 @@
 <databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
                    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
                    xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.3.xsd">
-    <changeSet author="fineract" id="mx-743-service-catalog">
+    <changeSet author="fineract" id="122-service-catalog-1">
         <preConditions onFail="MARK_RAN"><not><tableExists tableName="m_service_catalog"/></not></preConditions>
         <createTable tableName="m_service_catalog">
             <column name="id" type="bigint" autoIncrement="true"><constraints primaryKey="true" nullable="false"/></column>
@@ -21,14 +21,14 @@
         </createTable>
     </changeSet>
 
-    <changeSet author="fineract" id="mx-743-service-catalog-live-code-pg" dbms="postgresql">
+    <changeSet author="fineract" id="122-service-catalog-2" dbms="postgresql">
         <preConditions onFail="MARK_RAN">
             <not><indexExists tableName="m_service_catalog" indexName="uq_service_catalog_code"/></not>
         </preConditions>
         <sql>CREATE UNIQUE INDEX uq_service_catalog_code ON m_service_catalog (code) WHERE deleted_on IS NULL</sql>
     </changeSet>
 
-    <changeSet author="fineract" id="mx-743-service-catalog-live-code-mysql" dbms="mysql,mariadb">
+    <changeSet author="fineract" id="122-service-catalog-3" dbms="mysql,mariadb">
         <preConditions onFail="MARK_RAN">
             <not><indexExists tableName="m_service_catalog" indexName="uq_service_catalog_code"/></not>
         </preConditions>
@@ -40,7 +40,7 @@
         </sql>
     </changeSet>
 
-    <changeSet author="fineract" id="mx-743-service-requirement">
+    <changeSet author="fineract" id="122-service-catalog-4">
         <preConditions onFail="MARK_RAN"><not><tableExists tableName="m_service_requirement"/></not></preConditions>
         <createTable tableName="m_service_requirement">
             <column name="id" type="bigint" autoIncrement="true"><constraints primaryKey="true" nullable="false"/></column>
@@ -62,7 +62,7 @@
         </createIndex>
     </changeSet>
 
-    <changeSet author="fineract" id="mx-743-service-requirement-doc-type">
+    <changeSet author="fineract" id="122-service-catalog-5">
         <preConditions onFail="MARK_RAN"><not><tableExists tableName="m_service_requirement_doc_type"/></not></preConditions>
         <createTable tableName="m_service_requirement_doc_type">
             <column name="requirement_id" type="bigint"><constraints nullable="false" foreignKeyName="fk_service_req_doc_requirement" references="m_service_requirement(id)"/></column>
@@ -71,7 +71,7 @@
         <addPrimaryKey tableName="m_service_requirement_doc_type" columnNames="requirement_id,code_value_id" constraintName="pk_service_requirement_doc_type"/>
     </changeSet>
 
-    <changeSet author="fineract" id="mx-743-office-service-link">
+    <changeSet author="fineract" id="122-service-catalog-6">
         <preConditions onFail="MARK_RAN"><not><columnExists tableName="m_selfservice_office_service" columnName="catalog_service_id"/></not></preConditions>
         <addColumn tableName="m_selfservice_office_service">
             <column name="catalog_service_id" type="bigint"><constraints foreignKeyName="fk_office_service_catalog" references="m_service_catalog(id)"/></column>
@@ -87,7 +87,7 @@
         </createIndex>
     </changeSet>
 
-    <changeSet author="fineract" id="mx-743-service-catalog-permissions-read" objectQuotingStrategy="QUOTE_ALL_OBJECTS">
+    <changeSet author="fineract" id="122-service-catalog-7" objectQuotingStrategy="QUOTE_ALL_OBJECTS">
         <preConditions onFail="MARK_RAN">
             <sqlCheck expectedResult="0">SELECT COUNT(*) FROM m_permission WHERE code='READ_SERVICECATALOG'</sqlCheck>
         </preConditions>
@@ -100,7 +100,7 @@
         </insert>
     </changeSet>
 
-    <changeSet author="fineract" id="mx-743-service-catalog-permissions-create" objectQuotingStrategy="QUOTE_ALL_OBJECTS">
+    <changeSet author="fineract" id="122-service-catalog-8" objectQuotingStrategy="QUOTE_ALL_OBJECTS">
         <preConditions onFail="MARK_RAN">
             <sqlCheck expectedResult="0">SELECT COUNT(*) FROM m_permission WHERE code='CREATE_SERVICECATALOG'</sqlCheck>
         </preConditions>
@@ -113,7 +113,7 @@
         </insert>
     </changeSet>
 
-    <changeSet author="fineract" id="mx-743-service-catalog-permissions-update" objectQuotingStrategy="QUOTE_ALL_OBJECTS">
+    <changeSet author="fineract" id="122-service-catalog-9" objectQuotingStrategy="QUOTE_ALL_OBJECTS">
         <preConditions onFail="MARK_RAN">
             <sqlCheck expectedResult="0">SELECT COUNT(*) FROM m_permission WHERE code='UPDATE_SERVICECATALOG'</sqlCheck>
         </preConditions>
@@ -126,7 +126,7 @@
         </insert>
     </changeSet>
 
-    <changeSet author="fineract" id="mx-743-service-catalog-permissions-delete" objectQuotingStrategy="QUOTE_ALL_OBJECTS">
+    <changeSet author="fineract" id="122-service-catalog-10" objectQuotingStrategy="QUOTE_ALL_OBJECTS">
         <preConditions onFail="MARK_RAN">
             <sqlCheck expectedResult="0">SELECT COUNT(*) FROM m_permission WHERE code='DELETE_SERVICECATALOG'</sqlCheck>
         </preConditions>

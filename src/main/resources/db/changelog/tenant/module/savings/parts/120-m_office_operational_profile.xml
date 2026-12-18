@@ -3,7 +3,7 @@
                    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
                    xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.3.xsd">
 
-    <changeSet author="fineract" id="mx-743-m_office_operational_profile">
+    <changeSet author="fineract" id="120-m_office_operational_profile-1">
         <preConditions onFail="MARK_RAN"><not><tableExists tableName="m_office_operational_profile"/></not></preConditions>
         <createTable tableName="m_office_operational_profile">
             <column name="office_id" type="bigint"><constraints nullable="false" primaryKey="true" foreignKeyName="fk_office_operational_profile_office" references="m_office(id)"/></column>
@@ -24,7 +24,7 @@
         </createIndex>
     </changeSet>
 
-    <changeSet author="fineract" id="mx-743-m_office_status_history">
+    <changeSet author="fineract" id="120-m_office_operational_profile-2">
         <preConditions onFail="MARK_RAN"><not><tableExists tableName="m_office_status_history"/></not></preConditions>
         <createTable tableName="m_office_status_history">
             <column name="id" type="bigint" autoIncrement="true"><constraints nullable="false" primaryKey="true"/></column>
@@ -42,7 +42,7 @@
         </createIndex>
     </changeSet>
 
-    <changeSet author="fineract" id="mx-743-office-lifecycle-permissions-enable" objectQuotingStrategy="QUOTE_ALL_OBJECTS">
+    <changeSet author="fineract" id="120-m_office_operational_profile-3" objectQuotingStrategy="QUOTE_ALL_OBJECTS">
         <preConditions onFail="MARK_RAN">
             <sqlCheck expectedResult="0">SELECT COUNT(*) FROM m_permission WHERE code='ENABLE_OFFICE'</sqlCheck>
         </preConditions>
@@ -55,7 +55,7 @@
         </insert>
     </changeSet>
 
-    <changeSet author="fineract" id="mx-743-office-lifecycle-permissions-disable" objectQuotingStrategy="QUOTE_ALL_OBJECTS">
+    <changeSet author="fineract" id="120-m_office_operational_profile-4" objectQuotingStrategy="QUOTE_ALL_OBJECTS">
         <preConditions onFail="MARK_RAN">
             <sqlCheck expectedResult="0">SELECT COUNT(*) FROM m_permission WHERE code='DISABLE_OFFICE'</sqlCheck>
         </preConditions>

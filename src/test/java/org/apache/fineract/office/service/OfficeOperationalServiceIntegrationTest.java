@@ -144,7 +144,7 @@ class OfficeOperationalServiceIntegrationTest {
               .findCorrectDatabaseImplementation(new JdbcConnection(connection));
       var liquibase =
           new Liquibase(
-              "db/changelog/tenant/module/savings/parts/mx-743-m_office_operational_profile.xml",
+              "db/changelog/tenant/module/savings/parts/120-m_office_operational_profile.xml",
               new ClassLoaderResourceAccessor(),
               database);
       liquibase.update(new Contexts(), new LabelExpression());
