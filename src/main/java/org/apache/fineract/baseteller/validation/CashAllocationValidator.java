@@ -32,10 +32,14 @@ public class CashAllocationValidator {
     required(request.amount() == null || request.amount().signum() <= 0, "amount.invalid", "amount must be greater than zero.");
     required(request.denominations() == null || request.denominations().isEmpty(), "denominations.required", "At least one cash denomination is required.");
     required(request.note() != null && request.note().length() > 500, "note.too.long", "note must not exceed 500 characters.");
+    required(request.signatureNumber() != null && request.signatureNumber().length() > 200,
+        "signature.invalid", "signatureNumber is not a valid signature.");
 
     if (request.operationType() == CashAllocationType.SAFE_VAULT_OPENING) {
       required(request.sourceCashierId() != null || request.destinationCashierId() != null,
           "vault.cashier.invalid", "Safe/vault opening must not specify a cashier.");
+      required(request.fundingSourceId() != null && request.fundingSourceId() <= 0,
+          "funding.source.invalid", "fundingSourceId must identify an active funding source.");
     } else if (request.operationType() == CashAllocationType.HEAD_CASHIER_ALLOCATION) {
       required(request.sourceCashierId() != null, "head.source.invalid", "Head cashier allocation source is the branch vault.");
       required(request.destinationCashierId() == null || request.destinationCashierId() <= 0,
@@ -48,6 +52,10 @@ public class CashAllocationValidator {
       required(request.sourceCashierId().equals(request.destinationCashierId()),
           "cashier.same", "Source and destination cashiers must differ.");
     }
+
+    required(request.operationType() != CashAllocationType.SAFE_VAULT_OPENING
+            && request.fundingSourceId() != null,
+        "funding.source.not.allowed", "Only a safe/vault opening has a funding source.");
 
     final Set<String> identifiers = new HashSet<>();
     for (BaseTellerDenominationData item : request.denominations()) {

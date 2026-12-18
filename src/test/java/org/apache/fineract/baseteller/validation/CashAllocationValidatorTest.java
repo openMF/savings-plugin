@@ -34,6 +34,25 @@ class CashAllocationValidatorTest {
   }
 
   @Test
+  void onlyAVaultOpeningNamesAFundingSource() {
+    assertDoesNotThrow(
+        () -> validator.validate(funded(request(CashAllocationType.SAFE_VAULT_OPENING, null, null), 3L)));
+    assertThrows(
+        GeneralPlatformDomainRuleException.class,
+        () -> validator.validate(funded(request(CashAllocationType.SAFE_VAULT_OPENING, null, null), 0L)));
+    assertThrows(
+        GeneralPlatformDomainRuleException.class,
+        () ->
+            validator.validate(
+                funded(request(CashAllocationType.HEAD_CASHIER_ALLOCATION, null, 10L), 3L)));
+    assertThrows(
+        GeneralPlatformDomainRuleException.class,
+        () ->
+            validator.validate(
+                funded(request(CashAllocationType.OPERATIONAL_TELLER_ALLOCATION, 10L, 11L), 3L)));
+  }
+
+  @Test
   void operationalAllocationRequiresDifferentSourceAndDestination() {
     assertThrows(
         GeneralPlatformDomainRuleException.class,
@@ -77,6 +96,8 @@ class CashAllocationValidatorTest {
                     request.currencyCode(),
                     new BigDecimal("100.001"),
                     request.denominations(),
+                    null,
+                    null,
                     null),
                 new BigDecimal("100.001"),
                 2));
@@ -94,6 +115,25 @@ class CashAllocationValidatorTest {
         "CRC",
         new BigDecimal("100.00"),
         List.of(new BaseTellerDenominationData("bill-100", null, 1L)),
+        null,
+        null,
+        null);
+  }
+
+  private static CashAllocationRequest funded(
+      final CashAllocationRequest base, final Long fundingSourceId) {
+    return new CashAllocationRequest(
+        base.idempotencyKey(),
+        base.operationType(),
+        base.officeId(),
+        base.sourceCashierId(),
+        base.destinationCashierId(),
+        base.businessDate(),
+        base.currencyCode(),
+        base.amount(),
+        base.denominations(),
+        base.note(),
+        fundingSourceId,
         null);
   }
 
@@ -110,6 +150,8 @@ class CashAllocationValidatorTest {
         base.currencyCode(),
         base.amount(),
         denominations,
+        null,
+        null,
         null);
   }
 }

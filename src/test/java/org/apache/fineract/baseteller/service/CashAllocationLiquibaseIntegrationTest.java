@@ -13,6 +13,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.Callable;
 import java.util.concurrent.Executors;
@@ -38,6 +40,8 @@ class CashAllocationLiquibaseIntegrationTest {
 
   private static final String CHANGELOG =
       "db/changelog/tenant/module/savings/parts/061-create-cash-allocation-schema.xml";
+  private static final String TOP_UPS_CHANGELOG =
+      "db/changelog/tenant/module/savings/parts/122-cash-allocation-drawer-top-ups.xml";
 
   @Container
   private static final PostgreSQLContainer<?> POSTGRES =
@@ -81,13 +85,17 @@ class CashAllocationLiquibaseIntegrationTest {
     this.jdbcTemplate.update("INSERT INTO m_currency VALUES ('CRC'),('EUR')");
     this.jdbcTemplate.update("INSERT INTO m_role (name) VALUES ('Super user')");
 
+    apply(CHANGELOG);
+  }
+
+  private static void apply(final String changelog) throws Exception {
     try (Connection connection =
         DriverManager.getConnection(
             POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword())) {
       final Database database =
           DatabaseFactory.getInstance()
               .findCorrectDatabaseImplementation(new JdbcConnection(connection));
-      new Liquibase(CHANGELOG, new ClassLoaderResourceAccessor(), database)
+      new Liquibase(changelog, new ClassLoaderResourceAccessor(), database)
           .update(new Contexts(), new LabelExpression());
     }
   }
@@ -161,27 +169,93 @@ class CashAllocationLiquibaseIntegrationTest {
                 + " AND destination_key='CASHIER:10'"));
   }
 
+  /**
+   * WEB-1747: allocations made before the upgrade become the day's openings, a supplied drawer can
+   * then receive any number of top-ups, and each destination still opens only once a day.
+   */
+  @Test
+  void topUpMigrationKeepsOneOpeningPerDestinationAndAllowsTopUps() throws Exception {
+    insertAllocation("safe-1", "CA-1", "VAULT", null, "CRC");
+    insertAllocation("head-1", "CA-2", "CASHIER:10", 10L, "CRC");
+
+    apply(TOP_UPS_CHANGELOG);
+
+    assertEquals(
+        2, count("SELECT COUNT(*) FROM m_cash_allocation WHERE opening_key=destination_key"));
+    assertEquals(
+        0,
+        count(
+            "SELECT COUNT(*) FROM information_schema.table_constraints"
+                + " WHERE constraint_name='uk_cash_allocation_drawer_day'"));
+
+    // Rows written without opening_key are top-ups: any number per destination and day.
+    insertAllocation("head-2", "CA-3", "CASHIER:10", 10L, "CRC");
+    insertAllocation("head-3", "CA-4", "CASHIER:10", 10L, "CRC");
+    assertEquals(
+        3,
+        count(
+            "SELECT COUNT(*) FROM m_cash_allocation WHERE destination_key='CASHIER:10'"
+                + " AND currency_code='CRC'"));
+
+    assertThrows(
+        DataIntegrityViolationException.class, () -> insertOpening("safe-2", "CA-5", "VAULT", null));
+    assertThrows(
+        DataIntegrityViolationException.class,
+        () -> insertOpening("head-4", "CA-6", "CASHIER:10", 10L));
+    insertOpening("head-5", "CA-7", "CASHIER:11", 11L);
+    assertEquals(
+        1, count("SELECT COUNT(*) FROM m_cash_allocation WHERE opening_key='CASHIER:11'"));
+  }
+
+  private void insertOpening(
+      final String key,
+      final String receipt,
+      final String destinationKey,
+      final Long destinationCashierId) {
+    insert(key, receipt, destinationKey, destinationCashierId, "CRC", true);
+  }
+
   private void insertAllocation(
       final String key,
       final String receipt,
       final String destinationKey,
       final Long destinationCashierId,
       final String currency) {
+    insert(key, receipt, destinationKey, destinationCashierId, currency, false);
+  }
+
+  private void insert(
+      final String key,
+      final String receipt,
+      final String destinationKey,
+      final Long destinationCashierId,
+      final String currency,
+      final boolean withOpeningKey) {
+    final String openingColumn = withOpeningKey ? ",opening_key" : "";
+    final String openingValue = withOpeningKey ? ",?" : "";
+    final List<Object> values =
+        new ArrayList<>(
+            Arrays.asList(
+                key,
+                "0".repeat(64),
+                receipt,
+                LocalDate.of(2026, 9, 24),
+                destinationCashierId,
+                destinationKey,
+                currency));
+    if (withOpeningKey) values.add(destinationKey);
     this.jdbcTemplate.update(
         "INSERT INTO m_cash_allocation"
             + " (idempotency_key,request_fingerprint,receipt_number,operation_type,status,business_date,"
             + "office_id,office_name,initiated_by,initiated_by_username,source_name,destination_cashier_id,"
             + "destination_name,destination_key,currency_code,amount,destination_balance_before,"
-            + "destination_balance_after,completed_on_utc)"
-            + " VALUES (?,?,?,'SAFE_VAULT_OPENING','COMPLETED',?,1,'Office',1,'user','source',?,"
-            + "'destination',?,?,100,0,100,CURRENT_TIMESTAMP)",
-        key,
-        "0".repeat(64),
-        receipt,
-        LocalDate.of(2026, 9, 24),
-        destinationCashierId,
-        destinationKey,
-        currency);
+            + "destination_balance_after,completed_on_utc"
+            + openingColumn
+            + ") VALUES (?,?,?,'SAFE_VAULT_OPENING','COMPLETED',?,1,'Office',1,'user','source',?,"
+            + "'destination',?,?,100,0,100,CURRENT_TIMESTAMP"
+            + openingValue
+            + ")",
+        values.toArray());
   }
 
   private boolean tableExists(final String tableName) {
