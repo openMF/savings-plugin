@@ -145,4 +145,7 @@
   <include file="parts/120-credit-origination-parametric-score-v13.xml" relativeToChangelogFile="true"/>
   <include file="parts/121-financial-panel-permission.xml" relativeToChangelogFile="true"/>
 
+  <include file="parts/120-m_office_operational_profile.xml" relativeToChangelogFile="true"/>
+  <include file="parts/121-office-mobile-stop.xml" relativeToChangelogFile="true"/>
+  <include file="parts/122-service-catalog.xml" relativeToChangelogFile="true"/>
 </databaseChangeLog>

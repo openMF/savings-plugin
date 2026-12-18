@@ -23,6 +23,7 @@ import org.apache.fineract.infrastructure.core.exception.PlatformDataIntegrityEx
 import org.apache.fineract.infrastructure.core.serialization.FromJsonHelper;
 import org.apache.fineract.infrastructure.security.service.PlatformSecurityContext;
 import org.apache.fineract.organisation.office.exception.OfficeNotFoundException;
+import org.apache.fineract.servicecatalog.ServiceCatalogService;
 import org.apache.fineract.useradministration.domain.AppUser;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -42,6 +43,7 @@ class OfficeExtensionWritePlatformServiceImplTest {
   @Mock private NamedParameterJdbcTemplate namedJdbcTemplate;
   @Mock private PlatformSecurityContext context;
   @Mock private FromJsonHelper fromJsonHelper;
+  @Mock private OfficeOperationalService operations;
 
   private OfficeExtensionWritePlatformServiceImpl service;
 
@@ -52,7 +54,12 @@ class OfficeExtensionWritePlatformServiceImplTest {
   void setUp() {
     service =
         new OfficeExtensionWritePlatformServiceImpl(
-            jdbcTemplate, namedJdbcTemplate, context, fromJsonHelper);
+            jdbcTemplate,
+            namedJdbcTemplate,
+            context,
+            fromJsonHelper,
+            mock(ServiceCatalogService.class),
+            operations);
   }
 
   private void mockAuth() {
@@ -63,7 +70,6 @@ class OfficeExtensionWritePlatformServiceImplTest {
   @Test
   void createOfficeService_validOffice_returnsResult() {
     mockAuth();
-    when(jdbcTemplate.queryForObject(anyString(), eq(Integer.class), eq(OFFICE_ID))).thenReturn(1);
 
     String json = "{\"serviceName\":\"Loans\",\"workingHours\":\"Mon-Fri\"}";
     var element = new com.google.gson.JsonParser().parse(json);
@@ -94,16 +100,17 @@ class OfficeExtensionWritePlatformServiceImplTest {
   @Test
   void createOfficeService_nonExistentOffice_throws() {
     mockAuth();
-    when(jdbcTemplate.queryForObject(anyString(), eq(Integer.class), eq(999L)))
-        .thenThrow(new EmptyResultDataAccessException(1));
+    org.mockito.Mockito.doThrow(new jakarta.ws.rs.NotFoundException())
+        .when(operations)
+        .lockOfficeInScope(999L);
 
-    assertThrows(OfficeNotFoundException.class, () -> service.createOfficeService(999L, "{}"));
+    assertThrows(
+        jakarta.ws.rs.NotFoundException.class, () -> service.createOfficeService(999L, "{}"));
   }
 
   @Test
   void createOfficeService_nullServiceName_throws() {
     mockAuth();
-    when(jdbcTemplate.queryForObject(anyString(), eq(Integer.class), eq(OFFICE_ID))).thenReturn(1);
 
     String json = "{\"workingHours\":\"Mon-Fri\"}";
     var element = new com.google.gson.JsonParser().parse(json);
@@ -111,7 +118,8 @@ class OfficeExtensionWritePlatformServiceImplTest {
     when(fromJsonHelper.extractStringNamed("serviceName", element)).thenReturn(null);
 
     assertThrows(
-        PlatformApiDataValidationException.class, () -> service.createOfficeService(OFFICE_ID, json));
+        PlatformApiDataValidationException.class,
+        () -> service.createOfficeService(OFFICE_ID, json));
     verify(namedJdbcTemplate, never())
         .update(
             anyString(),
@@ -123,7 +131,6 @@ class OfficeExtensionWritePlatformServiceImplTest {
   @Test
   void createOfficeService_blankServiceName_throws() {
     mockAuth();
-    when(jdbcTemplate.queryForObject(anyString(), eq(Integer.class), eq(OFFICE_ID))).thenReturn(1);
 
     String json = "{\"serviceName\":\"   \",\"workingHours\":\"Mon-Fri\"}";
     var element = new com.google.gson.JsonParser().parse(json);
@@ -131,7 +138,8 @@ class OfficeExtensionWritePlatformServiceImplTest {
     when(fromJsonHelper.extractStringNamed("serviceName", element)).thenReturn("   ");
 
     assertThrows(
-        PlatformApiDataValidationException.class, () -> service.createOfficeService(OFFICE_ID, json));
+        PlatformApiDataValidationException.class,
+        () -> service.createOfficeService(OFFICE_ID, json));
     verify(namedJdbcTemplate, never())
         .update(
             anyString(),
@@ -143,7 +151,6 @@ class OfficeExtensionWritePlatformServiceImplTest {
   @Test
   void createOfficeService_serviceNameTooLong_throws() {
     mockAuth();
-    when(jdbcTemplate.queryForObject(anyString(), eq(Integer.class), eq(OFFICE_ID))).thenReturn(1);
 
     final String serviceName = "A".repeat(256);
     String json = "{\"serviceName\":\"" + serviceName + "\",\"workingHours\":\"Mon-Fri\"}";
@@ -152,7 +159,8 @@ class OfficeExtensionWritePlatformServiceImplTest {
     when(fromJsonHelper.extractStringNamed("serviceName", element)).thenReturn(serviceName);
 
     assertThrows(
-        PlatformApiDataValidationException.class, () -> service.createOfficeService(OFFICE_ID, json));
+        PlatformApiDataValidationException.class,
+        () -> service.createOfficeService(OFFICE_ID, json));
     verify(namedJdbcTemplate, never())
         .update(
             anyString(),
@@ -563,7 +571,12 @@ class OfficeExtensionWritePlatformServiceImplTest {
 
   private OfficeExtensionWritePlatformServiceImpl serviceWithRealJsonHelper() {
     return new OfficeExtensionWritePlatformServiceImpl(
-        jdbcTemplate, namedJdbcTemplate, context, new FromJsonHelper());
+        jdbcTemplate,
+        namedJdbcTemplate,
+        context,
+        new FromJsonHelper(),
+        mock(ServiceCatalogService.class),
+        operations);
   }
 
   private String validWeeklyScheduleJson() {
@@ -574,7 +587,6 @@ class OfficeExtensionWritePlatformServiceImplTest {
         + "{\"weekday\":\"THURSDAY\",\"enabled\":true,\"openingTime\":\"09:00\",\"closingTime\":\"17:00\"},"
         + "{\"weekday\":\"FRIDAY\",\"enabled\":true,\"openingTime\":\"09:00\",\"closingTime\":\"17:00\"},"
         + "{\"weekday\":\"SATURDAY\",\"enabled\":false},"
-        + "{\"weekday\":\"SUNDAY\",\"enabled\":false}"
-        + "]}";
+        + "{\"weekday\":\"SUNDAY\",\"enabled\":false}]}";
   }
 }

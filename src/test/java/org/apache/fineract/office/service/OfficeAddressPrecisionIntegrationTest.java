@@ -41,6 +41,7 @@ import org.apache.fineract.infrastructure.core.serialization.GoogleGsonSerialize
 import org.apache.fineract.infrastructure.security.service.PlatformSecurityContext;
 import org.apache.fineract.portfolio.address.domain.Address;
 import org.apache.fineract.portfolio.address.service.AddressReadPlatformServiceImpl;
+import org.apache.fineract.servicecatalog.ServiceCatalogService;
 import org.apache.fineract.useradministration.domain.AppUser;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -113,7 +114,12 @@ class OfficeAddressPrecisionIntegrationTest {
     when(context.authenticatedUser()).thenReturn(user);
     write =
         new OfficeExtensionWritePlatformServiceImpl(
-            jdbc, new NamedParameterJdbcTemplate(dataSource), context, new FromJsonHelper());
+            jdbc,
+            new NamedParameterJdbcTemplate(dataSource),
+            context,
+            new FromJsonHelper(),
+            mock(ServiceCatalogService.class),
+            mock(OfficeOperationalService.class));
     read = new OfficeExtensionReadPlatformServiceImpl(jdbc, context);
   }
 
@@ -283,7 +289,8 @@ class OfficeAddressPrecisionIntegrationTest {
     assertEquals(
         2,
         jdbc.queryForObject(
-            "SELECT COUNT(*) FROM databasechangelog WHERE id LIKE 'ss-092-%' AND exectype='MARK_RAN'",
+            "SELECT COUNT(*) FROM databasechangelog WHERE id LIKE 'ss-092-%' AND"
+                + " exectype='MARK_RAN'",
             Integer.class));
   }
 
@@ -457,8 +464,8 @@ class OfficeAddressPrecisionIntegrationTest {
   private void assertType(String column, int precision, int scale) {
     Map<String, Object> metadata =
         jdbc.queryForMap(
-            "SELECT numeric_precision,numeric_scale FROM information_schema.columns"
-                + " WHERE table_schema=current_schema() AND table_name='m_address' AND column_name=?",
+            "SELECT numeric_precision,numeric_scale FROM information_schema.columns WHERE"
+                + " table_schema=current_schema() AND table_name='m_address' AND column_name=?",
             column);
     assertEquals(precision, ((Number) metadata.get("numeric_precision")).intValue());
     assertEquals(scale, ((Number) metadata.get("numeric_scale")).intValue());

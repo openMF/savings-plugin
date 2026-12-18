@@ -26,6 +26,7 @@ import org.apache.fineract.infrastructure.core.service.DateUtils;
 import org.apache.fineract.infrastructure.core.service.Page;
 import org.apache.fineract.infrastructure.core.service.SearchParameters;
 import org.apache.fineract.infrastructure.security.service.PlatformSecurityContext;
+import org.apache.fineract.office.service.OfficeOperationalGuard;
 import org.apache.fineract.organisation.teller.domain.TellerStatus;
 import org.apache.fineract.portfolio.account.data.AccountTransferData;
 import org.apache.fineract.portfolio.account.service.AccountTransfersReadPlatformService;
@@ -248,6 +249,7 @@ public class AccountTransferPlatformService {
     }
     TransferData.Preview prepared = prepare(request, true);
     TransferData.Cashier cashier = cashier(actor);
+    OfficeOperationalGuard.requireActive(jdbc, actor.getOffice().getId());
     JsonObject nativeRequest = nativeRequest(request, prepared);
     CommandProcessingResult posted =
         commands.logCommandSource(

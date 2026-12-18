@@ -30,6 +30,7 @@ import org.apache.fineract.baseteller.exception.CashExchangeNotFoundException;
 import org.apache.fineract.baseteller.validation.CashExchangeValidator;
 import org.apache.fineract.infrastructure.core.service.DateUtils;
 import org.apache.fineract.infrastructure.security.service.PlatformSecurityContext;
+import org.apache.fineract.office.service.OfficeOperationalGuard;
 import org.apache.fineract.useradministration.domain.AppUser;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
@@ -110,6 +111,7 @@ public class CashExchangePlatformServiceImpl implements CashExchangePlatformServ
             "idempotency.conflict", "idempotencyKey was already used for a different request.");
       return stored(existing.get(0).id(), user);
     }
+    OfficeOperationalGuard.requireActive(jdbc, teller.officeId());
     // Allocation takes office then cashier; retain that ordering to avoid lock inversion.
     jdbc.queryForObject(
         "SELECT id FROM m_office WHERE id=? FOR UPDATE", Long.class, teller.officeId());

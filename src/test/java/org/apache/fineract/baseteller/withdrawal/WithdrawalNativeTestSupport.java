@@ -48,6 +48,7 @@ abstract class WithdrawalNativeTestSupport {
             .withEnv("FINERACT_DEFAULT_TENANTDB_UID", "anvaykharb")
             .withEnv("FINERACT_DEFAULT_TENANTDB_PWD", "withdrawal-test")
             .withEnv("FINERACT_DEFAULT_TENANTDB_CONN_PARAMS", "")
+            .withEnv("FINERACT_DEFAULT_TENANTDB_TIMEZONE", "UTC")
             .withEnv("FINERACT_MODULE_SAVINGS_ENABLED", "true")
             .withEnv("SPRING_MAIN_ALLOW_BEAN_DEFINITION_OVERRIDING", "true")
             .withEnv("TZ", "UTC")

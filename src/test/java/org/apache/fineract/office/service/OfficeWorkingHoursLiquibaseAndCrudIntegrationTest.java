@@ -8,7 +8,6 @@ package org.apache.fineract.office.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -31,6 +30,7 @@ import org.apache.fineract.infrastructure.core.serialization.FromJsonHelper;
 import org.apache.fineract.infrastructure.security.service.PlatformSecurityContext;
 import org.apache.fineract.office.data.OfficeWorkingHoursData;
 import org.apache.fineract.office.data.OfficeWorkingHoursDayData;
+import org.apache.fineract.servicecatalog.ServiceCatalogService;
 import org.apache.fineract.useradministration.domain.AppUser;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -95,7 +95,12 @@ class OfficeWorkingHoursLiquibaseAndCrudIntegrationTest {
 
     final OfficeExtensionWritePlatformServiceImpl writeService =
         new OfficeExtensionWritePlatformServiceImpl(
-            this.jdbcTemplate, this.namedJdbcTemplate, this.context, new FromJsonHelper());
+            this.jdbcTemplate,
+            this.namedJdbcTemplate,
+            this.context,
+            new FromJsonHelper(),
+            mock(ServiceCatalogService.class),
+            mock(OfficeOperationalService.class));
     final OfficeExtensionReadPlatformServiceImpl readService =
         new OfficeExtensionReadPlatformServiceImpl(this.jdbcTemplate, this.context);
 
@@ -151,16 +156,14 @@ class OfficeWorkingHoursLiquibaseAndCrudIntegrationTest {
 
   private OfficeWorkingHoursDayData day(
       final Collection<OfficeWorkingHoursDayData> days, final String weekday) {
-    return days.stream()
-        .filter(day -> weekday.equals(day.getWeekday()))
-        .findFirst()
-        .orElseThrow();
+    return days.stream().filter(day -> weekday.equals(day.getWeekday())).findFirst().orElseThrow();
   }
 
   private boolean tableExists(final String tableName) {
     final Integer count =
         this.jdbcTemplate.queryForObject(
-            "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_name = ?",
+            "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'public' AND"
+                + " table_name = ?",
             Integer.class,
             tableName);
     return count != null && count > 0;

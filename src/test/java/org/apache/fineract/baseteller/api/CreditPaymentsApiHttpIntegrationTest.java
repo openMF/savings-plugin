@@ -34,6 +34,7 @@ class CreditPaymentsApiHttpIntegrationTest extends SavingsIntegrationTestBase {
   private static final String NO_CLEAR_USERNAME = "web1253-no-clear";
   private static Long clientId;
   private static Long loanId;
+  private static Long loanProductId;
   private static Long cashPaymentTypeId;
   private static Long checkPaymentTypeId;
   private static Long bankId;
@@ -145,6 +146,65 @@ class CreditPaymentsApiHttpIntegrationTest extends SavingsIntegrationTestBase {
             + sqlLiteral(currency) + " AND value=10");
     bankId = Long.valueOf(querySingleValueInDefaultTenant("SELECT id FROM m_base_teller_bank WHERE code='WEB1253-BANK'"));
     createAndDisburseLoan();
+  }
+
+  @Test
+  void nativeLoanDisbursementIsRejectedUntilItsBranchReopens() {
+    executeSqlInDefaultTenant(
+        """
+        INSERT INTO m_office(id,parent_id,hierarchy,name,opening_date)
+        VALUES(91743,1,'.1.91743.','MX-743 Loan Branch',DATE '2020-01-01');
+        """);
+    var admin = SavingsTestUtils.requestSpecWithAuth(getFineractPort(), "mifos", "password");
+    long branchClient =
+        resource(
+            postAdmin(
+                "/clients",
+                """
+                {"officeId":91743,"legalFormId":1,"firstname":"MX743","lastname":"Borrower",
+                 "active":true,"activationDate":"%s","dateFormat":"yyyy-MM-dd","locale":"en"}
+                """
+                    .formatted(businessDate)));
+    long branchLoan = createApprovedLoan(branchClient);
+    String office = SavingsTestUtils.CONTEXT_PATH + "/api/v2/offices/91743";
+    given(admin)
+        .queryParam("command", "disable")
+        .body(
+            """
+            {"reason":"Seasonal closure","effectiveFrom":"%s","locale":"en","dateFormat":"yyyy-MM-dd"}
+            """
+                .formatted(businessDate))
+        .post(office)
+        .then()
+        .log()
+        .ifValidationFails()
+        .statusCode(200);
+
+    given(admin)
+        .body(disbursementBody())
+        .post(API + "/loans/" + branchLoan + "?command=disburse")
+        .then()
+        .log()
+        .ifValidationFails()
+        .statusCode(403)
+        .body("userMessageGlobalisationCode", equalTo("error.msg.office.disabled"));
+    assertEquals(
+        "0",
+        querySingleValueInDefaultTenant(
+            "SELECT COUNT(*) FROM m_loan_transaction WHERE loan_id=" + branchLoan));
+    given(admin)
+        .queryParam("command", "enable")
+        .body("{}")
+        .post(office)
+        .then()
+        .log()
+        .ifValidationFails()
+        .statusCode(200);
+    postAdmin("/loans/" + branchLoan + "?command=disburse", disbursementBody());
+    assertNotEquals(
+        "0",
+        querySingleValueInDefaultTenant(
+            "SELECT COUNT(*) FROM m_loan_transaction WHERE loan_id=" + branchLoan));
   }
 
   @Test
@@ -636,16 +696,40 @@ class CreditPaymentsApiHttpIntegrationTest extends SavingsIntegrationTestBase {
         + ",\"incomeFromRecoveryAccountId\":" + recovery + ",\"writeOffAccountId\":" + writeOff
         + ",\"transfersInSuspenseAccountId\":" + suspense + ",\"overpaymentLiabilityAccountId\":" + overpayment
         + ",\"locale\":\"en\"}";
-    final Long productId = resource(postAdmin("/loanproducts", product));
-    final String application = "{\"clientId\":" + clientId + ",\"loanType\":\"individual\",\"productId\":" + productId
-        + ",\"principal\":1000,\"loanTermFrequency\":10,\"loanTermFrequencyType\":2,\"numberOfRepayments\":10,"
-        + "\"repaymentEvery\":1,\"repaymentFrequencyType\":2,\"interestRatePerPeriod\":10,\"interestRateFrequencyType\":3,"
-        + "\"amortizationType\":1,\"interestType\":0,\"interestCalculationPeriodType\":1,"
-        + "\"transactionProcessingStrategyCode\":\"mifos-standard-strategy\",\"expectedDisbursementDate\":\"" + businessDate
-        + "\",\"submittedOnDate\":\"" + businessDate + "\",\"dateFormat\":\"yyyy-MM-dd\",\"locale\":\"en\"}";
-    loanId = resource(postAdmin("/loans", application));
-    postAdmin("/loans/" + loanId + "?command=approve", "{\"approvedLoanAmount\":1000,\"approvedOnDate\":\"" + businessDate + "\",\"dateFormat\":\"yyyy-MM-dd\",\"locale\":\"en\"}");
-    postAdmin("/loans/" + loanId + "?command=disburse", "{\"actualDisbursementDate\":\"" + businessDate + "\",\"transactionAmount\":1000,\"paymentTypeId\":" + cashPaymentTypeId + ",\"dateFormat\":\"yyyy-MM-dd\",\"locale\":\"en\"}");
+    loanProductId = resource(postAdmin("/loanproducts", product));
+    loanId = createApprovedLoan(clientId);
+    postAdmin("/loans/" + loanId + "?command=disburse", disbursementBody());
+  }
+
+  private static long createApprovedLoan(long clientId) {
+    final String application =
+        "{\"clientId\":"
+            + clientId
+            + ",\"loanType\":\"individual\",\"productId\":"
+            + loanProductId
+            + ",\"principal\":1000,\"loanTermFrequency\":10,\"loanTermFrequencyType\":2,\"numberOfRepayments\":10,"
+            + "\"repaymentEvery\":1,\"repaymentFrequencyType\":2,\"interestRatePerPeriod\":10,\"interestRateFrequencyType\":3,"
+            + "\"amortizationType\":1,\"interestType\":0,\"interestCalculationPeriodType\":1,"
+            + "\"transactionProcessingStrategyCode\":\"mifos-standard-strategy\",\"expectedDisbursementDate\":\""
+            + businessDate
+            + "\",\"submittedOnDate\":\""
+            + businessDate
+            + "\",\"dateFormat\":\"yyyy-MM-dd\",\"locale\":\"en\"}";
+    long approvedLoanId = resource(postAdmin("/loans", application));
+    postAdmin(
+        "/loans/" + approvedLoanId + "?command=approve",
+        "{\"approvedLoanAmount\":1000,\"approvedOnDate\":\""
+            + businessDate
+            + "\",\"dateFormat\":\"yyyy-MM-dd\",\"locale\":\"en\"}");
+    return approvedLoanId;
+  }
+
+  private static String disbursementBody() {
+    return """
+    {"actualDisbursementDate":"%s","transactionAmount":1000,"paymentTypeId":%s,
+     "dateFormat":"yyyy-MM-dd","locale":"en"}
+    """
+        .formatted(businessDate, cashPaymentTypeId);
   }
 
   private static Long gl(final String code, final String name, final int type) {

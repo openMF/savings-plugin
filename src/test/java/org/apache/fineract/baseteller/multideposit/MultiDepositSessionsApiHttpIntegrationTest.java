@@ -41,6 +41,8 @@ class MultiDepositSessionsApiHttpIntegrationTest extends MultiDepositNativeTestS
   private static final JsonPathConfig DECIMALS =
       JsonPathConfig.jsonPathConfig().numberReturnType(JsonPathConfig.NumberReturnType.BIG_DECIMAL);
   private static final String ROOT = "/v2/base-teller/multi-deposit-sessions";
+  private static final String CLOSINGS = "/v2/base-teller/closings";
+  private static final String END_OF_DAY = "/v2/base-teller/end-of-day-closing";
   private static final String SECRET = "MultiDeposit-test-29!";
   private static final String MXN = "MXN";
   private static final Map<String, Integer> CATALOG = new LinkedHashMap<>();
@@ -58,6 +60,7 @@ class MultiDepositSessionsApiHttpIntegrationTest extends MultiDepositNativeTestS
   private static long cashGl, controlGl;
   private String suffix, tellerA, tellerB, reader;
   private long office, teller, cashierA, cashierB, client, otherClient, corporate;
+  private long headStaff, head;
   private long account, secondAccount, othersAccount, pendingAccount;
 
   // ------------------------------------------------------------------ HTTP helpers
@@ -232,6 +235,10 @@ class MultiDepositSessionsApiHttpIntegrationTest extends MultiDepositNativeTestS
 
   @BeforeEach
   void drawers() {
+    drawers(true);
+  }
+
+  private void drawers(boolean provision) {
     suffix = UUID.randomUUID().toString().substring(0, 8);
     office =
         post(
@@ -265,7 +272,8 @@ class MultiDepositSessionsApiHttpIntegrationTest extends MultiDepositNativeTestS
                 "yyyy-MM-dd",
                 "locale",
                 "en"));
-    final long head = cashier(staff("Head"));
+    headStaff = staff("Head");
+    head = cashier(headStaff);
     final long staffA = staff("A");
     final long staffB = staff("B");
     cashierA = cashier(staffA);
@@ -276,10 +284,12 @@ class MultiDepositSessionsApiHttpIntegrationTest extends MultiDepositNativeTestS
     user(tellerA, staffA, List.of(tellerRole));
     user(tellerB, staffB, List.of(tellerRole, clearingRole));
     user(reader, null, List.of(readerRole));
-    allocate("SAFE_VAULT_OPENING", 20, null, null);
-    allocate("HEAD_CASHIER_ALLOCATION", 20, null, head);
-    allocate("OPERATIONAL_TELLER_ALLOCATION", 5, head, cashierA);
-    allocate("OPERATIONAL_TELLER_ALLOCATION", 5, head, cashierB);
+    if (provision) {
+      allocate("SAFE_VAULT_OPENING", 20, null, null);
+      allocate("HEAD_CASHIER_ALLOCATION", 20, null, head);
+      allocate("OPERATIONAL_TELLER_ALLOCATION", 5, head, cashierA);
+      allocate("OPERATIONAL_TELLER_ALLOCATION", 5, head, cashierB);
+    }
     client = person("Ledger", suffix + " Person");
     otherClient = person("Other", suffix);
     corporate =
@@ -589,6 +599,239 @@ class MultiDepositSessionsApiHttpIntegrationTest extends MultiDepositNativeTestS
   }
 
   // ------------------------------------------------------------------ scenarios
+
+  @Test
+  void completedCashDepositBlocksBranchDisableUntilTheDrawerCashIsReturned() {
+    drawers(false);
+    assertAmount("0", netCash(cashierA));
+    completeCashDeposit("unprovisioned", "500", "MXN-500");
+    assertAmount("500", netCash(cashierA));
+
+    String disable = "/v2/offices/" + office + "?command=disable";
+    var rejected = call("mifos", "POST", disable, disableRequest());
+    assertEquals(403, rejected.statusCode(), rejected::asString);
+    assertEquals(
+        "error.msg.office.open.teller.sessions",
+        rejected.jsonPath().getString("userMessageGlobalisationCode"));
+    assertTrue(rejected.asString().contains(Long.toString(cashierA)));
+    assertEquals(
+        "ACTIVE",
+        ok("mifos", "GET", "/v2/offices/" + office + "/operational-profile", null)
+            .getString("status"));
+
+    ok(
+        "mifos",
+        "POST",
+        "/v1/tellers/" + teller + "/cashiers/" + cashierA + "/settle",
+        Map.of(
+            "txnAmount",
+            500,
+            "txnNote",
+            "Return the customer's deposited cash to the vault",
+            "currencyCode",
+            MXN,
+            "txnDate",
+            date,
+            "dateFormat",
+            "yyyy-MM-dd",
+            "locale",
+            "en"));
+    assertAmount("0", netCash(cashierA));
+    ok("mifos", "POST", disable, disableRequest());
+    assertEquals(
+        "DISABLED",
+        ok("mifos", "GET", "/v2/offices/" + office + "/operational-profile", null)
+            .getString("status"));
+    assertEquals(1, transactions(account));
+    assertAmount("500", balance(account));
+  }
+
+  @Test
+  void endOfDayClosingSettlesTodaysDepositAndLeavesTheEarlierDrawerCashForItsOwnClosing() {
+    String authorizer = "mds-head-" + suffix;
+    user(
+        authorizer,
+        headStaff,
+        List.of(role("MX743 dated closing", List.of("AUTHORIZE_BASE_TELLER_END_OF_DAY_CLOSING"))));
+    completeCashDeposit("first", "500", "MXN-500");
+    String firstDay = date;
+    assertAmount("4800", netCash(cashierA));
+
+    String configuration =
+        "/v1/configurations/"
+            + querySingleValueInDefaultTenant(
+                "SELECT id FROM c_configuration WHERE name='enable-business-date'");
+    boolean previouslyEnabled = ok("mifos", "GET", configuration, null).getBoolean("enabled");
+    ok("mifos", "PUT", configuration, Map.of("enabled", true));
+    try {
+      date = LocalDate.parse(firstDay).plusDays(1).toString();
+      setBusinessDate(date);
+      allocate("SAFE_VAULT_OPENING", 5, null, null);
+      allocate("HEAD_CASHIER_ALLOCATION", 5, null, head);
+      allocate("OPERATIONAL_TELLER_ALLOCATION", 5, head, cashierA);
+      completeCashDeposit("second", "200", "MXN-200");
+      assertAmount("9300", netCash(cashierA));
+
+      var declaration =
+          Map.of(
+              "cashierId",
+              cashierA,
+              "businessDate",
+              date,
+              "idempotencyKey",
+              "dated-eod-" + suffix,
+              "currencies",
+              List.of(
+                  Map.of(
+                      "currencyCode",
+                      MXN,
+                      "denominations",
+                      cash("MXN-500", 5, "MXN-200", 6, "MXN-100", 5, "MXN-50", 5, "MXN-10", 5),
+                      "vouchers",
+                      0,
+                      "checks",
+                      List.of())),
+              "authorization",
+              Map.of("username", authorizer, "credential", SECRET));
+      var completed = ok("mifos", "POST", END_OF_DAY, declaration);
+      assertEquals("COMPLETED", completed.getString("status"));
+      assertEquals("BALANCED", completed.getString("balancesByCurrency[0].reconciliationStatus"));
+      assertAmount("4500", dec(completed, "balancesByCurrency[0].expectedCash"));
+      assertAmount("4500", dec(completed, "balancesByCurrency[0].settledCash"));
+      assertAmount("4800", netCash(cashierA));
+
+      String priorContext =
+          CLOSINGS
+              + "/context?cashierId="
+              + cashierA
+              + "&currencyCode="
+              + MXN
+              + "&businessDate="
+              + firstDay;
+      var priorPosition = ok("mifos", "GET", priorContext, null);
+      assertEquals("OPEN", priorPosition.getString("registerStatus"));
+      assertAmount("4800", dec(priorPosition, "expectedAmount"));
+
+      var priorDenominations = new ArrayList<Map<String, Object>>();
+      CATALOG.forEach(
+          (id, value) ->
+              priorDenominations.add(
+                  Map.of(
+                      "denominationId",
+                      id,
+                      "value",
+                      value,
+                      "quantity",
+                      id.equals("MXN-500") ? 6 : 5)));
+      var priorClosing =
+          ok(
+              "mifos",
+              "POST",
+              CLOSINGS,
+              Map.of(
+                  "cashierId",
+                  cashierA,
+                  "currencyCode",
+                  MXN,
+                  "businessDate",
+                  firstDay,
+                  "idempotencyKey",
+                  "prior-closing-" + suffix,
+                  "denominations",
+                  priorDenominations,
+                  "checkIds",
+                  List.of()));
+      assertEquals("BALANCED", priorClosing.getString("differenceType"));
+      assertAmount("0", netCash(cashierA));
+      assertAmount("700", balance(account));
+    } finally {
+      date = firstDay;
+      try {
+        setBusinessDate(firstDay);
+      } finally {
+        ok("mifos", "PUT", configuration, Map.of("enabled", previouslyEnabled));
+      }
+    }
+  }
+
+  private void completeCashDeposit(String key, String amount, String denomination) {
+    long id = open(tellerA, key + "-open", amount, cash(denomination, 1)).getLong("id");
+    var posting =
+        ok(
+            tellerA,
+            "POST",
+            ROOT + "/" + id + "/deposits",
+            cashDeposit(key + "-post", 1, account, amount));
+    assertEquals("POSTED", posting.getString("outcome"));
+    var complete =
+        ok(
+            tellerA,
+            "POST",
+            ROOT + "/" + id + "/complete",
+            closing(key + "-complete", posting.getLong("session.version")));
+    assertEquals("COMPLETED", complete.getString("status"));
+  }
+
+  private static void setBusinessDate(String value) {
+    ok(
+        "mifos",
+        "POST",
+        "/v1/businessdate",
+        Map.of("type", "BUSINESS_DATE", "date", value, "dateFormat", "yyyy-MM-dd", "locale", "en"));
+  }
+
+  @Test
+  void disabledBranchRejectsMultiDepositOpeningWithoutAcceptingTender() {
+    drawers(false);
+    ok("mifos", "POST", "/v2/offices/" + office + "?command=disable", disableRequest());
+    var rejected =
+        call(tellerA, "POST", ROOT, openBody("disabled", client, "500", cash("MXN-500", 1)));
+    assertEquals(403, rejected.statusCode(), rejected::asString);
+    assertEquals(
+        "error.msg.office.disabled", rejected.jsonPath().getString("userMessageGlobalisationCode"));
+    assertTrue(ok(tellerA, "GET", ROOT + "/active", null).getList("id").isEmpty());
+    assertEquals(0, transactions(account));
+  }
+
+  @Test
+  void branchCannotBeDisabledUntilMultiDepositTenderIsReturned() {
+    drawers(false);
+    var opened = open(tellerA, "open", "500", cash("MXN-500", 1));
+    long id = opened.getLong("id");
+    String disable = "/v2/offices/" + office + "?command=disable";
+    var rejected = call("mifos", "POST", disable, disableRequest());
+    assertEquals(403, rejected.statusCode(), rejected::asString);
+    assertEquals(
+        "error.msg.office.open.teller.sessions",
+        rejected.jsonPath().getString("userMessageGlobalisationCode"));
+    ok(
+        tellerA,
+        "POST",
+        ROOT + "/" + id + "/cancel",
+        Map.of(
+            "idempotencyKey",
+            "cancel" + suffix,
+            "expectedVersion",
+            1,
+            "confirmed",
+            true,
+            "reason",
+            "Return unused tender"));
+    ok("mifos", "POST", disable, disableRequest());
+    assertEquals(0, transactions(account));
+  }
+
+  private static Map<String, Object> disableRequest() {
+    return Map.of(
+        "reason",
+        "Seasonal closure",
+        "effectiveFrom",
+        date,
+        "locale",
+        "en",
+        "dateFormat",
+        "yyyy-MM-dd");
+  }
 
   @Test
   void oneTenderFundsSeveralNativeDepositsAndExactChangeReconcilesWithTheDrawer() {

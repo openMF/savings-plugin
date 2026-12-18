@@ -32,6 +32,7 @@ import org.apache.fineract.infrastructure.core.exception.PlatformDataIntegrityEx
 import org.apache.fineract.infrastructure.core.serialization.FromJsonHelper;
 import org.apache.fineract.infrastructure.security.service.PlatformSecurityContext;
 import org.apache.fineract.organisation.office.exception.OfficeNotFoundException;
+import org.apache.fineract.servicecatalog.ServiceCatalogService;
 import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
@@ -64,30 +65,49 @@ public class OfficeExtensionWritePlatformServiceImpl
   private final NamedParameterJdbcTemplate namedJdbcTemplate;
   private final PlatformSecurityContext context;
   private final FromJsonHelper fromJsonHelper;
+  private final ServiceCatalogService serviceCatalog;
+  private final OfficeOperationalService operations;
 
   /** {@inheritDoc} */
   @Override
   public CommandProcessingResult createOfficeService(final Long officeId, final String jsonBody) {
-    this.context.authenticatedUser();
-    validateOfficeExists(officeId);
+    var actor = this.context.authenticatedUser();
+    actor.validateHasCreatePermission("OFFICE");
+    operations.lockOfficeInScope(officeId);
+    String username = actor.getUsername();
 
-    final JsonElement element = this.fromJsonHelper.parse(jsonBody);
-    final String serviceName = this.fromJsonHelper.extractStringNamed("serviceName", element);
+    final JsonObject request = officeServiceRequest(jsonBody);
+    final Long catalogId = catalogId(request.get("catalogServiceId"));
+    String serviceName = this.fromJsonHelper.extractStringNamed("serviceName", request);
+    boolean useCatalogName = catalogId != null && serviceName == null;
+    if (catalogId != null) {
+      String catalogName = serviceCatalog.linkName(catalogId, username);
+      if (useCatalogName) serviceName = catalogName;
+    }
     validateServiceName(serviceName);
     final String serviceExternalId =
-        this.fromJsonHelper.extractStringNamed("serviceExternalId", element);
-    final String workingHours = this.fromJsonHelper.extractStringNamed("workingHours", element);
+        this.fromJsonHelper.extractStringNamed("serviceExternalId", request);
+    final String workingHours = this.fromJsonHelper.extractStringNamed("workingHours", request);
 
     final MapSqlParameterSource params = new MapSqlParameterSource();
     params.addValue("officeId", officeId);
     params.addValue("serviceName", serviceName);
     params.addValue("serviceExternalId", serviceExternalId);
     params.addValue("workingHours", workingHours);
+    params.addValue("catalogServiceId", catalogId);
+    params.addValue("active", !request.has("active") || officeServiceActive(request.get("active")));
+    params.addValue("useCatalogName", useCatalogName);
+    params.addValue("username", username);
 
     final KeyHolder keyHolder = new GeneratedKeyHolder();
     this.namedJdbcTemplate.update(
-        "INSERT INTO m_selfservice_office_service (office_id, service_name, service_external_id, working_hours)"
-            + " VALUES (:officeId, :serviceName, :serviceExternalId, :workingHours)",
+        """
+        INSERT INTO m_selfservice_office_service
+          (office_id,service_name,service_external_id,working_hours,catalog_service_id,is_active,
+           use_catalog_name,created_by,created_on,updated_by,updated_on)
+        VALUES (:officeId,:serviceName,:serviceExternalId,:workingHours,:catalogServiceId,:active,
+                :useCatalogName,:username,CURRENT_TIMESTAMP,:username,CURRENT_TIMESTAMP)
+        """,
         params,
         keyHolder,
         new String[] {"id"});
@@ -103,49 +123,67 @@ public class OfficeExtensionWritePlatformServiceImpl
   @Override
   public CommandProcessingResult updateOfficeService(
       final Long officeId, final Long serviceId, final String jsonBody) {
-    this.context.authenticatedUser();
+    var actor = this.context.authenticatedUser();
+    actor.validateHasUpdatePermission("OFFICE");
+    operations.lockOfficeInScope(officeId);
+    String username = actor.getUsername();
 
-    final JsonElement element = this.fromJsonHelper.parse(jsonBody);
+    final JsonObject request = officeServiceRequest(jsonBody);
     final Map<String, Object> changes = new HashMap<>();
+    final List<String> assigns = new ArrayList<>();
+    final MapSqlParameterSource params =
+        new MapSqlParameterSource().addValue("serviceId", serviceId).addValue("officeId", officeId);
 
-    final StringBuilder sql = new StringBuilder("UPDATE m_selfservice_office_service SET ");
-    final MapSqlParameterSource params = new MapSqlParameterSource();
-    params.addValue("serviceId", serviceId);
-    params.addValue("officeId", officeId);
-    boolean first = true;
-
-    if (this.fromJsonHelper.parameterExists("serviceName", element)) {
-      final String serviceName = this.fromJsonHelper.extractStringNamed("serviceName", element);
-      validateServiceName(serviceName);
-      sql.append("service_name = :serviceName");
-      params.addValue("serviceName", serviceName);
-      changes.put("serviceName", serviceName);
-      first = false;
+    boolean hasName = this.fromJsonHelper.parameterExists("serviceName", request);
+    final Long catalogId = catalogId(request.get("catalogServiceId"));
+    if (hasName || catalogId != null) {
+      String name = hasName ? this.fromJsonHelper.extractStringNamed("serviceName", request) : null;
+      String catalogName = catalogId == null ? null : serviceCatalog.linkName(catalogId, username);
+      boolean useCatalogName = name == null && catalogName != null;
+      if (useCatalogName) name = catalogName;
+      validateServiceName(name);
+      assigns.add("service_name = :serviceName");
+      params.addValue("serviceName", name);
+      changes.put("serviceName", name);
+      assigns.add("use_catalog_name = :useCatalogName");
+      params.addValue("useCatalogName", useCatalogName);
+    } else if (request.has("catalogServiceId")) {
+      assigns.add("use_catalog_name = false");
     }
-    if (this.fromJsonHelper.parameterExists("serviceExternalId", element)) {
-      if (!first) {
-        sql.append(", ");
-      }
+    if (request.has("catalogServiceId")) {
+      assigns.add("catalog_service_id = :catalogServiceId");
+      params.addValue("catalogServiceId", catalogId);
+      changes.put("catalogServiceId", catalogId);
+    }
+    if (request.has("active")) {
+      boolean active = officeServiceActive(request.get("active"));
+      assigns.add("is_active = :active");
+      params.addValue("active", active);
+      changes.put("active", active);
+    }
+    if (this.fromJsonHelper.parameterExists("serviceExternalId", request)) {
       final String serviceExternalId =
-          this.fromJsonHelper.extractStringNamed("serviceExternalId", element);
-      sql.append("service_external_id = :serviceExternalId");
+          this.fromJsonHelper.extractStringNamed("serviceExternalId", request);
+      assigns.add("service_external_id = :serviceExternalId");
       params.addValue("serviceExternalId", serviceExternalId);
       changes.put("serviceExternalId", serviceExternalId);
-      first = false;
     }
-    if (this.fromJsonHelper.parameterExists("workingHours", element)) {
-      if (!first) {
-        sql.append(", ");
-      }
-      final String workingHours = this.fromJsonHelper.extractStringNamed("workingHours", element);
-      sql.append("working_hours = :workingHours");
+    if (this.fromJsonHelper.parameterExists("workingHours", request)) {
+      final String workingHours = this.fromJsonHelper.extractStringNamed("workingHours", request);
+      assigns.add("working_hours = :workingHours");
       params.addValue("workingHours", workingHours);
       changes.put("workingHours", workingHours);
     }
-    sql.append(" WHERE id = :serviceId AND office_id = :officeId");
 
-    if (!changes.isEmpty()) {
-      final int affectedRows = this.namedJdbcTemplate.update(sql.toString(), params);
+    if (!assigns.isEmpty()) {
+      assigns.add("updated_by = :username");
+      assigns.add("updated_on = CURRENT_TIMESTAMP");
+      params.addValue("username", username);
+      String sql =
+          "UPDATE m_selfservice_office_service SET "
+              + String.join(", ", assigns)
+              + " WHERE id = :serviceId AND office_id = :officeId";
+      final int affectedRows = this.namedJdbcTemplate.update(sql, params);
       if (affectedRows == 0) {
         throw new PlatformDataIntegrityException(
             "error.msg.office.service.not.found",
@@ -165,7 +203,8 @@ public class OfficeExtensionWritePlatformServiceImpl
   /** {@inheritDoc} */
   @Override
   public CommandProcessingResult deleteOfficeService(final Long officeId, final Long serviceId) {
-    this.context.authenticatedUser();
+    this.context.authenticatedUser().validateHasDeletePermission("OFFICE");
+    operations.lockOfficeInScope(officeId);
     final int affectedRows =
         this.jdbcTemplate.update(
             "DELETE FROM m_selfservice_office_service WHERE id = ? AND office_id = ?",
@@ -274,6 +313,39 @@ public class OfficeExtensionWritePlatformServiceImpl
     } catch (final EmptyResultDataAccessException e) {
       throw new OfficeNotFoundException(officeId, e);
     }
+  }
+
+  private JsonObject officeServiceRequest(String body) {
+    JsonElement element = this.fromJsonHelper.parse(body);
+    if (element == null || !element.isJsonObject()) {
+      throw OfficeOperationalService.error(
+          400, "error.msg.office.service.invalid.body", "The request must be a JSON object.");
+    }
+    return element.getAsJsonObject();
+  }
+
+  private static Long catalogId(JsonElement value) {
+    if (value == null || value.isJsonNull()) return null;
+    try {
+      if (value.isJsonPrimitive()) {
+        long id = value.getAsJsonPrimitive().getAsBigDecimal().longValueExact();
+        if (id > 0) return id;
+      }
+    } catch (ArithmeticException | NumberFormatException e) {
+      // Report the same field error for invalid or out-of-range identifiers.
+    }
+    throw OfficeOperationalService.error(
+        400,
+        "error.msg.office.service.invalid.catalogServiceId",
+        "catalogServiceId must be a positive ID.");
+  }
+
+  private static boolean officeServiceActive(JsonElement value) {
+    if (!value.isJsonPrimitive() || !value.getAsJsonPrimitive().isBoolean()) {
+      throw OfficeOperationalService.error(
+          400, "error.msg.office.service.invalid.active", "active must be true or false.");
+    }
+    return value.getAsBoolean();
   }
 
   private void validateServiceName(final String serviceName) {
@@ -494,7 +566,8 @@ public class OfficeExtensionWritePlatformServiceImpl
       errors.add(
           ApiParameterError.parameterError(
               "validation.msg.office.working.hours.weekday.invalid",
-              "Weekday must be one of MONDAY, TUESDAY, WEDNESDAY, THURSDAY, FRIDAY, SATURDAY, SUNDAY",
+              "Weekday must be one of MONDAY, TUESDAY, WEDNESDAY, THURSDAY, FRIDAY, SATURDAY,"
+                  + " SUNDAY",
               "days[" + index + "].weekday",
               weekdayValue));
       return null;

@@ -54,6 +54,8 @@ import org.apache.fineract.infrastructure.core.exception.AbstractPlatformDomainR
 import org.apache.fineract.infrastructure.core.exception.IdempotentCommandProcessUnderProcessingException;
 import org.apache.fineract.infrastructure.core.service.DateUtils;
 import org.apache.fineract.infrastructure.security.service.PlatformSecurityContext;
+import org.apache.fineract.office.api.OfficeDisabledException;
+import org.apache.fineract.office.service.OfficeOperationalGuard;
 import org.apache.fineract.useradministration.domain.AppUser;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.dao.DuplicateKeyException;
@@ -137,6 +139,7 @@ public class MultiDepositSessionService {
               requireUnusedEventKey(r.idempotencyKey());
               final LocalDate date = DateUtils.getBusinessLocalDate();
               final Cashier cashier = cashier(actor, date);
+              OfficeOperationalGuard.requireActive(jdbc, cashier.officeId());
               customer(r.clientId(), actor);
               final int decimals = currencyDecimals(currency);
               final BigDecimal amount =
@@ -489,6 +492,7 @@ public class MultiDepositSessionService {
                   "The business date changed before this deposit posted; it was not posted.");
             }
             if (!existing) {
+              OfficeOperationalGuard.requireActive(jdbc, s.officeId());
               // Refresh the native account under lock, as the withdrawal workflow does, so the
               // native command never works from a stale account snapshot.
               jdbc.queryForObject(
@@ -520,6 +524,8 @@ public class MultiDepositSessionService {
             callbackCompleted.set(true);
             return null;
           });
+    } catch (OfficeDisabledException failure) {
+      throw failure;
     } catch (RuntimeException failure) {
       if ((callbackCompleted.get() && !(failure instanceof UnexpectedRollbackException))
           || nativeStateUnknown(failure)) {
@@ -564,6 +570,8 @@ public class MultiDepositSessionService {
               r,
               snapshot.allocation().amount(),
               snapshot.allocation().reference()));
+    } catch (OfficeDisabledException e) {
+      throw e;
     } catch (RuntimeException e) {
       failure = e;
     }
@@ -604,7 +612,7 @@ public class MultiDepositSessionService {
           }
           requireUnusedEventKey(r.idempotencyKey());
           final SessionRow s = owned(sessionId, actor);
-          requireClosable(s, actor);
+          requireClosable(s);
           requireVersion(s, r.expectedVersion());
           final Balance balance = requireResolved(s);
           if (balance.remaining().signum() == 0) {
@@ -674,7 +682,7 @@ public class MultiDepositSessionService {
           if (closingReplay(s, r.idempotencyKey(), fingerprint, SessionStatus.COMPLETED)) {
             return null;
           }
-          requireClosable(s, actor);
+          requireClosable(s);
           requireVersion(s, r.expectedVersion());
           final Balance balance = requireResolved(s);
           if (balance.remaining().signum() != 0) {
@@ -723,6 +731,7 @@ public class MultiDepositSessionService {
           if (closingReplay(s, r.idempotencyKey(), fingerprint, SessionStatus.CANCELLED)) {
             return null;
           }
+          OfficeOperationalGuard.requireActive(jdbc, s.officeId());
           if (!s.status().active()) {
             throw invalid("closed", "The session is already closed and cannot change.");
           }
@@ -1075,6 +1084,7 @@ public class MultiDepositSessionService {
 
   /** Cash and deposits need the same open drawer, on the session's business date. */
   private void requireOperational(final SessionRow s, final AppUser actor) {
+    OfficeOperationalGuard.requireActive(jdbc, s.officeId());
     if (!s.status().acceptsOperations()) {
       throw invalid(
           s.status().active() ? "reconciliation.required" : "closed",
@@ -1094,7 +1104,8 @@ public class MultiDepositSessionService {
     }
   }
 
-  private void requireClosable(final SessionRow s, final AppUser actor) {
+  private void requireClosable(final SessionRow s) {
+    OfficeOperationalGuard.requireActive(jdbc, s.officeId());
     if (!s.status().acceptsOperations()) {
       throw invalid(
           s.status().active() ? "reconciliation.required" : "closed",
