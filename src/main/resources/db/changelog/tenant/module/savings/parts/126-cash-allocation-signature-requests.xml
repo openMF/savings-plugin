@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+ Copyright since 2026 Mifos Initiative
+
+ This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy
+ of the MPL was not distributed with this file, You can obtain one at http://mozilla.org/MPL/2.0/.
+-->
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.3.xsd">
+    <!--
+     WEB-1747: the initiator asks a chosen person for the second signature, and that person approves
+     or rejects it from their own session. An approval stores a signature (125) that only this
+     request can use, so a signature number never leaves the server.
+    -->
+    <!--
+     One DDL statement per changeset: MySQL commits each DDL on its own, so a startup stopped part
+     way resumes at the first changeset not yet recorded instead of failing on a half-made table.
+     The foreign keys are part of CREATE TABLE for the same reason.
+    -->
+    <changeSet author="fineract" id="ss-126-1">
+        <comment>Create cash allocation signature requests</comment>
+        <createTable tableName="m_cash_allocation_signature_request">
+            <column name="id" type="bigint" autoIncrement="true"><constraints primaryKey="true" nullable="false"/></column>
+            <column name="request_json" type="text"><constraints nullable="false"/></column>
+            <column name="request_fingerprint" type="varchar(64)"><constraints nullable="false"/></column>
+            <column name="operation_type" type="varchar(40)"><constraints nullable="false"/></column>
+            <column name="office_id" type="bigint"><constraints nullable="false" foreignKeyName="fk_cash_signature_request_office" referencedTableName="m_office" referencedColumnNames="id"/></column>
+            <column name="business_date" type="date"><constraints nullable="false"/></column>
+            <column name="currency_code" type="varchar(3)"><constraints nullable="false"/></column>
+            <column name="amount" type="decimal(19,6)"><constraints nullable="false"/></column>
+            <column name="initiator_id" type="bigint"><constraints nullable="false" foreignKeyName="fk_cash_signature_request_initiator" referencedTableName="m_appuser" referencedColumnNames="id"/></column>
+            <column name="signer_id" type="bigint"><constraints nullable="false" foreignKeyName="fk_cash_signature_request_signer" referencedTableName="m_appuser" referencedColumnNames="id"/></column>
+            <column name="signer_role" type="varchar(20)"><constraints nullable="false"/></column>
+            <column name="status" type="varchar(20)"><constraints nullable="false"/></column>
+            <column name="created_on_utc" type="TIMESTAMP"><constraints nullable="false"/></column>
+            <column name="expires_on_utc" type="TIMESTAMP"><constraints nullable="false"/></column>
+            <column name="decided_on_utc" type="TIMESTAMP"/>
+            <column name="signature_id" type="bigint"><constraints foreignKeyName="fk_cash_signature_request_signature" referencedTableName="m_cash_allocation_signature" referencedColumnNames="id"/></column>
+            <column name="allocation_id" type="bigint"><constraints foreignKeyName="fk_cash_signature_request_allocation" referencedTableName="m_cash_allocation" referencedColumnNames="id"/></column>
+        </createTable>
+    </changeSet>
+    <changeSet author="fineract" id="ss-126-2">
+        <createIndex tableName="m_cash_allocation_signature_request" indexName="idx_cash_signature_request_signer">
+            <column name="signer_id"/>
+            <column name="status"/>
+        </createIndex>
+    </changeSet>
+    <changeSet author="fineract" id="ss-126-3">
+        <createIndex tableName="m_cash_allocation_signature_request" indexName="idx_cash_signature_request_initiator">
+            <column name="initiator_id"/>
+            <column name="status"/>
+        </createIndex>
+    </changeSet>
+    <!-- Liquibase ignores the checkConstraint attribute, so the checks are added explicitly. -->
+    <changeSet author="fineract" id="ss-126-4">
+        <sql>
+            ALTER TABLE m_cash_allocation_signature_request
+            ADD CONSTRAINT ck_cash_signature_request_status
+            CHECK (status IN ('PENDING','APPROVED','REJECTED','CANCELLED','USED'));
+        </sql>
+    </changeSet>
+    <changeSet author="fineract" id="ss-126-5">
+        <sql>
+            ALTER TABLE m_cash_allocation_signature_request
+            ADD CONSTRAINT ck_cash_signature_request_role CHECK (signer_role IN ('CUSTODIAN','RECEIVER'));
+        </sql>
+    </changeSet>
+    <changeSet author="fineract" id="ss-126-6">
+        <sql>
+            ALTER TABLE m_cash_allocation_signature_request
+            ADD CONSTRAINT ck_cash_signature_request_two_people CHECK (signer_id &lt;&gt; initiator_id);
+        </sql>
+    </changeSet>
+    <changeSet author="fineract" id="ss-126-7">
+        <sql>
+            ALTER TABLE m_cash_allocation_signature_request
+            ADD CONSTRAINT ck_cash_signature_request_approved
+            CHECK (status NOT IN ('APPROVED','USED') OR signature_id IS NOT NULL);
+        </sql>
+    </changeSet>
+</databaseChangeLog>

@@ -128,9 +128,9 @@ public class CashAllocationPlatformServiceImpl
     user.validateHasReadPermission(RESOURCE);
     final PreparedAllocation prepared = prepare(request, user, false, false);
     final CashAllocationSignatureService.Signature signature =
-        StringUtils.isBlank(request.signatureNumber())
-            ? null
-            : signatures.verify(request, request.signatureNumber(), user);
+        CashAllocationSignatureService.signed(request)
+            ? signatures.verify(request, user, false)
+            : null;
     return preview(prepared, signatures.required(), signature == null ? null : signature.signer());
   }
 
@@ -159,8 +159,8 @@ public class CashAllocationPlatformServiceImpl
     ensureDrawerNotOpened(prepared);
     // WEB-1747: dual control. A signature is verified when required, and recorded when given.
     final CashAllocationSignatureService.Signature signature =
-        signatures.required() || StringUtils.isNotBlank(request.signatureNumber())
-            ? signatures.verify(request, request.signatureNumber(), user)
+        signatures.required() || CashAllocationSignatureService.signed(request)
+            ? signatures.verify(request, user)
             : null;
     final String reference =
         "CA-"

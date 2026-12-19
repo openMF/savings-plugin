@@ -34,6 +34,10 @@ public class CashAllocationValidator {
     required(request.note() != null && request.note().length() > 500, "note.too.long", "note must not exceed 500 characters.");
     required(request.signatureNumber() != null && request.signatureNumber().length() > 200,
         "signature.invalid", "signatureNumber is not a valid signature.");
+    required(request.signatureRequestId() != null && request.signatureRequestId() <= 0,
+        "signature.invalid", "signatureRequestId is not a valid signature request.");
+    required(request.signatureNumber() != null && request.signatureRequestId() != null,
+        "signature.invalid", "Send either a signatureNumber or a signatureRequestId.");
 
     if (request.operationType() == CashAllocationType.SAFE_VAULT_OPENING) {
       required(request.sourceCashierId() != null || request.destinationCashierId() != null,

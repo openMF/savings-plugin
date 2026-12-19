@@ -28,6 +28,7 @@ class CashAllocationsApiHttpIntegrationTest extends SavingsIntegrationTestBase {
 
   private static final String PATH =
       SavingsTestUtils.CONTEXT_PATH + "/api/v2/base-teller/cash-allocations";
+  private static final String REQUESTS = PATH + "/signature-requests";
   private static final String AUTHORIZED_USERNAME = "web1221-read-allocation";
   private static final String RESTRICTED_USERNAME = "web1221-no-allocation";
   private static final String CATALOG =
@@ -978,7 +979,8 @@ class CashAllocationsApiHttpIntegrationTest extends SavingsIntegrationTestBase {
         ON CONFLICT (name) DO NOTHING;
         INSERT INTO m_role_permission (role_id,permission_id)
         SELECT r.id,p.id FROM m_role r,m_permission p
-        WHERE r.name='WEB-1747 cash signer' AND p.code='SIGN_BASE_TELLER_CASH_ALLOCATION'
+        WHERE r.name='WEB-1747 cash signer'
+          AND p.code IN ('SIGN_BASE_TELLER_CASH_ALLOCATION','READ_BASE_TELLER_CASH_ALLOCATION')
         ON CONFLICT DO NOTHING;
         INSERT INTO m_appuser (
           office_id,staff_id,username,firstname,lastname,password,email,firsttime_login_remaining,
@@ -1164,6 +1166,111 @@ class CashAllocationsApiHttpIntegrationTest extends SavingsIntegrationTestBase {
           .body("signatures.role", contains("DELIVERER", "RECEIVER"))
           .body("signatures.userId", contains(initiatorId, receiverId));
 
+      // The same, asked and approved from the receiver's own session instead of a typed number.
+      // A supply names no signer: its receiving cashier is asked.
+      final String requestedSupply = supply.replace("web1747-dual-supply", "web1747-dual-request");
+      final Number requestId =
+          given(authorized())
+              .contentType(ContentType.JSON)
+              .body(requestedSupply)
+              .when()
+              .post(REQUESTS)
+              .then()
+              .log()
+              .ifValidationFails()
+              .statusCode(200)
+              .body("status", equalTo("PENDING"))
+              .body("signerRole", equalTo("RECEIVER"))
+              .body("signerId", equalTo(receiverId))
+              .body("signerName", equalTo("WEB-1221 Head Cashier"))
+              .body("denominations.denominationId", contains("WEB1747-S1"))
+              .extract()
+              .path("id");
+      given(authorized())
+          .contentType(ContentType.JSON)
+          .body(byRequest(requestedSupply, requestId))
+          .when()
+          .post(PATH)
+          .then()
+          .statusCode(403)
+          .body(
+              "errors[0].userMessageGlobalisationCode",
+              equalTo("error.msg.base.teller.cash.allocation.signature.invalid"));
+      given(authorized()).when().get(REQUESTS).then().statusCode(403);
+      given(custodian).when().get(REQUESTS + "/" + requestId).then().statusCode(404);
+      given(custodian).when().post(REQUESTS + "/" + requestId + "/approve").then().statusCode(404);
+      given(receiver)
+          .when()
+          .get(REQUESTS)
+          .then()
+          .statusCode(200)
+          .body("id", contains(requestId.intValue()));
+      given(receiver)
+          .when()
+          .post(REQUESTS + "/" + requestId + "/approve")
+          .then()
+          .log()
+          .ifValidationFails()
+          .statusCode(200)
+          .body("status", equalTo("APPROVED"));
+      // A preview runs read-only: it checks the approved request without holding it.
+      given(authorized())
+          .contentType(ContentType.JSON)
+          .body(byRequest(requestedSupply, requestId))
+          .when()
+          .post(PATH + "/preview")
+          .then()
+          .log()
+          .ifValidationFails()
+          .statusCode(200);
+      given(authorized())
+          .contentType(ContentType.JSON)
+          .body(byRequest(requestedSupply, requestId))
+          .when()
+          .post(PATH)
+          .then()
+          .log()
+          .ifValidationFails()
+          .statusCode(200)
+          .body("signatures.role", contains("DELIVERER", "RECEIVER"))
+          .body("signatures.userId", contains(initiatorId, receiverId));
+      given(authorized())
+          .when()
+          .get(REQUESTS + "/" + requestId)
+          .then()
+          .statusCode(200)
+          .body("status", equalTo("USED"));
+
+      // A declined request signs nothing.
+      final String declined = supply.replace("web1747-dual-supply", "web1747-dual-declined");
+      final Number declinedId =
+          given(authorized())
+              .contentType(ContentType.JSON)
+              .body(asking(declined, receiverId))
+              .when()
+              .post(REQUESTS)
+              .then()
+              .statusCode(200)
+              .body("signerRole", equalTo("RECEIVER"))
+              .extract()
+              .path("id");
+      given(receiver)
+          .when()
+          .post(REQUESTS + "/" + declinedId + "/reject")
+          .then()
+          .statusCode(200)
+          .body("status", equalTo("REJECTED"));
+      given(authorized())
+          .contentType(ContentType.JSON)
+          .body(byRequest(declined, declinedId))
+          .when()
+          .post(PATH)
+          .then()
+          .statusCode(403)
+          .body(
+              "errors[0].userMessageGlobalisationCode",
+              equalTo("error.msg.base.teller.cash.allocation.signature.invalid"));
+
       given(authorized())
           .when()
           .get(PATH + "/" + openingId + "/receipt")
@@ -1187,6 +1294,17 @@ class CashAllocationsApiHttpIntegrationTest extends SavingsIntegrationTestBase {
   /** The body the second person signs: the request and who will submit it. */
   private static String signing(final String request, final int initiatorUserId) {
     return request.substring(0, request.length() - 1) + ",\"initiatorUserId\":" + initiatorUserId + "}";
+  }
+
+  private static String asking(final String request, final int signerUserId) {
+    return request.substring(0, request.length() - 1) + ",\"signerUserId\":" + signerUserId + "}";
+  }
+
+  private static String byRequest(final String request, final Number signatureRequestId) {
+    return request.substring(0, request.length() - 1)
+        + ",\"signatureRequestId\":"
+        + signatureRequestId
+        + "}";
   }
 
   private static String signed(final String request, final String signatureNumber) {
