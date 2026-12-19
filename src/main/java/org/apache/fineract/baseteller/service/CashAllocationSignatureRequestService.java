@@ -142,15 +142,17 @@ public class CashAllocationSignatureRequestService {
   public List<CashAllocationSignatureRequestData> assignedToMe() {
     final AppUser user = context.authenticatedUser();
     user.validateHasPermissionTo(CashAllocationSignatureService.SIGN_PERMISSION);
+    // One instant for the filter and each row's status: a listed request never reads expired.
+    final Instant now = Instant.now();
     return jdbc
         .query(
             SELECT
                 + " WHERE r.signer_id=:me AND r.status='PENDING' AND r.expires_on_utc>:now"
                 + " ORDER BY r.created_on_utc,r.id",
-            Map.of("me", user.getId(), "now", Timestamp.from(Instant.now())),
+            Map.of("me", user.getId(), "now", Timestamp.from(now)),
             this::row)
         .stream()
-        .map(this::data)
+        .map(row -> data(row, now))
         .toList();
   }
 
@@ -163,10 +165,10 @@ public class CashAllocationSignatureRequestService {
   @Transactional
   public CashAllocationSignatureRequestData approve(final Long id) {
     final AppUser user = context.authenticatedUser();
-    user.validateHasPermissionTo(CashAllocationSignatureService.SIGN_PERMISSION);
+    CashAllocationSignatureService.checkCanSign(user);
     // Users before the request, as create takes them: the signature issued below references both
     // users, and a re-ask replacing this request holds them while it waits for the request row.
-    lockUsers(initiatorOf(id, user.getId()), user.getId());
+    lockUsers(openInitiatorOf(id, user.getId()), user.getId());
     final Row row = lock(id, "signer_id", user.getId());
     open(row);
     final CashAllocationRequest request = GSON.fromJson(row.json(), CashAllocationRequest.class);
@@ -182,7 +184,7 @@ public class CashAllocationSignatureRequestService {
   @Transactional
   public CashAllocationSignatureRequestData reject(final Long id) {
     final AppUser user = context.authenticatedUser();
-    user.validateHasPermissionTo(CashAllocationSignatureService.SIGN_PERMISSION);
+    CashAllocationSignatureService.checkCanSign(user);
     final Row row = lock(id, "signer_id", user.getId());
     open(row);
     decide(row.id(), REJECTED, null);
@@ -242,16 +244,25 @@ public class CashAllocationSignatureRequestService {
         Long.class);
   }
 
-  /** Who asked, read before the locks: an initiator never changes for a request. */
-  private Long initiatorOf(final Long id, final Long signerId) {
-    final List<Long> ids =
+  /**
+   * Who asked, read before the locks: an initiator never changes for a request. A request no longer
+   * pending is refused here, before any lock: an approval repeated while the allocation posts would
+   * otherwise hold the users that the posting needs while it waits for the request row the posting
+   * holds. The request is checked again once it is locked.
+   */
+  private Long openInitiatorOf(final Long id, final Long signerId) {
+    final List<Map<String, Object>> rows =
         jdbc.queryForList(
-            "SELECT initiator_id FROM m_cash_allocation_signature_request"
+            "SELECT initiator_id,status,expires_on_utc FROM m_cash_allocation_signature_request"
                 + " WHERE id=:id AND signer_id=:signer",
-            Map.of("id", id, "signer", signerId),
-            Long.class);
-    if (ids.isEmpty()) throw new SignatureRequestNotFoundException(id);
-    return ids.getFirst();
+            Map.of("id", id, "signer", signerId));
+    if (rows.isEmpty()) throw new SignatureRequestNotFoundException(id);
+    final Map<String, Object> row = rows.getFirst();
+    if (!PENDING.equals(row.get("status"))
+        || !((Timestamp) row.get("expires_on_utc")).toInstant().isAfter(Instant.now())) {
+      throw closed();
+    }
+    return ((Number) row.get("initiator_id")).longValue();
   }
 
   /** Locks the request for a decision by the user in the given column. */
@@ -316,8 +327,11 @@ public class CashAllocationSignatureRequestService {
   }
 
   private CashAllocationSignatureRequestData data(final Row row) {
+    return data(row, Instant.now());
+  }
+
+  private CashAllocationSignatureRequestData data(final Row row, final Instant now) {
     final CashAllocationRequest request = GSON.fromJson(row.json(), CashAllocationRequest.class);
-    final Instant now = Instant.now();
     final boolean expired =
         (PENDING.equals(row.status()) && !row.expiresOn().isAfter(now))
             || (APPROVED.equals(row.status())

@@ -90,8 +90,8 @@ public class CashAllocationSignatureRequestsApiResource {
   @Operation(
       summary = "Retrieve a signature request I started or was asked to sign",
       description =
-          "Requires READ_BASE_TELLER_CASH_ALLOCATION or SIGN_BASE_TELLER_CASH_ALLOCATION: a signer"
-              + " may hold only the sign permission.")
+          "Requires READ_BASE_TELLER_CASH_ALLOCATION or SIGN_BASE_TELLER_CASH_ALLOCATION. Signing"
+              + " itself needs both.")
   public CashAllocationSignatureRequestData retrieve(
       @PathParam("requestId") final Long requestId) {
     if (context

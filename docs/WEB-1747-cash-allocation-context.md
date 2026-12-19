@@ -98,7 +98,7 @@ The mockups ask for a second person on every allocation: "Segundo custodio" on t
 
 The second person signs from their own session, on their own device or at the same terminal, and never shares a password:
 
-1. The initiator fills the allocation and the second person signs it with `POST /v2/base-teller/cash-allocations/signatures`. The body is the allocation request plus `initiatorUserId`, the user who will submit it. It needs `SIGN_BASE_TELLER_CASH_ALLOCATION`, a new permission granted to Super user, so a cashier can receive cash without being able to open the vault.
+1. The initiator fills the allocation and the second person signs it with `POST /v2/base-teller/cash-allocations/signatures`. The body is the allocation request plus `initiatorUserId`, the user who will submit it. It needs `SIGN_BASE_TELLER_CASH_ALLOCATION`, a new permission granted to Super user, so a cashier can receive cash without being able to open the vault. The signer also needs `READ_BASE_TELLER_CASH_ALLOCATION` (or `ALL_FUNCTIONS_READ`), because the request reaches them on the cash allocation page. A user with only the sign permission is not offered as a custodian, is not asked as a receiving cashier, and cannot sign.
 2. The response is `{signatureNumber, role, signerId, signerName, expiresOnUtc}`. The initiator sends `signatureNumber` in the allocation request.
 3. The allocation checks the signature and records the signer.
 
@@ -124,8 +124,8 @@ Instead of a number passed across, the initiator can ask a chosen person to sign
 | `POST /v2/base-teller/cash-allocations/signature-requests` | `CREATE_BASE_TELLER_CASH_ALLOCATION` | Asks `signerUserId` to sign the allocation request in the body. A supply may leave it out: the receiving cashier is asked, the one user who can sign, whose office covers the drawer's, and who is linked to the destination drawer's staff member. |
 | `GET /v2/base-teller/cash-allocations/signature-requests` | `SIGN_BASE_TELLER_CASH_ALLOCATION` | Lists the open requests waiting for me, oldest first. |
 | `GET .../signature-requests/{requestId}` | read or sign | One request; only its initiator and its signer see it. |
-| `POST .../signature-requests/{requestId}/approve` | `SIGN_BASE_TELLER_CASH_ALLOCATION` | Signs: issues the signature for the initiator. |
-| `POST .../signature-requests/{requestId}/reject` | `SIGN_BASE_TELLER_CASH_ALLOCATION` | Declines. |
+| `POST .../signature-requests/{requestId}/approve` | `SIGN_BASE_TELLER_CASH_ALLOCATION` and `READ_BASE_TELLER_CASH_ALLOCATION` | Signs: issues the signature for the initiator. |
+| `POST .../signature-requests/{requestId}/reject` | `SIGN_BASE_TELLER_CASH_ALLOCATION` and `READ_BASE_TELLER_CASH_ALLOCATION` | Declines. |
 | `DELETE .../signature-requests/{requestId}` | `CREATE_BASE_TELLER_CASH_ALLOCATION` | The initiator withdraws a pending or approved request. |
 
 - Each call returns the request: `id`, `status`, the allocation (operation, office, date, currency, amount, cashiers, note, `fundingSourceId` and `fundingSourceName`, `denominations`), the initiator and signer ids and names, `signerRole`, `createdOnUtc`, `expiresOnUtc` and `decidedOnUtc`.

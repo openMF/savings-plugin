@@ -27,6 +27,7 @@ import org.apache.fineract.baseteller.data.CashAllocationType;
 import org.apache.fineract.baseteller.validation.CashAllocationValidator;
 import org.apache.fineract.infrastructure.core.exception.GeneralPlatformDomainRuleException;
 import org.apache.fineract.infrastructure.core.service.DateUtils;
+import org.apache.fineract.infrastructure.security.exception.NoAuthorizationException;
 import org.apache.fineract.infrastructure.security.service.PlatformSecurityContext;
 import org.apache.fineract.useradministration.domain.AppUser;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
@@ -51,6 +52,9 @@ public class CashAllocationSignatureService {
 
   public static final String SIGN_PERMISSION = "SIGN_BASE_TELLER_CASH_ALLOCATION";
 
+  /** Signing happens on the cash allocation page, so a signer must also be able to read it. */
+  public static final String READ_PERMISSION = "READ_BASE_TELLER_CASH_ALLOCATION";
+
   public static final String CONFIGURATION = "base-teller-cash-allocation-dual-control";
 
   public static final String CUSTODIAN = "CUSTODIAN";
@@ -66,15 +70,14 @@ public class CashAllocationSignatureService {
       "u.enabled=true AND u.nonlocked=true AND u.nonexpired=true"
           + " AND u.nonexpired_credentials=true AND u.is_deleted=false";
 
-  /** An active user holding the sign permission through an active role. */
+  /**
+   * An active user holding, through active roles, the sign permission and the read permission: a
+   * signer sees the request on the cash allocation page, which needs read.
+   */
   private static final String ELIGIBLE_USER =
       ACTIVE_USER
-          + " AND EXISTS (SELECT 1 FROM m_appuser_role ur JOIN m_role r ON r.id=ur.role_id"
-          + " AND r.is_disabled=false JOIN m_role_permission rp ON rp.role_id=r.id"
-          + " JOIN m_permission p ON p.id=rp.permission_id WHERE ur.appuser_id=u.id"
-          + " AND p.code IN ('"
-          + SIGN_PERMISSION
-          + "','ALL_FUNCTIONS'))";
+          + holds("'" + SIGN_PERMISSION + "','ALL_FUNCTIONS'")
+          + holds("'" + READ_PERMISSION + "','ALL_FUNCTIONS_READ','ALL_FUNCTIONS'");
 
   /** The staff display name, else the user's first and last name, else the username. */
   private static final String DISPLAY_NAME =
@@ -106,7 +109,8 @@ public class CashAllocationSignatureService {
   }
 
   /**
-   * Signs the request as the authenticated user. The signer must hold the sign permission, be a
+   * Signs the request as the authenticated user. The signer must hold the sign and read
+   * permissions, be a
    * different person from the initiator, and cover the office; for a drawer supply the signer must
    * be the destination cashier. The request is otherwise checked again when it is allocated.
    */
@@ -114,7 +118,7 @@ public class CashAllocationSignatureService {
   public CashAllocationSignatureData sign(
       final CashAllocationRequest request, final Long initiatorUserId) {
     final AppUser signer = context.authenticatedUser();
-    signer.validateHasPermissionTo(SIGN_PERMISSION);
+    checkCanSign(signer);
     checkRequest(request);
     final Person initiator = activeInitiator(initiatorUserId);
     checkSigner(request, signer.getId(), signer.getStaffId(), initiator);
@@ -151,6 +155,24 @@ public class CashAllocationSignatureService {
    * The signer is another person than the initiator, covers the office, and for a drawer supply is
    * the destination cashier. Whether the signer may sign at all is checked by the caller.
    */
+  /** The authenticated user may sign: they hold the sign permission and can read the page. */
+  static void checkCanSign(final AppUser user) {
+    user.validateHasPermissionTo(SIGN_PERMISSION);
+    if (user.hasNotPermissionForAnyOf("ALL_FUNCTIONS", "ALL_FUNCTIONS_READ", READ_PERMISSION)) {
+      throw new NoAuthorizationException(
+          "User needs " + READ_PERMISSION + " to sign cash allocations");
+    }
+  }
+
+  private static String holds(final String codes) {
+    return " AND EXISTS (SELECT 1 FROM m_appuser_role ur JOIN m_role r ON r.id=ur.role_id"
+        + " AND r.is_disabled=false JOIN m_role_permission rp ON rp.role_id=r.id"
+        + " JOIN m_permission p ON p.id=rp.permission_id WHERE ur.appuser_id=u.id"
+        + " AND p.code IN ("
+        + codes
+        + "))";
+  }
+
   void checkSigner(
       final CashAllocationRequest request,
       final Long signerId,
@@ -429,9 +451,9 @@ public class CashAllocationSignatureService {
 
   /** Whether the staff member is the cashier of the destination drawer in the office. */
   /**
-   * The user who signs a supply as its receiving cashier: the one active user holding the sign
-   * permission who is linked to the staff member assigned to the destination drawer. Null for a
-   * vault opening, and when no user or more than one qualifies.
+   * The user who signs a supply as its receiving cashier: the one active user holding the sign and
+   * read permissions who is linked to the staff member assigned to the destination drawer. Null for
+   * a vault opening, and when no user or more than one qualifies.
    */
   Long receiver(final CashAllocationRequest request) {
     if (!RECEIVER.equals(role(request.operationType())) || request.destinationCashierId() == null) {

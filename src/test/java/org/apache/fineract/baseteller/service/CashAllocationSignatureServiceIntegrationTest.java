@@ -73,7 +73,8 @@ class CashAllocationSignatureServiceIntegrationTest {
 
   // Users: 7 initiator without the sign permission (staff 70), 8 second custodian (staff 80), 9 a second account of staff 70,
   // 10 a branch user of office 3, 11 the cashier of drawer 500 (staff 110), 12 disabled,
-  // 13 without the sign permission, 14 holding it only through a disabled role.
+  // 13 without the sign permission, 14 holding it only through a disabled role, 15 holding the sign
+  // permission without the read permission.
   private static final long INITIATOR = 7L;
   private static final long CUSTODIAN = 8L;
   private static final long SAME_STAFF = 9L;
@@ -82,6 +83,7 @@ class CashAllocationSignatureServiceIntegrationTest {
   private static final long DISABLED = 12L;
   private static final long NO_PERMISSION = 13L;
   private static final long DISABLED_ROLE = 14L;
+  private static final long SIGN_ONLY = 15L;
 
   @Container
   private static final PostgreSQLContainer<?> POSTGRES =
@@ -145,12 +147,14 @@ class CashAllocationSignatureServiceIntegrationTest {
             + " VALUES (7,1,70,'iris',null,null,true),(8,1,80,'ana',null,null,true),"
             + "(9,1,70,'iris2',null,null,true),(10,3,null,'norte','Nora','Norte',true),"
             + "(11,2,110,'bruno',null,null,true),(12,1,120,'carla',null,null,false),"
-            + "(13,1,130,'dario',null,null,true),(14,1,null,'viejo',null,null,true)");
+            + "(13,1,130,'dario',null,null,true),(14,1,null,'viejo',null,null,true),"
+            + "(15,1,null,'sofia','Sofia','Firma',true)");
     jdbcTemplate.update(
         "INSERT INTO m_role VALUES (1,'Super user',false),(2,'Signer',false),(3,'Viewer',false),"
-            + "(4,'Old signer',true)");
+            + "(4,'Old signer',true),(5,'Sign only',false)");
     jdbcTemplate.update(
-        "INSERT INTO m_appuser_role VALUES (7,3),(8,2),(9,2),(10,2),(11,2),(12,2),(13,3),(14,4)");
+        "INSERT INTO m_appuser_role VALUES (7,3),(8,2),(9,2),(10,2),(11,2),(12,2),(13,3),(14,4),"
+            + "(15,5)");
     jdbcTemplate.update("INSERT INTO m_tellers VALUES (50,2,'Caja 1'),(60,2,'Principal')");
     jdbcTemplate.update("INSERT INTO m_cashiers VALUES (500,50,110),(600,60,80)");
     jdbcTemplate.update("INSERT INTO m_cash_allocation VALUES (900),(901)");
@@ -161,8 +165,17 @@ class CashAllocationSignatureServiceIntegrationTest {
     apply(REQUESTS_CHANGELOG);
     jdbcTemplate.update(
         "INSERT INTO m_role_permission (role_id,permission_id) SELECT r.id,p.id FROM m_role r,"
-            + "m_permission p WHERE r.name IN ('Signer','Old signer')"
+            + "m_permission p WHERE r.name IN ('Signer','Old signer','Sign only')"
             + " AND p.code='SIGN_BASE_TELLER_CASH_ALLOCATION'");
+    // A signer works on the cash allocation page, so the signer roles can also read it.
+    jdbcTemplate.update(
+        "INSERT INTO m_permission (grouping,code,entity_name,action_name,can_maker_checker)"
+            + " VALUES ('portfolio','READ_BASE_TELLER_CASH_ALLOCATION',"
+            + "'BASE_TELLER_CASH_ALLOCATION','READ',false)");
+    jdbcTemplate.update(
+        "INSERT INTO m_role_permission (role_id,permission_id) SELECT r.id,p.id FROM m_role r,"
+            + "m_permission p WHERE r.name IN ('Signer','Old signer')"
+            + " AND p.code='READ_BASE_TELLER_CASH_ALLOCATION'");
 
     context = mock(PlatformSecurityContext.class);
     signatures =
@@ -547,9 +560,45 @@ class CashAllocationSignatureServiceIntegrationTest {
                 return requests.approve(id).status();
               });
       assertThrows(TimeoutException.class, () -> approval.get(1, TimeUnit.SECONDS));
+      // Still waiting for the user, the approval has not taken the request row yet.
+      holder
+          .createStatement()
+          .execute(
+              "SELECT id FROM m_cash_allocation_signature_request WHERE id=" + id
+                  + " FOR UPDATE NOWAIT");
       holder.commit();
       assertEquals("APPROVED", approval.get(10, TimeUnit.SECONDS));
+
+      // Repeated, it is refused before it takes the users: it does not queue behind a posting.
+      holder
+          .createStatement()
+          .execute("SELECT id FROM m_appuser WHERE id=" + INITIATOR + " FOR UPDATE");
+      final CompletableFuture<String> repeated =
+          CompletableFuture.supplyAsync(() -> code(() -> requests.approve(id)));
+      assertEquals(ERROR + "signature.request.closed", repeated.get(5, TimeUnit.SECONDS));
+      holder.commit();
     }
+  }
+
+  @Test
+  void aSignerMustAlsoBeAbleToReadThePage() {
+    final CashAllocationRequest request = opening("100.00");
+    signAs(INITIATOR, 70L);
+    assertFalse(
+        signatures.custodians(1L, initiator()).stream()
+            .anyMatch(c -> c.userId().equals(SIGN_ONLY)));
+    assertEquals(
+        ERROR + "signature.signer.invalid", code(() -> requests.create(request, SIGN_ONLY)));
+
+    final Long id = requests.create(request, CUSTODIAN).id();
+    final AppUser cannotRead = signAs(CUSTODIAN, 80L);
+    when(cannotRead.hasNotPermissionForAnyOf(
+            "ALL_FUNCTIONS", "ALL_FUNCTIONS_READ", "READ_BASE_TELLER_CASH_ALLOCATION"))
+        .thenReturn(true);
+    assertThrows(NoAuthorizationException.class, () -> requests.approve(id));
+    assertThrows(NoAuthorizationException.class, () -> requests.reject(id));
+    assertThrows(NoAuthorizationException.class, () -> signatures.sign(request, INITIATOR));
+    assertEquals("PENDING", requests.retrieve(id).status());
   }
 
   @Test

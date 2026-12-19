@@ -979,7 +979,8 @@ class CashAllocationsApiHttpIntegrationTest extends SavingsIntegrationTestBase {
         ON CONFLICT (name) DO NOTHING;
         INSERT INTO m_role_permission (role_id,permission_id)
         SELECT r.id,p.id FROM m_role r,m_permission p
-        WHERE r.name='WEB-1747 cash signer' AND p.code='SIGN_BASE_TELLER_CASH_ALLOCATION'
+        WHERE r.name='WEB-1747 cash signer'
+          AND p.code IN ('SIGN_BASE_TELLER_CASH_ALLOCATION','READ_BASE_TELLER_CASH_ALLOCATION')
         ON CONFLICT DO NOTHING;
         INSERT INTO m_appuser (
           office_id,staff_id,username,firstname,lastname,password,email,firsttime_login_remaining,
