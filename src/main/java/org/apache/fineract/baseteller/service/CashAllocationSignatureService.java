@@ -29,7 +29,10 @@ import org.apache.fineract.infrastructure.core.exception.GeneralPlatformDomainRu
 import org.apache.fineract.infrastructure.core.service.DateUtils;
 import org.apache.fineract.infrastructure.security.service.PlatformSecurityContext;
 import org.apache.fineract.useradministration.domain.AppUser;
+import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+import org.springframework.jdbc.support.GeneratedKeyHolder;
+import org.springframework.jdbc.support.KeyHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -112,57 +115,127 @@ public class CashAllocationSignatureService {
       final CashAllocationRequest request, final Long initiatorUserId) {
     final AppUser signer = context.authenticatedUser();
     signer.validateHasPermissionTo(SIGN_PERMISSION);
+    checkRequest(request);
+    final Person initiator = activeInitiator(initiatorUserId);
+    checkSigner(request, signer.getId(), signer.getStaffId(), initiator);
+    final String role = role(request.operationType());
+    final Issued issued = issue(request, initiator.id(), signer.getId(), role);
+    final Person signerPerson = person(signer.getId());
+    return new CashAllocationSignatureData(
+        issued.number(),
+        role,
+        signer.getId(),
+        signerPerson == null ? signer.getDisplayName() : signerPerson.displayName(),
+        issued.expiresOn().atOffset(ZoneOffset.UTC));
+  }
+
+  /** The request is valid and for today's business date. */
+  void checkRequest(final CashAllocationRequest request) {
     validator.validate(request);
     if (!DateUtils.getBusinessLocalDate().equals(request.businessDate())) {
       throw invalid(
           "business.date.invalid", "businessDate must equal the current Fineract business date.");
     }
+  }
+
+  /** The user who will submit the allocation, who must have an active account. */
+  Person activeInitiator(final Long initiatorUserId) {
     final Person initiator = person(initiatorUserId);
     if (initiator == null || !initiator.active()) {
       throw invalid("signature.initiator.invalid", "initiatorUserId must be an active user.");
     }
-    if (samePerson(signer.getId(), signer.getStaffId(), initiator)) {
+    return initiator;
+  }
+
+  /**
+   * The signer is another person than the initiator, covers the office, and for a drawer supply is
+   * the destination cashier. Whether the signer may sign at all is checked by the caller.
+   */
+  void checkSigner(
+      final CashAllocationRequest request,
+      final Long signerId,
+      final Long signerStaffId,
+      final Person initiator) {
+    if (samePerson(signerId, signerStaffId, initiator)) {
       throw invalid("signature.self", "A different person must sign the cash allocation.");
     }
-    final String role = role(request.operationType());
-    if (!covers(signer.getId(), request.officeId())) {
+    if (!covers(signerId, request.officeId())) {
       throw invalid("signature.scope", "The office is outside the signer's hierarchy.");
     }
-    if (RECEIVER.equals(role)
-        && !receives(signer.getStaffId(), request.destinationCashierId(), request.officeId())) {
+    if (RECEIVER.equals(role(request.operationType()))
+        && !receives(signerStaffId, request.destinationCashierId(), request.officeId())) {
       throw invalid(
           "signature.receiver.invalid", "Only the receiving cashier can sign this cash supply.");
     }
+  }
 
+  /** Stores a new signature of the request and returns its number, which is kept only hashed. */
+  Issued issue(
+      final CashAllocationRequest request,
+      final Long initiatorId,
+      final Long signerId,
+      final String role) {
     final byte[] random = new byte[32];
     RANDOM.nextBytes(random);
     final String number = Base64.getUrlEncoder().withoutPadding().encodeToString(random);
     final Instant now = Instant.now().truncatedTo(ChronoUnit.SECONDS);
     final Instant expires = now.plus(VALIDITY);
-    final Map<String, Object> values = new HashMap<>();
-    values.put("hash", CashAllocationFingerprint.sha256(number));
-    values.put("fingerprint", CashAllocationFingerprint.of(request));
-    values.put("operation", request.operationType().name());
-    values.put("officeId", request.officeId());
-    values.put("date", request.businessDate());
-    values.put("initiator", initiator.id());
-    values.put("signer", signer.getId());
-    values.put("role", role);
-    values.put("created", Timestamp.from(now));
-    values.put("expires", Timestamp.from(expires));
+    final MapSqlParameterSource values =
+        new MapSqlParameterSource()
+            .addValue("hash", CashAllocationFingerprint.sha256(number))
+            .addValue("fingerprint", CashAllocationFingerprint.of(request))
+            .addValue("operation", request.operationType().name())
+            .addValue("officeId", request.officeId())
+            .addValue("date", request.businessDate())
+            .addValue("initiator", initiatorId)
+            .addValue("signer", signerId)
+            .addValue("role", role)
+            .addValue("created", Timestamp.from(now))
+            .addValue("expires", Timestamp.from(expires));
+    final KeyHolder key = new GeneratedKeyHolder();
     jdbc.update(
         "INSERT INTO m_cash_allocation_signature (token_hash,request_fingerprint,operation_type,"
             + "office_id,business_date,initiator_id,signer_id,signer_role,created_on_utc,"
             + "expires_on_utc) VALUES (:hash,:fingerprint,:operation,:officeId,:date,:initiator,"
             + ":signer,:role,:created,:expires)",
-        values);
-    final Person signerPerson = person(signer.getId());
-    return new CashAllocationSignatureData(
-        number,
-        role,
-        signer.getId(),
-        signerPerson == null ? signer.getDisplayName() : signerPerson.displayName(),
-        expires.atOffset(ZoneOffset.UTC));
+        values,
+        key,
+        new String[] {"id"});
+    return new Issued(Objects.requireNonNull(key.getKey()).longValue(), number, expires);
+  }
+
+  /** Whether the request carries a second signature, as a number or an approved request. */
+  public static boolean signed(final CashAllocationRequest request) {
+    return StringUtils.isNotBlank(request.signatureNumber()) || request.signatureRequestId() != null;
+  }
+
+  /**
+   * The valid, unused signature the request carries: a signature number, or a signature request
+   * the signer approved (WEB-1747). Rejected when it carries none, both, or one that does not hold.
+   */
+  public Signature verify(final CashAllocationRequest request, final AppUser initiator) {
+    if (request.signatureRequestId() == null) {
+      return verify(request, request.signatureNumber(), initiator);
+    }
+    if (StringUtils.isNotBlank(request.signatureNumber())) {
+      throw invalid("signature.invalid", "Send either a signatureNumber or a signatureRequestId.");
+    }
+    final List<Long> approved =
+        jdbc.query(
+            "SELECT signature_id FROM m_cash_allocation_signature_request WHERE id=:id"
+                + " AND initiator_id=:initiator AND status='APPROVED'"
+                + " AND request_fingerprint=:fingerprint",
+            Map.of(
+                "id", request.signatureRequestId(),
+                "initiator", initiator.getId(),
+                "fingerprint", CashAllocationFingerprint.of(request)),
+            (rs, row) -> rs.getLong(1));
+    if (approved.isEmpty()) {
+      throw invalid(
+          "signature.invalid",
+          "The signature request is not approved, or was approved for a different request.");
+    }
+    return checked(request, signatures("id=:id", "id", approved.getFirst(), request, initiator), initiator);
   }
 
   /**
@@ -174,28 +247,50 @@ public class CashAllocationSignatureService {
     if (StringUtils.isBlank(number)) {
       throw invalid("signature.required", "A second signature is required for this allocation.");
     }
-    final List<Signature> rows =
-        jdbc.query(
-            "SELECT id,signer_id,signer_role,created_on_utc,expires_on_utc FROM"
-                + " m_cash_allocation_signature WHERE token_hash=:hash"
-                + " AND request_fingerprint=:fingerprint AND operation_type=:operation"
-                + " AND office_id=:officeId AND business_date=:date AND initiator_id=:initiator"
-                + " AND consumed_on_utc IS NULL",
-            Map.of(
-                "hash", CashAllocationFingerprint.sha256(number),
-                "fingerprint", CashAllocationFingerprint.of(request),
-                "operation", request.operationType().name(),
-                "officeId", request.officeId(),
-                "date", request.businessDate(),
-                "initiator", initiator.getId()),
-            (rs, row) ->
-                new Signature(
-                    rs.getLong("id"),
-                    rs.getLong("signer_id"),
-                    rs.getString("signer_role"),
-                    rs.getTimestamp("created_on_utc").toInstant(),
-                    rs.getTimestamp("expires_on_utc").toInstant(),
-                    null));
+    return checked(
+        request,
+        signatures(
+            "token_hash=:hash", "hash", CashAllocationFingerprint.sha256(number), request, initiator),
+        initiator);
+  }
+
+  /** Unused signatures of this request and initiator, found by the given key. */
+  private List<Signature> signatures(
+      final String condition,
+      final String name,
+      final Object value,
+      final CashAllocationRequest request,
+      final AppUser initiator) {
+    return jdbc.query(
+        "SELECT id,signer_id,signer_role,created_on_utc,expires_on_utc FROM"
+            + " m_cash_allocation_signature WHERE "
+            + condition
+            + " AND request_fingerprint=:fingerprint AND operation_type=:operation"
+            + " AND office_id=:officeId AND business_date=:date AND initiator_id=:initiator"
+            + " AND consumed_on_utc IS NULL",
+        Map.of(
+            name, value,
+            "fingerprint", CashAllocationFingerprint.of(request),
+            "operation", request.operationType().name(),
+            "officeId", request.officeId(),
+            "date", request.businessDate(),
+            "initiator", initiator.getId()),
+        (rs, row) ->
+            new Signature(
+                rs.getLong("id"),
+                rs.getLong("signer_id"),
+                rs.getString("signer_role"),
+                rs.getTimestamp("created_on_utc").toInstant(),
+                rs.getTimestamp("expires_on_utc").toInstant(),
+                null));
+  }
+
+  /**
+   * The one unexpired signature found, with its signer's name, when the signer is still eligible:
+   * an account disabled or a cashier reassigned since signing voids it.
+   */
+  private Signature checked(
+      final CashAllocationRequest request, final List<Signature> rows, final AppUser initiator) {
     if (rows.isEmpty() || !rows.getFirst().expiresOn().isAfter(Instant.now())) {
       throw invalid(
           "signature.invalid",
@@ -236,6 +331,10 @@ public class CashAllocationSignatureService {
     if (updated != 1) {
       throw invalid("signature.invalid", "The signature was already used.");
     }
+    jdbc.update(
+        "UPDATE m_cash_allocation_signature_request SET status='USED',allocation_id=:allocation"
+            + " WHERE signature_id=:id AND status='APPROVED'",
+        Map.of("allocation", allocationId, "id", signature.id()));
   }
 
   /** Users who can sign a vault opening of the office as second custodian, except the given one. */
@@ -266,7 +365,7 @@ public class CashAllocationSignatureService {
     return person == null ? null : person.displayName();
   }
 
-  private Person person(final Long userId) {
+  Person person(final Long userId) {
     if (userId == null) return null;
     final List<Person> rows =
         jdbc.query(
@@ -315,11 +414,14 @@ public class CashAllocationSignatureService {
         || (staffId != null && Objects.equals(staffId, other.staffId()));
   }
 
-  private static GeneralPlatformDomainRuleException invalid(
+  static GeneralPlatformDomainRuleException invalid(
       final String code, final String message) {
     return new GeneralPlatformDomainRuleException(
         "error.msg.base.teller.cash.allocation." + code, message);
   }
+
+  /** A stored signature's id, its number, and when it expires. */
+  record Issued(Long id, String number, Instant expiresOn) {}
 
   /** A verified signature and who gave it. */
   public record Signature(
@@ -337,6 +439,6 @@ public class CashAllocationSignatureService {
   }
 
   /** {@code active}: the account can be used; {@code eligible}: it is active and may sign. */
-  private record Person(
+  record Person(
       Long id, Long staffId, String displayName, boolean active, boolean eligible) {}
 }

@@ -33,8 +33,10 @@ import liquibase.database.jvm.JdbcConnection;
 import liquibase.resource.ClassLoaderResourceAccessor;
 import org.apache.fineract.baseteller.data.BaseTellerDenominationData;
 import org.apache.fineract.baseteller.data.CashAllocationCustodianData;
+import org.apache.fineract.baseteller.data.CashAllocationHoldingData;
 import org.apache.fineract.baseteller.data.CashAllocationRequest;
 import org.apache.fineract.baseteller.data.CashAllocationSignatureData;
+import org.apache.fineract.baseteller.data.CashAllocationSignatureRequestData;
 import org.apache.fineract.baseteller.data.CashAllocationType;
 import org.apache.fineract.baseteller.service.CashAllocationSignatureService.Signature;
 import org.apache.fineract.baseteller.validation.CashAllocationValidator;
@@ -60,6 +62,8 @@ class CashAllocationSignatureServiceIntegrationTest {
 
   private static final String CHANGELOG =
       "db/changelog/tenant/module/savings/parts/125-cash-allocation-signatures.xml";
+  private static final String REQUESTS_CHANGELOG =
+      "db/changelog/tenant/module/savings/parts/126-cash-allocation-signature-requests.xml";
   private static final String ERROR = "error.msg.base.teller.cash.allocation.";
   private static final LocalDate DATE = LocalDate.of(2026, 12, 18);
 
@@ -82,6 +86,7 @@ class CashAllocationSignatureServiceIntegrationTest {
   private JdbcTemplate jdbcTemplate;
   private PlatformSecurityContext context;
   private CashAllocationSignatureService signatures;
+  private CashAllocationSignatureRequestService requests;
 
   @BeforeEach
   void setUp() throws Exception {
@@ -143,6 +148,7 @@ class CashAllocationSignatureServiceIntegrationTest {
     jdbcTemplate.update("INSERT INTO m_cashiers VALUES (500,50,110),(600,60,80)");
     jdbcTemplate.update("INSERT INTO m_cash_allocation VALUES (900),(901)");
     apply(CHANGELOG);
+    apply(REQUESTS_CHANGELOG);
     jdbcTemplate.update(
         "INSERT INTO m_role_permission (role_id,permission_id) SELECT r.id,p.id FROM m_role r,"
             + "m_permission p WHERE r.name IN ('Signer','Old signer')"
@@ -152,6 +158,9 @@ class CashAllocationSignatureServiceIntegrationTest {
     signatures =
         new CashAllocationSignatureService(
             new NamedParameterJdbcTemplate(dataSource), context, new CashAllocationValidator());
+    requests =
+        new CashAllocationSignatureRequestService(
+            new NamedParameterJdbcTemplate(dataSource), context, signatures);
   }
 
   @Test
@@ -281,7 +290,8 @@ class CashAllocationSignatureServiceIntegrationTest {
             List.of(new BaseTellerDenominationData("MXN-B50", null, 1L)),
             null,
             null,
-            null);
+            null,
+        null);
     signAs(CUSTODIAN, 80L);
     assertEquals(ERROR + "signature.receiver.invalid", code(() -> signatures.sign(supply, INITIATOR)));
 
@@ -324,6 +334,199 @@ class CashAllocationSignatureServiceIntegrationTest {
     assertEquals("viejo", signatures.displayName(DISABLED_ROLE));
   }
 
+  @Test
+  void requestApprovedFromTheSignersSessionIsUsedOnceByTheAllocation() {
+    final CashAllocationRequest request = opening("100.00");
+    signAs(INITIATOR, 70L);
+    final CashAllocationSignatureRequestData asked = requests.create(request, CUSTODIAN);
+    assertEquals("PENDING", asked.status());
+    assertEquals("CUSTODIAN", asked.signerRole());
+    assertEquals("Ana Custodia", asked.signerName());
+    assertEquals("Iris Inicia", asked.initiatorName());
+    assertEquals(new BigDecimal("100.00"), asked.amount());
+    assertEquals(List.of(new CashAllocationHoldingData("MXN-B100", 1)), asked.denominations());
+    assertEquals(
+        ERROR + "signature.invalid",
+        code(() -> signatures.verify(withRequest(request, asked.id()), initiator())));
+
+    signAs(CUSTODIAN, 80L);
+    assertEquals(List.of(asked.id()), requests.assignedToMe().stream().map(r -> r.id()).toList());
+    assertEquals("APPROVED", requests.approve(asked.id()).status());
+    assertTrue(requests.assignedToMe().isEmpty());
+
+    signAs(INITIATOR, 70L);
+    assertEquals("APPROVED", requests.retrieve(asked.id()).status());
+    final Signature signature = signatures.verify(withRequest(request, asked.id()), initiator());
+    assertEquals(CUSTODIAN, signature.signerId());
+    assertEquals("Ana Custodia", signature.signerName());
+    signatures.consume(signature, 900L);
+    assertEquals("USED", requests.retrieve(asked.id()).status());
+    assertEquals(
+        900L,
+        jdbcTemplate.queryForObject(
+            "SELECT allocation_id FROM m_cash_allocation_signature_request", Long.class));
+    assertEquals(
+        ERROR + "signature.invalid",
+        code(() -> signatures.verify(withRequest(request, asked.id()), initiator())));
+  }
+
+  @Test
+  void approvedRequestCoversOnlyItsAllocationAndInitiator() {
+    final CashAllocationRequest request = opening("100.00");
+    signAs(INITIATOR, 70L);
+    final Long id = requests.create(request, CUSTODIAN).id();
+    signAs(CUSTODIAN, 80L);
+    requests.approve(id);
+
+    assertEquals(
+        ERROR + "signature.invalid",
+        code(() -> signatures.verify(withRequest(opening("200.00"), id), initiator())));
+    assertEquals(
+        ERROR + "signature.invalid",
+        code(() -> signatures.verify(withRequest(request, id), user(NO_PERMISSION, 130L))));
+    assertEquals(
+        ERROR + "signature.invalid",
+        code(() -> signatures.verify(copy(withRequest(request, id), DATE, "number"), initiator())));
+    assertEquals(CUSTODIAN, signatures.verify(withRequest(request, id), initiator()).signerId());
+  }
+
+  @Test
+  void askingAppliesTheSignerRules() {
+    final CashAllocationRequest request = opening("100.00");
+    signAs(INITIATOR, 70L);
+    assertEquals(ERROR + "signature.signer.invalid", code(() -> requests.create(request, NO_PERMISSION)));
+    assertEquals(ERROR + "signature.signer.invalid", code(() -> requests.create(request, DISABLED)));
+    assertEquals(ERROR + "signature.signer.invalid", code(() -> requests.create(request, DISABLED_ROLE)));
+    assertEquals(ERROR + "signature.signer.invalid", code(() -> requests.create(request, 999L)));
+    assertEquals(ERROR + "signature.signer.invalid", code(() -> requests.create(request, null)));
+    assertEquals(ERROR + "signature.self", code(() -> requests.create(request, SAME_STAFF)));
+    assertEquals(ERROR + "signature.scope", code(() -> requests.create(request, BRANCH_USER)));
+    assertEquals(ERROR + "signature.receiver.invalid", code(() -> requests.create(supply(), CUSTODIAN)));
+    assertEquals(
+        ERROR + "business.date.invalid",
+        code(() -> requests.create(onDate(request, DATE.minusDays(1)), CUSTODIAN)));
+    assertEquals(0, count("SELECT COUNT(*) FROM m_cash_allocation_signature_request"));
+    assertEquals("RECEIVER", requests.create(supply(), RECEIVER).signerRole());
+  }
+
+  @Test
+  void onlyTheSignerDecidesAndOnlyWhilePending() {
+    signAs(INITIATOR, 70L);
+    final Long id = requests.create(opening("100.00"), CUSTODIAN).id();
+    signAs(RECEIVER, 110L);
+    assertThrows(
+        CashAllocationSignatureRequestService.SignatureRequestNotFoundException.class,
+        () -> requests.approve(id));
+    assertThrows(
+        CashAllocationSignatureRequestService.SignatureRequestNotFoundException.class,
+        () -> requests.retrieve(id));
+
+    signAs(CUSTODIAN, 80L);
+    assertEquals("REJECTED", requests.reject(id).status());
+    assertEquals(ERROR + "signature.request.closed", code(() -> requests.approve(id)));
+    signAs(INITIATOR, 70L);
+    assertEquals(ERROR + "signature.request.closed", code(() -> requests.cancel(id)));
+    assertEquals(0, count("SELECT COUNT(*) FROM m_cash_allocation_signature"));
+  }
+
+  @Test
+  void initiatorCancelsAndAskingAgainReplacesThePendingRequest() {
+    final CashAllocationRequest request = opening("100.00");
+    signAs(INITIATOR, 70L);
+    final Long first = requests.create(request, CUSTODIAN).id();
+    final Long second = requests.create(request, CUSTODIAN).id();
+    assertEquals("CANCELLED", requests.retrieve(first).status());
+    assertEquals("PENDING", requests.retrieve(second).status());
+
+    signAs(CUSTODIAN, 80L);
+    requests.approve(second);
+    signAs(INITIATOR, 70L);
+    assertEquals("CANCELLED", requests.cancel(second).status());
+    assertEquals(
+        ERROR + "signature.invalid",
+        code(() -> signatures.verify(withRequest(request, second), initiator())));
+  }
+
+  @Test
+  void requestExpiresUnlessDecidedInTime() {
+    signAs(INITIATOR, 70L);
+    final Long id = requests.create(opening("100.00"), CUSTODIAN).id();
+    jdbcTemplate.update(
+        "UPDATE m_cash_allocation_signature_request SET expires_on_utc=created_on_utc - INTERVAL '1 minute'");
+    assertEquals("EXPIRED", requests.retrieve(id).status());
+    signAs(CUSTODIAN, 80L);
+    assertTrue(requests.assignedToMe().isEmpty());
+    assertEquals(ERROR + "signature.request.closed", code(() -> requests.approve(id)));
+  }
+
+  @Test
+  void approvalChecksTheSignerAgain() {
+    signAs(INITIATOR, 70L);
+    final Long id = requests.create(supply(), RECEIVER).id();
+    jdbcTemplate.update("UPDATE m_cashiers SET staff_id=130 WHERE id=500");
+    signAs(RECEIVER, 110L);
+    assertEquals(ERROR + "signature.receiver.invalid", code(() -> requests.approve(id)));
+    assertEquals("PENDING", requests.retrieve(id).status());
+  }
+
+  @Test
+  void requestMigrationGuardsItsRows() {
+    insertSignature("r", 7, 8, "CUSTODIAN");
+    assertThrows(DataIntegrityViolationException.class, () -> insertRequest(7, 7, "PENDING", null));
+    assertThrows(DataIntegrityViolationException.class, () -> insertRequest(7, 8, "WAITING", null));
+    assertThrows(DataIntegrityViolationException.class, () -> insertRequest(7, 8, "APPROVED", null));
+    insertRequest(7, 8, "APPROVED", "r");
+  }
+
+  private void insertRequest(
+      final long initiator, final long signer, final String status, final String signatureHash) {
+    jdbcTemplate.update(
+        "INSERT INTO m_cash_allocation_signature_request (request_json,request_fingerprint,"
+            + "operation_type,office_id,business_date,currency_code,amount,initiator_id,signer_id,"
+            + "signer_role,status,created_on_utc,expires_on_utc,signature_id) VALUES ('{}','f',"
+            + "'SAFE_VAULT_OPENING',2,?,'MXN',1,?,?,'CUSTODIAN',?,CURRENT_TIMESTAMP,"
+            + "CURRENT_TIMESTAMP,(SELECT id FROM m_cash_allocation_signature WHERE token_hash=?))",
+        DATE,
+        initiator,
+        signer,
+        status,
+        signatureHash);
+  }
+
+  private static CashAllocationRequest supply() {
+    return new CashAllocationRequest(
+        "supply-1",
+        CashAllocationType.OPERATIONAL_TELLER_ALLOCATION,
+        2L,
+        600L,
+        500L,
+        DATE,
+        "MXN",
+        new BigDecimal("50.00"),
+        List.of(new BaseTellerDenominationData("MXN-B50", null, 1L)),
+        null,
+        null,
+        null,
+        null);
+  }
+
+  private static CashAllocationRequest withRequest(final CashAllocationRequest base, final Long id) {
+    return new CashAllocationRequest(
+        base.idempotencyKey(),
+        base.operationType(),
+        base.officeId(),
+        base.sourceCashierId(),
+        base.destinationCashierId(),
+        base.businessDate(),
+        base.currencyCode(),
+        base.amount(),
+        base.denominations(),
+        base.note(),
+        base.fundingSourceId(),
+        base.signatureNumber(),
+        id);
+  }
+
   private CashAllocationRequest opening(final String amount) {
     return new CashAllocationRequest(
         "opening-1",
@@ -335,6 +538,7 @@ class CashAllocationSignatureServiceIntegrationTest {
         "MXN",
         new BigDecimal(amount),
         List.of(new BaseTellerDenominationData("MXN-B100", null, 1L)),
+        null,
         null,
         null,
         null);
@@ -364,7 +568,8 @@ class CashAllocationSignatureServiceIntegrationTest {
         base.denominations(),
         base.note(),
         base.fundingSourceId(),
-        number);
+        number,
+        base.signatureRequestId());
   }
 
   private AppUser signAs(final Long id, final Long staffId) {

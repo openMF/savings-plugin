@@ -1,6 +1,7 @@
 package org.apache.fineract.baseteller.validation;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.math.BigDecimal;
@@ -53,6 +54,21 @@ class CashAllocationValidatorTest {
   }
 
   @Test
+  void signatureRequestIdMustBePositive() {
+    final CashAllocationRequest base = request(CashAllocationType.SAFE_VAULT_OPENING, null, null);
+    assertDoesNotThrow(() -> validator.validate(signedByRequest(base, 5L)));
+    assertEquals(
+        "error.msg.base.teller.cash.allocation.signature.invalid",
+        assertThrows(
+                GeneralPlatformDomainRuleException.class,
+                () -> validator.validate(signedByRequest(base, 0L)))
+            .getGlobalisationMessageCode());
+    assertThrows(
+        GeneralPlatformDomainRuleException.class,
+        () -> validator.validate(signedByRequest(base, -1L)));
+  }
+
+  @Test
   void operationalAllocationRequiresDifferentSourceAndDestination() {
     assertThrows(
         GeneralPlatformDomainRuleException.class,
@@ -98,6 +114,7 @@ class CashAllocationValidatorTest {
                     request.denominations(),
                     null,
                     null,
+                    null,
                     null),
                 new BigDecimal("100.001"),
                 2));
@@ -117,6 +134,7 @@ class CashAllocationValidatorTest {
         List.of(new BaseTellerDenominationData("bill-100", null, 1L)),
         null,
         null,
+        null,
         null);
   }
 
@@ -134,7 +152,26 @@ class CashAllocationValidatorTest {
         base.denominations(),
         base.note(),
         fundingSourceId,
+        null,
         null);
+  }
+
+  private static CashAllocationRequest signedByRequest(
+      final CashAllocationRequest base, final Long signatureRequestId) {
+    return new CashAllocationRequest(
+        base.idempotencyKey(),
+        base.operationType(),
+        base.officeId(),
+        base.sourceCashierId(),
+        base.destinationCashierId(),
+        base.businessDate(),
+        base.currencyCode(),
+        base.amount(),
+        base.denominations(),
+        base.note(),
+        null,
+        null,
+        signatureRequestId);
   }
 
   private static CashAllocationRequest withDenominations(
@@ -150,6 +187,7 @@ class CashAllocationValidatorTest {
         base.currencyCode(),
         base.amount(),
         denominations,
+        null,
         null,
         null,
         null);

@@ -47,6 +47,7 @@ class CashAllocationFingerprintTest {
         List.of(new BaseTellerDenominationData("MXN-B100", null, 1L)),
         null,
         null,
-        signatureNumber);
+        signatureNumber,
+        null);
   }
 }

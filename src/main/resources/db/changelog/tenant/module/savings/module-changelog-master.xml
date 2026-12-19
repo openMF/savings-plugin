@@ -148,5 +148,6 @@
   <include file="parts/123-cash-allocation-vault-limit.xml" relativeToChangelogFile="true"/>
   <include file="parts/124-cash-allocation-standard-fund-and-funding-sources.xml" relativeToChangelogFile="true"/>
   <include file="parts/125-cash-allocation-signatures.xml" relativeToChangelogFile="true"/>
+  <include file="parts/126-cash-allocation-signature-requests.xml" relativeToChangelogFile="true"/>
 
 </databaseChangeLog>

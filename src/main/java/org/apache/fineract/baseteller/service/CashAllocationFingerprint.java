@@ -20,7 +20,8 @@ import org.apache.fineract.baseteller.data.CashAllocationRequest;
 
 /**
  * The fingerprint of a cash allocation request: what idempotency compares and what a signature is
- * bound to (WEB-1747). The signature number is left out, so signing a request does not change it,
+ * bound to (WEB-1747). The signature number and signature request are left out, so signing a
+ * request does not change it,
  * and requests sent before the optional fields existed keep their fingerprint.
  *
  * <p>The business date is written as {@code {"year":..,"month":..,"day":..}}, the shape reflection
@@ -49,6 +50,7 @@ final class CashAllocationFingerprint {
                 request.denominations(),
                 request.note(),
                 request.fundingSourceId(),
+                null,
                 null)));
   }
 
