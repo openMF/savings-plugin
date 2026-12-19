@@ -25,6 +25,9 @@ import java.time.LocalDate;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import liquibase.Contexts;
 import liquibase.LabelExpression;
 import liquibase.Liquibase;
@@ -521,6 +524,32 @@ class CashAllocationSignatureServiceIntegrationTest {
     assertEquals(
         ERROR + "signature.invalid",
         code(() -> signatures.verify(withRequest(request, second), initiator())));
+  }
+
+  @Test
+  void approvalTakesTheUsersRowsBeforeTheRequestRow() throws Exception {
+    signAs(INITIATOR, 70L);
+    final Long id = requests.create(opening("100.00"), CUSTODIAN).id();
+    signAs(CUSTODIAN, 80L);
+    // A re-ask holds the users while it waits for the request: approval must queue behind it.
+    try (Connection holder =
+        DriverManager.getConnection(
+            POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword())) {
+      holder.setAutoCommit(false);
+      holder
+          .createStatement()
+          .execute("SELECT id FROM m_appuser WHERE id=" + INITIATOR + " FOR UPDATE");
+      final CompletableFuture<String> approval =
+          CompletableFuture.supplyAsync(
+              () -> {
+                ThreadLocalContextUtil.setBusinessDates(
+                    new HashMap<>(Map.of(BusinessDateType.BUSINESS_DATE, DATE)));
+                return requests.approve(id).status();
+              });
+      assertThrows(TimeoutException.class, () -> approval.get(1, TimeUnit.SECONDS));
+      holder.commit();
+      assertEquals("APPROVED", approval.get(10, TimeUnit.SECONDS));
+    }
   }
 
   @Test

@@ -104,13 +104,8 @@ public class CashAllocationSignatureRequestService {
 
     final String fingerprint = CashAllocationFingerprint.of(unsigned);
     // One open request per initiator and allocation: concurrent asks by the same initiator wait
-    // here, so the later one replaces the earlier instead of both staying pending. The signer's
-    // row is locked too, in id order, because the insert's foreign keys need both rows: two users
-    // asking each other at once then wait in turn instead of deadlocking.
-    jdbc.queryForList(
-        "SELECT id FROM m_appuser WHERE id IN (:ids) ORDER BY id FOR UPDATE",
-        Map.of("ids", List.of(initiator.id(), signer.id())),
-        Long.class);
+    // here, so the later one replaces the earlier instead of both staying pending.
+    lockUsers(initiator.id(), signer.id());
     final Instant now = Instant.now().truncatedTo(ChronoUnit.SECONDS);
     jdbc.update(
         "UPDATE m_cash_allocation_signature_request SET status='CANCELLED',decided_on_utc=:now"
@@ -149,11 +144,12 @@ public class CashAllocationSignatureRequestService {
     user.validateHasPermissionTo(CashAllocationSignatureService.SIGN_PERMISSION);
     return jdbc
         .query(
-            SELECT + " WHERE r.signer_id=:me AND r.status='PENDING' ORDER BY r.created_on_utc,r.id",
-            Map.of("me", user.getId()),
+            SELECT
+                + " WHERE r.signer_id=:me AND r.status='PENDING' AND r.expires_on_utc>:now"
+                + " ORDER BY r.created_on_utc,r.id",
+            Map.of("me", user.getId(), "now", Timestamp.from(Instant.now())),
             this::row)
         .stream()
-        .filter(row -> row.expiresOn().isAfter(Instant.now()))
         .map(this::data)
         .toList();
   }
@@ -168,6 +164,9 @@ public class CashAllocationSignatureRequestService {
   public CashAllocationSignatureRequestData approve(final Long id) {
     final AppUser user = context.authenticatedUser();
     user.validateHasPermissionTo(CashAllocationSignatureService.SIGN_PERMISSION);
+    // Users before the request, as create takes them: the signature issued below references both
+    // users, and a re-ask replacing this request holds them while it waits for the request row.
+    lockUsers(initiatorOf(id, user.getId()), user.getId());
     final Row row = lock(id, "signer_id", user.getId());
     open(row);
     final CashAllocationRequest request = GSON.fromJson(row.json(), CashAllocationRequest.class);
@@ -230,6 +229,29 @@ public class CashAllocationSignatureRequestService {
             this::row);
     if (rows.isEmpty()) throw new SignatureRequestNotFoundException(id);
     return data(rows.getFirst());
+  }
+
+  /**
+   * Locks both users' rows, lowest id first, so that every path that needs the pair takes them in
+   * the same order and two of them can only wait for each other in turn.
+   */
+  private void lockUsers(final Long first, final Long second) {
+    jdbc.queryForList(
+        "SELECT id FROM m_appuser WHERE id IN (:ids) ORDER BY id FOR UPDATE",
+        Map.of("ids", List.of(first, second)),
+        Long.class);
+  }
+
+  /** Who asked, read before the locks: an initiator never changes for a request. */
+  private Long initiatorOf(final Long id, final Long signerId) {
+    final List<Long> ids =
+        jdbc.queryForList(
+            "SELECT initiator_id FROM m_cash_allocation_signature_request"
+                + " WHERE id=:id AND signer_id=:signer",
+            Map.of("id", id, "signer", signerId),
+            Long.class);
+    if (ids.isEmpty()) throw new SignatureRequestNotFoundException(id);
+    return ids.getFirst();
   }
 
   /** Locks the request for a decision by the user in the given column. */
