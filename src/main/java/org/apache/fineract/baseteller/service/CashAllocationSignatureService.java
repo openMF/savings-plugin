@@ -206,7 +206,8 @@ public class CashAllocationSignatureService {
 
   /** Whether the request carries a second signature, as a number or an approved request. */
   public static boolean signed(final CashAllocationRequest request) {
-    return StringUtils.isNotBlank(request.signatureNumber()) || request.signatureRequestId() != null;
+    return StringUtils.isNotBlank(request.signatureNumber())
+        || request.signatureRequestId() != null;
   }
 
   /**
@@ -224,7 +225,7 @@ public class CashAllocationSignatureService {
         jdbc.query(
             "SELECT signature_id FROM m_cash_allocation_signature_request WHERE id=:id"
                 + " AND initiator_id=:initiator AND status='APPROVED'"
-                + " AND request_fingerprint=:fingerprint",
+                + " AND request_fingerprint=:fingerprint FOR UPDATE",
             Map.of(
                 "id", request.signatureRequestId(),
                 "initiator", initiator.getId(),
@@ -235,7 +236,8 @@ public class CashAllocationSignatureService {
           "signature.invalid",
           "The signature request is not approved, or was approved for a different request.");
     }
-    return checked(request, signatures("id=:id", "id", approved.getFirst(), request, initiator), initiator);
+    return checked(
+        request, signatures("id=:id", "id", approved.getFirst(), request, initiator), initiator);
   }
 
   /**
@@ -250,7 +252,11 @@ public class CashAllocationSignatureService {
     return checked(
         request,
         signatures(
-            "token_hash=:hash", "hash", CashAllocationFingerprint.sha256(number), request, initiator),
+            "token_hash=:hash",
+            "hash",
+            CashAllocationFingerprint.sha256(number),
+            request,
+            initiator),
         initiator);
   }
 
@@ -331,10 +337,25 @@ public class CashAllocationSignatureService {
     if (updated != 1) {
       throw invalid("signature.invalid", "The signature was already used.");
     }
-    jdbc.update(
-        "UPDATE m_cash_allocation_signature_request SET status='USED',allocation_id=:allocation"
-            + " WHERE signature_id=:id AND status='APPROVED'",
-        Map.of("allocation", allocationId, "id", signature.id()));
+    // A signature issued for a request is used only while that request is still approved: a
+    // request withdrawn before this point voids the allocation, which then rolls back.
+    final int requested =
+        jdbc.update(
+            "UPDATE m_cash_allocation_signature_request SET status='USED',allocation_id=:allocation"
+                + " WHERE signature_id=:id AND status='APPROVED'",
+            Map.of("allocation", allocationId, "id", signature.id()));
+    if (requested == 0 && fromRequest(signature.id())) {
+      throw invalid("signature.invalid", "The signature request was withdrawn.");
+    }
+  }
+
+  private boolean fromRequest(final Long signatureId) {
+    final Integer count =
+        jdbc.queryForObject(
+            "SELECT COUNT(*) FROM m_cash_allocation_signature_request WHERE signature_id=:id",
+            Map.of("id", signatureId),
+            Integer.class);
+    return count != null && count > 0;
   }
 
   /** Users who can sign a vault opening of the office as second custodian, except the given one. */
@@ -385,7 +406,7 @@ public class CashAllocationSignatureService {
   }
 
   /** Whether the user's office hierarchy covers the office. */
-  private boolean covers(final Long userId, final Long officeId) {
+  boolean covers(final Long userId, final Long officeId) {
     final Integer count =
         jdbc.queryForObject(
             "SELECT COUNT(*) FROM m_appuser u JOIN m_office uo ON uo.id=u.office_id"
@@ -397,6 +418,26 @@ public class CashAllocationSignatureService {
   }
 
   /** Whether the staff member is the cashier of the destination drawer in the office. */
+  /**
+   * The user who signs a supply as its receiving cashier: the one active user holding the sign
+   * permission who is linked to the staff member assigned to the destination drawer. Null for a
+   * vault opening, and when no user or more than one qualifies.
+   */
+  Long receiver(final CashAllocationRequest request) {
+    if (!RECEIVER.equals(role(request.operationType())) || request.destinationCashierId() == null) {
+      return null;
+    }
+    final List<Long> users =
+        jdbc.queryForList(
+            "SELECT u.id FROM m_appuser u JOIN m_cashiers c ON c.staff_id=u.staff_id"
+                + " JOIN m_tellers t ON t.id=c.teller_id"
+                + " WHERE c.id=:cashierId AND t.office_id=:officeId AND "
+                + ELIGIBLE_USER,
+            Map.of("cashierId", request.destinationCashierId(), "officeId", request.officeId()),
+            Long.class);
+    return users.size() == 1 ? users.getFirst() : null;
+  }
+
   private boolean receives(final Long staffId, final Long cashierId, final Long officeId) {
     if (staffId == null || cashierId == null) return false;
     final Integer count =

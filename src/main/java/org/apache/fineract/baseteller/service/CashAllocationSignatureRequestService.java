@@ -74,7 +74,8 @@ public class CashAllocationSignatureRequestService {
 
   /**
    * Asks the given user to sign the request. The signer must be able to sign it as the signature
-   * flow requires; a pending request of the same initiator for the same allocation is replaced.
+   * flow requires; a pending request of the same initiator for the same allocation is replaced. A
+   * supply may leave the signer out: its receiving cashier is asked.
    */
   @Transactional
   public CashAllocationSignatureRequestData create(
@@ -83,7 +84,12 @@ public class CashAllocationSignatureRequestService {
     final CashAllocationRequest unsigned = unsigned(request);
     signatures.checkRequest(unsigned);
     final Person initiator = signatures.activeInitiator(user.getId());
-    final Person signer = signatures.person(signerUserId);
+    if (!signatures.covers(initiator.id(), unsigned.officeId())) {
+      throw CashAllocationSignatureService.invalid(
+          "office.forbidden", "Office is outside the authenticated user's hierarchy.");
+    }
+    final Person signer =
+        signatures.person(signerUserId != null ? signerUserId : signatures.receiver(unsigned));
     if (signer == null || !signer.eligible()) {
       throw CashAllocationSignatureService.invalid(
           "signature.signer.invalid",
@@ -93,11 +99,18 @@ public class CashAllocationSignatureRequestService {
 
     final String fingerprint = CashAllocationFingerprint.of(unsigned);
     final Instant now = Instant.now().truncatedTo(ChronoUnit.SECONDS);
+    // One open request per initiator and allocation: concurrent asks by the same initiator wait
+    // here, so the later one replaces the earlier instead of both staying pending.
+    jdbc.queryForList(
+        "SELECT id FROM m_appuser WHERE id=:id FOR UPDATE",
+        Map.of("id", initiator.id()),
+        Long.class);
     jdbc.update(
         "UPDATE m_cash_allocation_signature_request SET status='CANCELLED',decided_on_utc=:now"
             + " WHERE initiator_id=:initiator AND request_fingerprint=:fingerprint"
             + " AND status='PENDING'",
-        Map.of("now", Timestamp.from(now), "initiator", initiator.id(), "fingerprint", fingerprint));
+        Map.of(
+            "now", Timestamp.from(now), "initiator", initiator.id(), "fingerprint", fingerprint));
     final KeyHolder key = new GeneratedKeyHolder();
     jdbc.update(
         "INSERT INTO m_cash_allocation_signature_request (request_json,request_fingerprint,"
@@ -297,6 +310,8 @@ public class CashAllocationSignatureRequestService {
         request.sourceCashierId(),
         request.destinationCashierId(),
         request.note(),
+        request.fundingSourceId(),
+        fundingSourceName(request.fundingSourceId()),
         request.denominations() == null
             ? List.of()
             : request.denominations().stream()
@@ -313,6 +328,19 @@ public class CashAllocationSignatureRequestService {
         offset(row.createdOn()),
         offset(expiresOn),
         offset(row.decidedOn()));
+  }
+
+  /** The vault opening's funding source, so the signer sees which account they approve. */
+  private String fundingSourceName(final Long id) {
+    if (id == null) return null;
+    return jdbc
+        .queryForList(
+            "SELECT name FROM m_cash_allocation_funding_source WHERE id=:id",
+            Map.of("id", id),
+            String.class)
+        .stream()
+        .findFirst()
+        .orElse(null);
   }
 
   private static OffsetDateTime offset(final Instant instant) {

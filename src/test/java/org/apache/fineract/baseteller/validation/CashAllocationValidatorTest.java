@@ -69,6 +69,31 @@ class CashAllocationValidatorTest {
   }
 
   @Test
+  void aSignatureIsANumberOrARequestNotBoth() {
+    final CashAllocationRequest byRequest =
+        signedByRequest(request(CashAllocationType.SAFE_VAULT_OPENING, null, null), 5L);
+    final CashAllocationRequest both =
+        new CashAllocationRequest(
+            byRequest.idempotencyKey(),
+            byRequest.operationType(),
+            byRequest.officeId(),
+            byRequest.sourceCashierId(),
+            byRequest.destinationCashierId(),
+            byRequest.businessDate(),
+            byRequest.currencyCode(),
+            byRequest.amount(),
+            byRequest.denominations(),
+            byRequest.note(),
+            null,
+            "123456",
+            5L);
+    assertEquals(
+        "error.msg.base.teller.cash.allocation.signature.invalid",
+        assertThrows(GeneralPlatformDomainRuleException.class, () -> validator.validate(both))
+            .getGlobalisationMessageCode());
+  }
+
+  @Test
   void operationalAllocationRequiresDifferentSourceAndDestination() {
     assertThrows(
         GeneralPlatformDomainRuleException.class,

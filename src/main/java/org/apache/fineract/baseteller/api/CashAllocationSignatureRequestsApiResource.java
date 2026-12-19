@@ -60,7 +60,9 @@ public class CashAllocationSignatureRequestsApiResource {
       description =
           "Requires CREATE_BASE_TELLER_CASH_ALLOCATION. Body: the allocation request plus"
               + " signerUserId, the second custodian of a vault opening or the receiving cashier of"
-              + " a drawer supply. The request stays pending for 15 minutes.")
+              + " a drawer supply. A supply may leave signerUserId out: the user linked to the"
+              + " destination drawer's staff member is asked. The request stays pending for 15"
+              + " minutes.")
   public CashAllocationSignatureRequestData create(final String json) {
     context.authenticatedUser().validateHasCreatePermission(RESOURCE);
     final JsonObject body = GSON.fromJson(json, JsonObject.class);
@@ -90,7 +92,8 @@ public class CashAllocationSignatureRequestsApiResource {
       description =
           "Requires READ_BASE_TELLER_CASH_ALLOCATION or SIGN_BASE_TELLER_CASH_ALLOCATION: a signer"
               + " may hold only the sign permission.")
-  public CashAllocationSignatureRequestData retrieve(@PathParam("requestId") final Long requestId) {
+  public CashAllocationSignatureRequestData retrieve(
+      @PathParam("requestId") final Long requestId) {
     if (context
         .authenticatedUser()
         .hasNotPermissionForAnyOf(
@@ -98,7 +101,8 @@ public class CashAllocationSignatureRequestsApiResource {
             "ALL_FUNCTIONS_READ",
             "READ_" + RESOURCE,
             CashAllocationSignatureService.SIGN_PERMISSION)) {
-      throw new NoAuthorizationException("User has no authority to read cash allocation signature requests");
+      throw new NoAuthorizationException(
+          "User has no authority to read cash allocation signature requests");
     }
     return service.retrieve(requestId);
   }
@@ -131,11 +135,14 @@ public class CashAllocationSignatureRequestsApiResource {
     return service.cancel(requestId);
   }
 
-  /** A missing signer is refused by the service; one that is not a number is refused here. */
+  /**
+   * A missing signer is refused by the service. One that is not a whole number within range is
+   * refused here, rather than truncated to another user.
+   */
   private static Long signerUserId(final JsonElement value) {
     if (value == null || value.isJsonNull()) return null;
     try {
-      return value.getAsLong();
+      return value.getAsBigDecimal().longValueExact();
     } catch (RuntimeException notANumber) {
       throw new GeneralPlatformDomainRuleException(
           "error.msg.base.teller.cash.allocation.signature.signer.invalid",

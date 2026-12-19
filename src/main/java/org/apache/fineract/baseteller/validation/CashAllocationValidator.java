@@ -36,6 +36,8 @@ public class CashAllocationValidator {
         "signature.invalid", "signatureNumber is not a valid signature.");
     required(request.signatureRequestId() != null && request.signatureRequestId() <= 0,
         "signature.invalid", "signatureRequestId is not a valid signature request.");
+    required(request.signatureNumber() != null && request.signatureRequestId() != null,
+        "signature.invalid", "Send either a signatureNumber or a signatureRequestId.");
 
     if (request.operationType() == CashAllocationType.SAFE_VAULT_OPENING) {
       required(request.sourceCashierId() != null || request.destinationCashierId() != null,

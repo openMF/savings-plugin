@@ -59,7 +59,7 @@ class CashAllocationSignatureRequestsApiResourceTest {
   }
 
   @Test
-  void askingRefusesASignerThatIsNotANumberAndAnEmptyBody() {
+  void askingRefusesASignerThatIsNotAWholeUserIdAndAnEmptyBody() {
     final Fixture fixture = fixture();
     assertEquals(
         "error.msg.base.teller.cash.allocation.signature.signer.invalid",
@@ -67,6 +67,15 @@ class CashAllocationSignatureRequestsApiResourceTest {
                 GeneralPlatformDomainRuleException.class,
                 () -> fixture.resource.create(json("\"signerUserId\":\"abc\",")))
             .getGlobalisationMessageCode());
+    for (final String signer : new String[] {"12.7", "18446744073709551628"}) {
+      assertEquals(
+          "error.msg.base.teller.cash.allocation.signature.signer.invalid",
+          assertThrows(
+                  GeneralPlatformDomainRuleException.class,
+                  () -> fixture.resource.create(json("\"signerUserId\":" + signer + ",")))
+              .getGlobalisationMessageCode(),
+          signer);
+    }
     assertEquals(
         "error.msg.base.teller.cash.allocation.request.required",
         assertThrows(GeneralPlatformDomainRuleException.class, () -> fixture.resource.create(""))
@@ -94,7 +103,9 @@ class CashAllocationSignatureRequestsApiResourceTest {
     verify(fixture.service).reject(5L);
 
     final Fixture refused = fixture();
-    doThrow(new NoAuthorizationException("denied")).when(refused.user).validateHasPermissionTo(SIGN);
+    doThrow(new NoAuthorizationException("denied"))
+        .when(refused.user)
+        .validateHasPermissionTo(SIGN);
     assertThrows(NoAuthorizationException.class, () -> refused.resource.approve(4L));
     assertThrows(NoAuthorizationException.class, () -> refused.resource.reject(4L));
     verifyNoInteractions(refused.service);
@@ -134,8 +145,8 @@ class CashAllocationSignatureRequestsApiResourceTest {
 
   private static CashAllocationSignatureRequestData data() {
     return new CashAllocationSignatureRequestData(
-        4L, "PENDING", null, 1L, null, null, "CRC", null, null, null, null, List.of(), 7L, null,
-        8L, null, "CUSTODIAN", null, null, null);
+        4L, "PENDING", null, 1L, null, null, "CRC", null, null, null, null, null, null, List.of(),
+        7L, null, 8L, null, "CUSTODIAN", null, null, null);
   }
 
   private static Fixture fixture() {
@@ -144,7 +155,8 @@ class CashAllocationSignatureRequestsApiResourceTest {
     final CashAllocationSignatureRequestService service =
         mock(CashAllocationSignatureRequestService.class);
     when(context.authenticatedUser()).thenReturn(user);
-    return new Fixture(user, service, new CashAllocationSignatureRequestsApiResource(context, service));
+    return new Fixture(
+        user, service, new CashAllocationSignatureRequestsApiResource(context, service));
   }
 
   private record Fixture(

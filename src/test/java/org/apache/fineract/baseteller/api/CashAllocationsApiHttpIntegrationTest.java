@@ -1166,11 +1166,12 @@ class CashAllocationsApiHttpIntegrationTest extends SavingsIntegrationTestBase {
           .body("signatures.userId", contains(initiatorId, receiverId));
 
       // The same, asked and approved from the receiver's own session instead of a typed number.
+      // A supply names no signer: its receiving cashier is asked.
       final String requestedSupply = supply.replace("web1747-dual-supply", "web1747-dual-request");
       final Number requestId =
           given(authorized())
               .contentType(ContentType.JSON)
-              .body(asking(requestedSupply, receiverId))
+              .body(requestedSupply)
               .when()
               .post(REQUESTS)
               .then()
@@ -1179,6 +1180,7 @@ class CashAllocationsApiHttpIntegrationTest extends SavingsIntegrationTestBase {
               .statusCode(200)
               .body("status", equalTo("PENDING"))
               .body("signerRole", equalTo("RECEIVER"))
+              .body("signerId", equalTo(receiverId))
               .body("signerName", equalTo("WEB-1221 Head Cashier"))
               .body("denominations.denominationId", contains("WEB1747-S1"))
               .extract()

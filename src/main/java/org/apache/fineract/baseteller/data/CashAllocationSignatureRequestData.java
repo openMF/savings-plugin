@@ -28,6 +28,8 @@ public record CashAllocationSignatureRequestData(
     Long sourceCashierId,
     Long destinationCashierId,
     String note,
+    Long fundingSourceId,
+    String fundingSourceName,
     List<CashAllocationHoldingData> denominations,
     Long initiatorId,
     String initiatorName,
