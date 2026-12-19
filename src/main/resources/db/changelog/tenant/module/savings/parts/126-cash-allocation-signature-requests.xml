@@ -13,6 +13,11 @@
      or rejects it from their own session. An approval stores a signature (125) that only this
      request can use, so a signature number never leaves the server.
     -->
+    <!--
+     One DDL statement per changeset: MySQL commits each DDL on its own, so a startup stopped part
+     way resumes at the first changeset not yet recorded instead of failing on a half-made table.
+     The foreign keys are part of CREATE TABLE for the same reason.
+    -->
     <changeSet author="fineract" id="ss-126-1">
         <comment>Create cash allocation signature requests</comment>
         <createTable tableName="m_cash_allocation_signature_request">
@@ -20,42 +25,55 @@
             <column name="request_json" type="text"><constraints nullable="false"/></column>
             <column name="request_fingerprint" type="varchar(64)"><constraints nullable="false"/></column>
             <column name="operation_type" type="varchar(40)"><constraints nullable="false"/></column>
-            <column name="office_id" type="bigint"><constraints nullable="false"/></column>
+            <column name="office_id" type="bigint"><constraints nullable="false" foreignKeyName="fk_cash_signature_request_office" referencedTableName="m_office" referencedColumnNames="id"/></column>
             <column name="business_date" type="date"><constraints nullable="false"/></column>
             <column name="currency_code" type="varchar(3)"><constraints nullable="false"/></column>
             <column name="amount" type="decimal(19,6)"><constraints nullable="false"/></column>
-            <column name="initiator_id" type="bigint"><constraints nullable="false"/></column>
-            <column name="signer_id" type="bigint"><constraints nullable="false"/></column>
+            <column name="initiator_id" type="bigint"><constraints nullable="false" foreignKeyName="fk_cash_signature_request_initiator" referencedTableName="m_appuser" referencedColumnNames="id"/></column>
+            <column name="signer_id" type="bigint"><constraints nullable="false" foreignKeyName="fk_cash_signature_request_signer" referencedTableName="m_appuser" referencedColumnNames="id"/></column>
             <column name="signer_role" type="varchar(20)"><constraints nullable="false"/></column>
             <column name="status" type="varchar(20)"><constraints nullable="false"/></column>
             <column name="created_on_utc" type="TIMESTAMP"><constraints nullable="false"/></column>
             <column name="expires_on_utc" type="TIMESTAMP"><constraints nullable="false"/></column>
             <column name="decided_on_utc" type="TIMESTAMP"/>
-            <column name="signature_id" type="bigint"/>
-            <column name="allocation_id" type="bigint"/>
+            <column name="signature_id" type="bigint"><constraints foreignKeyName="fk_cash_signature_request_signature" referencedTableName="m_cash_allocation_signature" referencedColumnNames="id"/></column>
+            <column name="allocation_id" type="bigint"><constraints foreignKeyName="fk_cash_signature_request_allocation" referencedTableName="m_cash_allocation" referencedColumnNames="id"/></column>
         </createTable>
+    </changeSet>
+    <changeSet author="fineract" id="ss-126-2">
         <createIndex tableName="m_cash_allocation_signature_request" indexName="idx_cash_signature_request_signer">
             <column name="signer_id"/>
             <column name="status"/>
         </createIndex>
+    </changeSet>
+    <changeSet author="fineract" id="ss-126-3">
         <createIndex tableName="m_cash_allocation_signature_request" indexName="idx_cash_signature_request_initiator">
             <column name="initiator_id"/>
             <column name="status"/>
         </createIndex>
-        <addForeignKeyConstraint baseTableName="m_cash_allocation_signature_request" baseColumnNames="office_id" referencedTableName="m_office" referencedColumnNames="id" constraintName="fk_cash_signature_request_office"/>
-        <addForeignKeyConstraint baseTableName="m_cash_allocation_signature_request" baseColumnNames="initiator_id" referencedTableName="m_appuser" referencedColumnNames="id" constraintName="fk_cash_signature_request_initiator"/>
-        <addForeignKeyConstraint baseTableName="m_cash_allocation_signature_request" baseColumnNames="signer_id" referencedTableName="m_appuser" referencedColumnNames="id" constraintName="fk_cash_signature_request_signer"/>
-        <addForeignKeyConstraint baseTableName="m_cash_allocation_signature_request" baseColumnNames="signature_id" referencedTableName="m_cash_allocation_signature" referencedColumnNames="id" constraintName="fk_cash_signature_request_signature"/>
-        <addForeignKeyConstraint baseTableName="m_cash_allocation_signature_request" baseColumnNames="allocation_id" referencedTableName="m_cash_allocation" referencedColumnNames="id" constraintName="fk_cash_signature_request_allocation"/>
-        <!-- Liquibase ignores the checkConstraint attribute, so the checks are added explicitly. -->
+    </changeSet>
+    <!-- Liquibase ignores the checkConstraint attribute, so the checks are added explicitly. -->
+    <changeSet author="fineract" id="ss-126-4">
         <sql>
             ALTER TABLE m_cash_allocation_signature_request
             ADD CONSTRAINT ck_cash_signature_request_status
             CHECK (status IN ('PENDING','APPROVED','REJECTED','CANCELLED','USED'));
+        </sql>
+    </changeSet>
+    <changeSet author="fineract" id="ss-126-5">
+        <sql>
             ALTER TABLE m_cash_allocation_signature_request
             ADD CONSTRAINT ck_cash_signature_request_role CHECK (signer_role IN ('CUSTODIAN','RECEIVER'));
+        </sql>
+    </changeSet>
+    <changeSet author="fineract" id="ss-126-6">
+        <sql>
             ALTER TABLE m_cash_allocation_signature_request
             ADD CONSTRAINT ck_cash_signature_request_two_people CHECK (signer_id &lt;&gt; initiator_id);
+        </sql>
+    </changeSet>
+    <changeSet author="fineract" id="ss-126-7">
+        <sql>
             ALTER TABLE m_cash_allocation_signature_request
             ADD CONSTRAINT ck_cash_signature_request_approved
             CHECK (status NOT IN ('APPROVED','USED') OR signature_id IS NOT NULL);

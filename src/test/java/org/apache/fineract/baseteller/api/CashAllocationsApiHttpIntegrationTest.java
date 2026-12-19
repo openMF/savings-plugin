@@ -1212,6 +1212,16 @@ class CashAllocationsApiHttpIntegrationTest extends SavingsIntegrationTestBase {
           .ifValidationFails()
           .statusCode(200)
           .body("status", equalTo("APPROVED"));
+      // A preview runs read-only: it checks the approved request without holding it.
+      given(authorized())
+          .contentType(ContentType.JSON)
+          .body(byRequest(requestedSupply, requestId))
+          .when()
+          .post(PATH + "/preview")
+          .then()
+          .log()
+          .ifValidationFails()
+          .statusCode(200);
       given(authorized())
           .contentType(ContentType.JSON)
           .body(byRequest(requestedSupply, requestId))

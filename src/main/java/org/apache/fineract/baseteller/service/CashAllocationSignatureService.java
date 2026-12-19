@@ -215,6 +215,15 @@ public class CashAllocationSignatureService {
    * the signer approved (WEB-1747). Rejected when it carries none, both, or one that does not hold.
    */
   public Signature verify(final CashAllocationRequest request, final AppUser initiator) {
+    return verify(request, initiator, true);
+  }
+
+  /**
+   * As {@link #verify(CashAllocationRequest, AppUser)}. {@code lock} holds an approved request
+   * until the allocation uses it; a preview, which runs read-only and uses nothing, passes false.
+   */
+  public Signature verify(
+      final CashAllocationRequest request, final AppUser initiator, final boolean lock) {
     if (request.signatureRequestId() == null) {
       return verify(request, request.signatureNumber(), initiator);
     }
@@ -225,7 +234,8 @@ public class CashAllocationSignatureService {
         jdbc.query(
             "SELECT signature_id FROM m_cash_allocation_signature_request WHERE id=:id"
                 + " AND initiator_id=:initiator AND status='APPROVED'"
-                + " AND request_fingerprint=:fingerprint FOR UPDATE",
+                + " AND request_fingerprint=:fingerprint"
+                + (lock ? " FOR UPDATE" : ""),
             Map.of(
                 "id", request.signatureRequestId(),
                 "initiator", initiator.getId(),
@@ -430,8 +440,10 @@ public class CashAllocationSignatureService {
     final List<Long> users =
         jdbc.queryForList(
             "SELECT u.id FROM m_appuser u JOIN m_cashiers c ON c.staff_id=u.staff_id"
-                + " JOIN m_tellers t ON t.id=c.teller_id"
-                + " WHERE c.id=:cashierId AND t.office_id=:officeId AND "
+                + " JOIN m_tellers t ON t.id=c.teller_id JOIN m_office uo ON uo.id=u.office_id"
+                + " JOIN m_office o ON o.id=t.office_id"
+                + " WHERE c.id=:cashierId AND t.office_id=:officeId"
+                + " AND o.hierarchy LIKE CONCAT(uo.hierarchy,'%') AND "
                 + ELIGIBLE_USER,
             Map.of("cashierId", request.destinationCashierId(), "officeId", request.officeId()),
             Long.class);

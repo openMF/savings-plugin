@@ -129,7 +129,8 @@ class CashAllocationSignatureServiceIntegrationTest {
         "CREATE TABLE m_cashiers (id BIGINT PRIMARY KEY, teller_id BIGINT, staff_id BIGINT)");
     jdbcTemplate.execute("CREATE TABLE m_cash_allocation (id BIGINT PRIMARY KEY)");
     jdbcTemplate.execute(
-        "CREATE TABLE m_cash_allocation_funding_source (id BIGINT PRIMARY KEY, name VARCHAR(100))");
+        "CREATE TABLE m_cash_allocation_funding_source (id BIGINT PRIMARY KEY, name VARCHAR(100),"
+            + " active BOOLEAN)");
 
     jdbcTemplate.update(
         "INSERT INTO m_office VALUES (1,'Head Office','.'),(2,'Centro','.2.'),(3,'Norte','.3.')");
@@ -151,7 +152,8 @@ class CashAllocationSignatureServiceIntegrationTest {
     jdbcTemplate.update("INSERT INTO m_cashiers VALUES (500,50,110),(600,60,80)");
     jdbcTemplate.update("INSERT INTO m_cash_allocation VALUES (900),(901)");
     jdbcTemplate.update(
-        "INSERT INTO m_cash_allocation_funding_source VALUES (1,'Fondeo inicial del banco')");
+        "INSERT INTO m_cash_allocation_funding_source VALUES (1,'Fondeo inicial del banco',true),"
+            + "(2,'Fondo retirado',false)");
     apply(CHANGELOG);
     apply(REQUESTS_CHANGELOG);
     jdbcTemplate.update(
@@ -422,26 +424,19 @@ class CashAllocationSignatureServiceIntegrationTest {
   @Test
   void requestShowsTheFundingSourceOfAnOpening() {
     final CashAllocationRequest request = opening("100.00");
-    final CashAllocationRequest funded =
-        new CashAllocationRequest(
-            request.idempotencyKey(),
-            request.operationType(),
-            request.officeId(),
-            request.sourceCashierId(),
-            request.destinationCashierId(),
-            request.businessDate(),
-            request.currencyCode(),
-            request.amount(),
-            request.denominations(),
-            request.note(),
-            1L,
-            null,
-            null);
+    final CashAllocationRequest funded = withFundingSource(request, 1L);
     signAs(INITIATOR, 70L);
     final CashAllocationSignatureRequestData asked = requests.create(funded, CUSTODIAN);
     assertEquals(1L, asked.fundingSourceId());
     assertEquals("Fondeo inicial del banco", asked.fundingSourceName());
     assertNull(requests.create(request, CUSTODIAN).fundingSourceName());
+
+    // Only an active source can be named, so asking reveals no other source.
+    for (final long source : new long[] {2L, 999L}) {
+      final CashAllocationRequest other = withFundingSource(request, source);
+      assertEquals(
+          ERROR + "funding.source.invalid", code(() -> requests.create(other, CUSTODIAN)));
+    }
   }
 
   @Test
@@ -474,10 +469,15 @@ class CashAllocationSignatureServiceIntegrationTest {
     assertEquals(RECEIVER, asked.signerId());
     assertEquals("RECEIVER", asked.signerRole());
 
-    // Two accounts of the drawer's staff member can sign: the initiator has to name one.
+    // Another account of the drawer's staff member, in an office that does not cover the drawer's,
+    // could not sign it: the receiving cashier is still the one asked.
     jdbcTemplate.update("UPDATE m_appuser SET staff_id=110 WHERE id=10");
+    assertEquals(RECEIVER, requests.create(supply(), null).signerId());
+
+    // Two accounts that can both sign: the initiator has to name one.
+    jdbcTemplate.update("UPDATE m_appuser SET staff_id=110 WHERE id=9");
     assertEquals(ERROR + "signature.signer.invalid", code(() -> requests.create(supply(), null)));
-    jdbcTemplate.update("UPDATE m_appuser_role SET role_id=3 WHERE appuser_id=10");
+    jdbcTemplate.update("UPDATE m_appuser_role SET role_id=3 WHERE appuser_id=9");
     assertEquals(RECEIVER, requests.create(supply(), null).signerId());
 
     // Nobody linked to the drawer can sign.
@@ -586,6 +586,24 @@ class CashAllocationSignatureServiceIntegrationTest {
         null,
         null,
         null);
+  }
+
+  private static CashAllocationRequest withFundingSource(
+      final CashAllocationRequest base, final Long fundingSourceId) {
+    return new CashAllocationRequest(
+        base.idempotencyKey(),
+        base.operationType(),
+        base.officeId(),
+        base.sourceCashierId(),
+        base.destinationCashierId(),
+        base.businessDate(),
+        base.currencyCode(),
+        base.amount(),
+        base.denominations(),
+        base.note(),
+        fundingSourceId,
+        base.signatureNumber(),
+        base.signatureRequestId());
   }
 
   private static CashAllocationRequest withRequest(

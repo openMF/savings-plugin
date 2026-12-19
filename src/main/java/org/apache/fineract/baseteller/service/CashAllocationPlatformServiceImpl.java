@@ -128,7 +128,9 @@ public class CashAllocationPlatformServiceImpl
     user.validateHasReadPermission(RESOURCE);
     final PreparedAllocation prepared = prepare(request, user, false, false);
     final CashAllocationSignatureService.Signature signature =
-        CashAllocationSignatureService.signed(request) ? signatures.verify(request, user) : null;
+        CashAllocationSignatureService.signed(request)
+            ? signatures.verify(request, user, false)
+            : null;
     return preview(prepared, signatures.required(), signature == null ? null : signature.signer());
   }
 

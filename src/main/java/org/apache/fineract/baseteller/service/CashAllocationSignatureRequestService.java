@@ -96,15 +96,22 @@ public class CashAllocationSignatureRequestService {
           "signerUserId must be an active user who can sign cash allocations.");
     }
     signatures.checkSigner(unsigned, signer.id(), signer.staffId(), initiator);
+    // Only an active source, as the allocation context lists it: asking reveals no other names.
+    if (unsigned.fundingSourceId() != null && !activeFundingSource(unsigned.fundingSourceId())) {
+      throw CashAllocationSignatureService.invalid(
+          "funding.source.invalid", "fundingSourceId must identify an active funding source.");
+    }
 
     final String fingerprint = CashAllocationFingerprint.of(unsigned);
-    final Instant now = Instant.now().truncatedTo(ChronoUnit.SECONDS);
     // One open request per initiator and allocation: concurrent asks by the same initiator wait
-    // here, so the later one replaces the earlier instead of both staying pending.
+    // here, so the later one replaces the earlier instead of both staying pending. The signer's
+    // row is locked too, in id order, because the insert's foreign keys need both rows: two users
+    // asking each other at once then wait in turn instead of deadlocking.
     jdbc.queryForList(
-        "SELECT id FROM m_appuser WHERE id=:id FOR UPDATE",
-        Map.of("id", initiator.id()),
+        "SELECT id FROM m_appuser WHERE id IN (:ids) ORDER BY id FOR UPDATE",
+        Map.of("ids", List.of(initiator.id(), signer.id())),
         Long.class);
+    final Instant now = Instant.now().truncatedTo(ChronoUnit.SECONDS);
     jdbc.update(
         "UPDATE m_cash_allocation_signature_request SET status='CANCELLED',decided_on_utc=:now"
             + " WHERE initiator_id=:initiator AND request_fingerprint=:fingerprint"
@@ -341,6 +348,15 @@ public class CashAllocationSignatureRequestService {
         .stream()
         .findFirst()
         .orElse(null);
+  }
+
+  private boolean activeFundingSource(final Long id) {
+    final Integer count =
+        jdbc.queryForObject(
+            "SELECT COUNT(*) FROM m_cash_allocation_funding_source WHERE id=:id AND active=true",
+            Map.of("id", id),
+            Integer.class);
+    return count != null && count > 0;
   }
 
   private static OffsetDateTime offset(final Instant instant) {
