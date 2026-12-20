@@ -181,9 +181,8 @@ class FinancialPanelIntegrationTest {
     loan(340, 34, 600, "2025-11-20", "2025-11-28", "2025-12-01", null);
     jdbc.update(
         "INSERT INTO m_client_kyc_verification (id, client_id, kyc_status, kyc_timestamp,"
-            + " created_on_utc, last_modified_on_utc) VALUES (1, 11, 'APPROVED', ?, ?, ?)",
-        millis("2026-01-10T09:00:00Z"),
-        millis("2026-01-10T09:00:00Z"),
+            + " created_on_utc, last_modified_on_utc) VALUES (1, 11, 'APPROVED', ?,"
+            + " TIMESTAMP '2026-01-10 09:00:00', TIMESTAMP '2026-01-10 09:00:00')",
         millis("2026-01-10T09:00:00Z"));
     originationEvent(1, 110, 11, "PARAMETRIC_SCORE", "IN_PROGRESS", "2026-01-12 09:00:00");
     originationEvent(2, 110, 11, "PARAMETRIC_SCORE", "PAUSED", "2026-01-14 09:00:00");

@@ -82,7 +82,8 @@ class CreditCommercialPortfolioIntegrationTest {
    *
    * <ul>
    *   <li>100: onboarding, last action 01-13 (7 days, orange), loan officer 7.
-   *   <li>110: compliance, approved 01-18 (2 days, yellow), no officer, client staff 8, office 3.
+   *   <li>110: compliance (KYC in review since 01-16), approved 01-18 (2 days, yellow), no officer,
+   *       client staff 8, office 3.
    *   <li>150: onboarding without any recorded action (unknown aging).
    *   <li>120: disbursed 01-10, onboarding entered 01-02 (cycle 8 days).
    *   <li>Excluded: 130 disbursed in December, 140 rejected, 200 in office 2.
@@ -120,6 +121,11 @@ class CreditCommercialPortfolioIntegrationTest {
     loan(200, 20, 1, 100, null, null, null);
     prospect(30, 10, "PENDING", "2026-01-13 09:00:00");
     prospect(32, 12, "COMPLETED", "2026-01-02 09:00:00");
+    // Real TIMESTAMP audit columns: the compliance reader must not take them as epoch millis.
+    jdbc.update(
+        "INSERT INTO m_client_kyc_verification VALUES"
+            + " (60, 11, 'In Review', NULL, TIMESTAMP '2026-01-16 09:00:00',"
+            + " TIMESTAMP '2026-01-16 09:00:00')");
   }
 
   @AfterEach

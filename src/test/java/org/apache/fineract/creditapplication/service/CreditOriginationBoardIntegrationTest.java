@@ -161,7 +161,8 @@ class CreditOriginationBoardIntegrationTest {
             + " last_modified_on_utc = TIMESTAMP '2026-01-02 09:00:00' WHERE id = 30");
     jdbc.update(
         "INSERT INTO m_client_kyc_verification VALUES"
-            + " (40, 10, 'Approved', 1767348000000, 1767348000000, 1767348000000)");
+            + " (40, 10, 'Approved', 1767348000000, TIMESTAMP '2026-01-02 10:00:00',"
+            + " TIMESTAMP '2026-01-02 10:00:00')");
     jdbc.update("INSERT INTO m_client_kyc_decision VALUES (41, 40, 'Approved')");
     publishMandatoryEvidence();
     record(CreditOriginationStageCode.PARAMETRIC_SCORE, "score-1");
@@ -200,6 +201,32 @@ class CreditOriginationBoardIntegrationTest {
     assertNull(board.currentStage());
     assertEquals(9, completedCount(board));
     assertEquals(OffsetDateTime.parse("2026-03-01T00:00:00Z"), board.stages().get(8).completedOn());
+  }
+
+  @Test
+  void complianceReadsTheTimestampColumnsOfAKycVerification() {
+    jdbc.update(
+        "UPDATE m_prospect_registration SET registration_status = 'COMPLETED',"
+            + " last_modified_on_utc = TIMESTAMP '2026-01-02 09:00:00' WHERE id = 30");
+    // No provider timestamp: the verification's own last modification is the compliance evidence.
+    jdbc.update(
+        "INSERT INTO m_client_kyc_verification VALUES"
+            + " (40, 10, 'In Review', NULL, TIMESTAMP '2026-01-02 10:00:00',"
+            + " TIMESTAMP '2026-01-03 11:30:00')");
+
+    CreditOriginationBoardData board = boardService.retrieve(100L);
+    CreditOriginationStageData compliance = board.stages().get(1);
+    assertEquals("COMPLIANCE", board.currentStage());
+    assertEquals("CURRENT", compliance.status());
+    assertEquals("In Review", compliance.details().sourceStatus());
+    assertEquals(OffsetDateTime.parse("2026-01-03T11:30:00Z"), compliance.lastUpdatedOn());
+
+    jdbc.update("INSERT INTO m_client_kyc_decision VALUES (41, 40, 'Approved')");
+    board = boardService.retrieve(100L);
+    compliance = board.stages().get(1);
+    assertEquals("COMPLETED", compliance.status());
+    assertEquals(OffsetDateTime.parse("2026-01-03T11:30:00Z"), compliance.completedOn());
+    assertEquals("PARAMETRIC_SCORE", board.currentStage());
   }
 
   @Test

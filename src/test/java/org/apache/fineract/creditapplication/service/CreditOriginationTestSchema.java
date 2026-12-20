@@ -47,8 +47,8 @@ final class CreditOriginationTestSchema {
             + " last_modified_on_utc TIMESTAMP)");
     jdbc.execute(
         "CREATE TABLE m_client_kyc_verification (id BIGINT PRIMARY KEY, client_id BIGINT,"
-            + " kyc_status VARCHAR(50), kyc_timestamp BIGINT, created_on_utc BIGINT,"
-            + " last_modified_on_utc BIGINT)");
+            + " kyc_status VARCHAR(50), kyc_timestamp BIGINT, created_on_utc TIMESTAMP,"
+            + " last_modified_on_utc TIMESTAMP)");
     jdbc.execute(
         "CREATE TABLE m_client_kyc_decision (id BIGINT PRIMARY KEY,"
             + " kyc_verification_id BIGINT UNIQUE, decision_status VARCHAR(50))");
