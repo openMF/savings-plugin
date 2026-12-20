@@ -192,6 +192,131 @@ class ProspectSearchIntegrationTest {
     assertEquals("KYC_LEVEL_2", tiedEvents.stoppedAtStage());
   }
 
+  @Test
+  void reopenedStageIsNoLongerReportedAsLastCompleted() {
+    insertProspect(
+        6L,
+        "reopened-6",
+        2L,
+        null,
+        "Reopened",
+        "IN_PROGRESS",
+        "2026-09-05 00:00:00",
+        "2026-09-05 00:00:00");
+    insertStage(10L, 6L, 1L, "COMMERCIAL_REGISTRATION", "COMPLETED", "2026-09-05 01:00:00");
+    insertStage(11L, 6L, 2L, "KYC_LEVEL_1", "COMPLETED", "2026-09-05 02:00:00");
+    insertStage(12L, 6L, 3L, "KYC_LEVEL_1", "IN_PROGRESS", "2026-09-05 03:00:00");
+    insertProspect(
+        7L,
+        "recompleted-7",
+        2L,
+        null,
+        "Recompleted",
+        "IN_PROGRESS",
+        "2026-09-05 00:00:00",
+        "2026-09-05 00:00:00");
+    insertStage(13L, 7L, 1L, "COMMERCIAL_REGISTRATION", "COMPLETED", "2026-09-05 01:00:00");
+    insertStage(14L, 7L, 2L, "COMMERCIAL_REGISTRATION", "IN_PROGRESS", "2026-09-05 02:00:00");
+    insertStage(15L, 7L, 3L, "COMMERCIAL_REGISTRATION", "COMPLETED", "2026-09-05 03:00:00");
+    insertProspect(
+        8L,
+        "only-reopened-8",
+        2L,
+        null,
+        "Only Reopened",
+        "PENDING",
+        "2026-09-05 00:00:00",
+        "2026-09-05 00:00:00");
+    insertStage(16L, 8L, 1L, "COMMERCIAL_REGISTRATION", "COMPLETED", "2026-09-05 01:00:00");
+    insertStage(17L, 8L, 2L, "COMMERCIAL_REGISTRATION", "IN_PROGRESS", "2026-09-05 02:00:00");
+
+    final Page<ProspectData> all = search(request());
+    final ProspectData reopened = find(all, 6L);
+    assertEquals("KYC_LEVEL_1", reopened.currentStage());
+    assertEquals("COMMERCIAL_REGISTRATION", reopened.lastCompletedStage());
+    assertEquals("KYC_LEVEL_1", reopened.stoppedAtStage());
+
+    final ProspectData recompleted = find(all, 7L);
+    assertEquals("COMMERCIAL_REGISTRATION", recompleted.currentStage());
+    assertEquals("COMMERCIAL_REGISTRATION", recompleted.lastCompletedStage());
+    assertEquals("UNKNOWN", recompleted.stoppedAtStage());
+
+    final ProspectData onlyReopened = find(all, 8L);
+    assertEquals("COMMERCIAL_REGISTRATION", onlyReopened.currentStage());
+    assertEquals("UNKNOWN", onlyReopened.lastCompletedStage());
+    assertEquals("COMMERCIAL_REGISTRATION", onlyReopened.stoppedAtStage());
+
+    final ProspectSearchRequest completedKyc = request();
+    completedKyc.setLastCompletedStageCode("kyc_level_1");
+    completedKyc.setOrderBy("prospectId");
+    completedKyc.setSortOrder("ASC");
+    assertEquals(List.of(3L), prospectIds(search(completedKyc)));
+
+    final ProspectSearchRequest completedRegistration = request();
+    completedRegistration.setLastCompletedStageCode("COMMERCIAL_REGISTRATION");
+    completedRegistration.setOrderBy("prospectId");
+    completedRegistration.setSortOrder("ASC");
+    assertEquals(List.of(1L, 6L, 7L), prospectIds(search(completedRegistration)));
+  }
+
+  @Test
+  void lastUpdatedAtIsTheLaterOfRegistrationChangeAndLatestStageEvent() {
+    insertProspect(
+        6L,
+        "edited-6",
+        2L,
+        null,
+        "Edited",
+        "SUBMITTED",
+        "2026-09-01 00:00:00",
+        "2026-09-04 12:00:00");
+    insertStage(10L, 6L, 1L, "COMMERCIAL_REGISTRATION", "COMPLETED", "2026-09-01 06:00:00");
+
+    final Page<ProspectData> byLastUpdated = search(request());
+    assertEquals("2026-09-04T12:00Z", find(byLastUpdated, 6L).lastUpdatedAt());
+    assertEquals("2026-09-03T02:00Z", find(byLastUpdated, 3L).lastUpdatedAt());
+    assertEquals("2026-09-02T00:00Z", find(byLastUpdated, 2L).lastUpdatedAt());
+    assertEquals(List.of(6L, 3L, 5L, 2L, 1L), prospectIds(byLastUpdated));
+  }
+
+  @Test
+  void toDateIncludesTheWholeUtcDayAndExcludesTheNextMidnight() {
+    insertProspect(
+        6L,
+        "late-6",
+        2L,
+        null,
+        "Late",
+        "PENDING",
+        "2026-09-04 23:59:59.999999",
+        "2026-09-04 23:59:59.999999");
+    insertProspect(
+        7L, "next-7", 2L, null, "Next", "PENDING", "2026-09-05 00:00:00", "2026-09-05 00:00:00");
+
+    final ProspectSearchRequest sameDay = request();
+    sameDay.setCreatedFrom("2026-09-04");
+    sameDay.setCreatedTo("2026-09-04");
+    final Page<ProspectData> result = search(sameDay);
+    assertEquals(1, result.getTotalFilteredRecords());
+    assertEquals(List.of(6L), prospectIds(result));
+
+    final ProspectSearchRequest fromOnly = request();
+    fromOnly.setCreatedFrom("2026-09-05");
+    assertEquals(List.of(7L), prospectIds(search(fromOnly)));
+  }
+
+  @Test
+  void linkedLoansNeverDuplicateProspectRowsOrCountNonPendingLoans() {
+    final ProspectSearchRequest all = request();
+    all.setLimit(200);
+    final Page<ProspectData> result = search(all);
+    final List<Long> ids = prospectIds(result);
+    assertEquals(result.getTotalFilteredRecords(), ids.size());
+    assertEquals(ids.size(), ids.stream().distinct().count());
+    assertEquals(2, find(result, 1L).pendingCreditCount());
+    assertEquals(0, find(result, 2L).pendingCreditCount());
+  }
+
   private Page<ProspectData> search(final ProspectSearchRequest request) {
     return service.search(request);
   }

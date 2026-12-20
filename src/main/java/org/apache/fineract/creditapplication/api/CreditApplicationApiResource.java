@@ -63,13 +63,33 @@ public class CreditApplicationApiResource {
   @Operation(
       summary = "Retrieve a credit application's origination board",
       description =
-          "Returns all nine source-qualified origination phases. The Fineract loan is the"
+          "Returns all nine source-qualified origination phases, the v1.3 parametric score with"
+              + " component-level evidence, aging since the last recorded action, human decisions"
+              + " and the Twenty CRM synchronization status. The Fineract loan is the"
               + " authoritative credit application and must be visible in the authenticated"
-              + " user's office hierarchy.")
+              + " user's office hierarchy. Read-only: it never moves a stage.")
   public CreditOriginationBoardData retrieveOriginationBoard(
       @PathParam("creditApplicationId") final Long creditApplicationId) {
     context.authenticatedUser().validateHasReadPermission(RESOURCE_NAME_FOR_PERMISSIONS);
     return originationBoardReadPlatformService.retrieve(creditApplicationId);
+  }
+
+  @GET
+  @Path("/prospects/{applicationId}/origination-board")
+  @Produces(MediaType.APPLICATION_JSON)
+  @Operation(
+      summary = "Retrieve a CRM credit prospect's origination board",
+      description =
+          "Returns the origination board of a Twenty CRM credit Opportunity by its Application ID"
+              + " (never a Fineract loan ID). A prospect already written back with a Fineract loan"
+              + " returns that loan's board. A prospect without a loan is built from the verified"
+              + " CRM projection, no older than one minute, and must belong to a client or branch"
+              + " inside the user's office hierarchy. Returns 503 when the CRM projection is"
+              + " unavailable or stale.")
+  public CreditOriginationBoardData retrieveProspectOriginationBoard(
+      @PathParam("applicationId") final String applicationId) {
+    context.authenticatedUser().validateHasReadPermission(RESOURCE_NAME_FOR_PERMISSIONS);
+    return originationBoardReadPlatformService.retrieveProspect(applicationId);
   }
 
   @GET
@@ -78,9 +98,14 @@ public class CreditApplicationApiResource {
   @Operation(
       summary = "Retrieve the credit origination dashboard",
       description =
-          "Read-only, office-scoped KPIs, nine-phase distribution and a paginated list of"
-              + " applications stalled for more than seven calendar days in their current phase."
-              + " Aggregates only include applications visible in the user's office hierarchy.")
+          "Read-only, office-scoped KPIs over Fineract credit applications and fresh Twenty CRM"
+              + " credit prospects without a loan: active and stalled (orange 6-10, red more than"
+              + " 10 days since the last recorded action) prospects and applications, the"
+              + " parametric-score population and outcome distribution, the nine-phase"
+              + " distribution and a paginated list of applications inactive for more than ten"
+              + " days. Filters by branch (officeId), product and customerProfile apply on the"
+              + " server, and every metric covers the whole authorized, filtered population."
+              + " progressRate and slaCompliance stay null until their formulas are confirmed.")
   public CreditOriginationDashboardData retrieveOriginationDashboard(
       @BeanParam final CreditOriginationDashboardRequest request) {
     context.authenticatedUser().validateHasReadPermission(RESOURCE_NAME_FOR_PERMISSIONS);

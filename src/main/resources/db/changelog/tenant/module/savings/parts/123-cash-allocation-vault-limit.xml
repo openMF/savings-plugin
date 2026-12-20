@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+ Copyright since 2026 Mifos Initiative
+
+ This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy
+ of the MPL was not distributed with this file, You can obtain one at http://mozilla.org/MPL/2.0/.
+-->
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.3.xsd">
+    <!--
+     WEB-1747: the most cash a branch vault may be opened with, per office and currency. An office
+     and currency without a row has no limit. The vault is filled only by its once-a-day opening, so
+     the limit is checked there, and the opening keeps the limit it was checked against.
+    -->
+    <changeSet author="fineract" id="ss-123-1">
+        <comment>Create cash allocation vault limits</comment>
+        <createTable tableName="m_cash_allocation_vault_limit">
+            <column name="id" type="bigint" autoIncrement="true"><constraints primaryKey="true" nullable="false"/></column>
+            <column name="office_id" type="bigint"><constraints nullable="false"/></column>
+            <column name="currency_code" type="varchar(3)"><constraints nullable="false"/></column>
+            <column name="limit_amount" type="decimal(19,6)"><constraints nullable="false"/></column>
+            <column name="updated_by" type="bigint"><constraints nullable="false"/></column>
+            <column name="updated_on_utc" type="TIMESTAMP"><constraints nullable="false"/></column>
+        </createTable>
+        <addUniqueConstraint tableName="m_cash_allocation_vault_limit"
+                             columnNames="office_id,currency_code"
+                             constraintName="uk_cash_allocation_vault_limit"/>
+        <!-- Liquibase ignores the checkConstraint attribute, so the check is added explicitly. -->
+        <sql>
+            ALTER TABLE m_cash_allocation_vault_limit
+            ADD CONSTRAINT ck_cash_vault_limit_positive CHECK (limit_amount &gt; 0);
+        </sql>
+        <addForeignKeyConstraint baseTableName="m_cash_allocation_vault_limit" baseColumnNames="office_id" referencedTableName="m_office" referencedColumnNames="id" constraintName="fk_cash_vault_limit_office"/>
+        <addForeignKeyConstraint baseTableName="m_cash_allocation_vault_limit" baseColumnNames="currency_code" referencedTableName="m_currency" referencedColumnNames="code" constraintName="fk_cash_vault_limit_currency"/>
+        <addForeignKeyConstraint baseTableName="m_cash_allocation_vault_limit" baseColumnNames="updated_by" referencedTableName="m_appuser" referencedColumnNames="id" constraintName="fk_cash_vault_limit_user"/>
+    </changeSet>
+
+    <changeSet author="fineract" id="ss-123-2">
+        <comment>Record the vault limit each opening was checked against</comment>
+        <addColumn tableName="m_cash_allocation">
+            <column name="vault_limit" type="decimal(19,6)"/>
+        </addColumn>
+    </changeSet>
+
+    <!--
+     Vault settings (the limit here, the standard fund and funding sources in 124) are separate from
+     opening the vault: tellers who can allocate cash are not granted them implicitly.
+    -->
+    <changeSet author="fineract" id="ss-123-3">
+        <comment>Vault settings permissions</comment>
+        <sql>
+            INSERT INTO m_permission (grouping,code,entity_name,action_name,can_maker_checker)
+            SELECT 'portfolio','READ_BASE_TELLER_VAULT_SETTINGS','BASE_TELLER_VAULT_SETTINGS','READ',false
+            WHERE NOT EXISTS (SELECT 1 FROM m_permission WHERE code='READ_BASE_TELLER_VAULT_SETTINGS');
+            INSERT INTO m_permission (grouping,code,entity_name,action_name,can_maker_checker)
+            SELECT 'portfolio','UPDATE_BASE_TELLER_VAULT_SETTINGS','BASE_TELLER_VAULT_SETTINGS','UPDATE',false
+            WHERE NOT EXISTS (SELECT 1 FROM m_permission WHERE code='UPDATE_BASE_TELLER_VAULT_SETTINGS');
+            INSERT INTO m_role_permission (role_id,permission_id)
+            SELECT r.id,p.id FROM m_role r,m_permission p
+            WHERE r.name='Super user'
+              AND p.code IN ('READ_BASE_TELLER_VAULT_SETTINGS','UPDATE_BASE_TELLER_VAULT_SETTINGS')
+              AND NOT EXISTS (SELECT 1 FROM m_role_permission rp
+                              WHERE rp.role_id=r.id AND rp.permission_id=p.id);
+        </sql>
+    </changeSet>
+</databaseChangeLog>

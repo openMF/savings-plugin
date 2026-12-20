@@ -157,36 +157,56 @@ public class ProspectReadPlatformServiceImpl implements ProspectReadPlatformServ
     return " ORDER BY " + column + " " + direction + ", p.id " + direction;
   }
 
+  /** The newest event of the case: highest sequence, then recording time, then id. */
   private static String latestStageJoin() {
     return " LEFT JOIN m_prospect_stage_event le ON le.case_id = p.id"
         + " AND NOT EXISTS ("
         + " SELECT 1 FROM m_prospect_stage_event newer"
-        + " WHERE newer.case_id = le.case_id"
-        + " AND (newer.sequence_no > le.sequence_no"
-        + " OR (newer.sequence_no = le.sequence_no AND newer.recorded_on_utc > le.recorded_on_utc)"
-        + " OR (newer.sequence_no = le.sequence_no"
-        + " AND newer.recorded_on_utc = le.recorded_on_utc"
-        + " AND newer.id > le.id)))";
+        + " WHERE newer.case_id = le.case_id AND "
+        + newerThan("newer", "le")
+        + ")";
   }
 
+  /**
+   * The newest stage that is still completed: its own latest event is COMPLETED. A stage that was
+   * completed and later reopened is no longer completed, so an earlier completed stage is reported
+   * instead, as the acquisition and credit origination boards read the same events.
+   */
   private static String completedStageJoin() {
     return " LEFT JOIN m_prospect_stage_event ce ON ce.case_id = p.id"
-        + " AND ce.new_status = 'COMPLETED'"
+        + " AND ce.new_status = 'COMPLETED' AND "
+        + latestOfItsStage("ce", "ce_reopened")
         + " AND NOT EXISTS ("
         + " SELECT 1 FROM m_prospect_stage_event newer_completed"
         + " WHERE newer_completed.case_id = ce.case_id"
-        + " AND newer_completed.new_status = 'COMPLETED'"
-        + " AND (newer_completed.sequence_no > ce.sequence_no"
-        + " OR (newer_completed.sequence_no = ce.sequence_no"
-        + " AND newer_completed.recorded_on_utc > ce.recorded_on_utc)"
-        + " OR (newer_completed.sequence_no = ce.sequence_no"
-        + " AND newer_completed.recorded_on_utc = ce.recorded_on_utc"
-        + " AND newer_completed.id > ce.id)))";
+        + " AND newer_completed.new_status = 'COMPLETED' AND "
+        + newerThan("newer_completed", "ce")
+        + " AND "
+        + latestOfItsStage("newer_completed", "newer_completed_reopened")
+        + ")";
   }
 
+  /** No later event of the same case and stage exists, so {@code event} is that stage's state. */
+  private static String latestOfItsStage(final String event, final String probe) {
+    return ("NOT EXISTS (SELECT 1 FROM m_prospect_stage_event %1$s"
+            + " WHERE %1$s.case_id = %2$s.case_id AND %1$s.stage_code = %2$s.stage_code AND %3$s)")
+        .formatted(probe, event, newerThan(probe, event));
+  }
+
+  /** Event ordering: sequence number, then recording time, then id as the final tie-breaker. */
+  private static String newerThan(final String candidate, final String event) {
+    return ("(%1$s.sequence_no > %2$s.sequence_no"
+            + " OR (%1$s.sequence_no = %2$s.sequence_no"
+            + " AND %1$s.recorded_on_utc > %2$s.recorded_on_utc)"
+            + " OR (%1$s.sequence_no = %2$s.sequence_no"
+            + " AND %1$s.recorded_on_utc = %2$s.recorded_on_utc AND %1$s.id > %2$s.id))")
+        .formatted(candidate, event);
+  }
+
+  /** The later of the newest stage event and the registration's own last change. */
   private static String lastUpdatedExpression() {
-    return "COALESCE(le.occurred_on_utc, le.recorded_on_utc,"
-        + " p.last_modified_on_utc, p.created_on_utc)";
+    return "CASE WHEN le.occurred_on_utc > p.last_modified_on_utc THEN le.occurred_on_utc"
+        + " ELSE p.last_modified_on_utc END";
   }
 
   private void addEquals(
@@ -204,8 +224,7 @@ public class ProspectReadPlatformServiceImpl implements ProspectReadPlatformServ
   static final class ProspectRowMapper implements RowMapper<ProspectData> {
 
     @Override
-    public ProspectData mapRow(final ResultSet resultSet, final int rowNumber)
-        throws SQLException {
+    public ProspectData mapRow(final ResultSet resultSet, final int rowNumber) throws SQLException {
       final ProspectStageSummary stages =
           ProspectStageResolver.resolve(
               resultSet.getString("latest_stage_code"),

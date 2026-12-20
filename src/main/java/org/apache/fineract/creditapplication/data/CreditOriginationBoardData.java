@@ -10,7 +10,10 @@ import java.util.List;
 
 /**
  * Read model for the nine-phase credit-origination board. The responsible staff member is the
- * Fineract loan officer assigned to the application, when one is assigned.
+ * Fineract loan officer assigned to the application, when one is assigned. Since v1.3 a board can
+ * also describe a Twenty CRM prospect that has no Fineract loan yet: creditApplicationId and loanId
+ * are then null and applicationId (the CRM Opportunity Application ID, never a loan ID) identifies
+ * it. responsibleParty is the CRM responsible officer when Fineract has no loan officer.
  */
 public record CreditOriginationBoardData(
     Long creditApplicationId,
@@ -23,4 +26,11 @@ public record CreditOriginationBoardData(
     Long productId,
     Long responsibleStaffId,
     String responsibleStaffName,
-    CreditOriginationAgingData currentStageAging) {}
+    CreditOriginationAgingData currentStageAging,
+    String applicationId,
+    String customerName,
+    String customerProfile,
+    String responsibleParty,
+    CreditParametricScoreData parametricScore,
+    List<CreditOriginationDecisionData> humanDecisions,
+    CreditOriginationSyncData crmSync) {}

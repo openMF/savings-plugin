@@ -10,10 +10,12 @@ import java.time.LocalDate;
 import java.time.OffsetDateTime;
 
 /**
- * Calendar-day aging of the current stage, measured from the authoritative stage-entry timestamp
- * (UTC date) to the tenant business date. Status is ON_TIME, STALLED (strictly more than
- * thresholdDays), UNKNOWN (missing, invalid or future entry evidence) or NOT_APPLICABLE (servicing
- * or inactive applications).
+ * Aging of the current stage. Since v1.3 it is measured from the last recorded action (UTC date of
+ * the latest stage event, score evidence, Fineract lifecycle date or Twenty CRM timeline action) to
+ * the tenant business date. trafficLight is NONE (same day), YELLOW (1-5 days), ORANGE (6-10 days),
+ * RED (more than 10 days), UNKNOWN or NOT_APPLICABLE. Status is ON_TIME, STALLED (more than
+ * thresholdDays, i.e. orange or red), UNKNOWN (no or future action evidence) or NOT_APPLICABLE
+ * (servicing or inactive applications). enteredOn and daysInStage still report the stage entry.
  */
 public record CreditOriginationAgingData(
     String stage,
@@ -23,4 +25,9 @@ public record CreditOriginationAgingData(
     Long daysInStage,
     String status,
     int thresholdDays,
-    String unit) {}
+    String unit,
+    OffsetDateTime lastActionOn,
+    String lastActionSource,
+    Long daysSinceLastAction,
+    String trafficLight,
+    int inactiveThresholdDays) {}

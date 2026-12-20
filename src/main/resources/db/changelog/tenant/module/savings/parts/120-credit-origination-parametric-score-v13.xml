@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+ Copyright since 2026 Mifos Initiative
+
+ This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy
+ of the MPL was not distributed with this file, You can obtain one at http://mozilla.org/MPL/2.0/.
+-->
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.3.xsd">
+    <!--
+     WEB-1669: v1.3 weighted parametric score. Component evidence gains the measurement its policy
+     scores (bank-statement months, worst bureau category or Syntage score; SAT opinion; payment,
+     income and commitments) and the points the orchestrator reported, which Mifos validates.
+     The component check constraint adds the identity, bank-statement and legal-documentation
+     filters and the payment-capacity block. Existing rows keep their meaning: their new columns
+     stay NULL, so they are never scored as zero.
+    -->
+    <changeSet author="fineract" id="ss-120-1">
+        <preConditions onFail="MARK_RAN">
+            <and>
+                <tableExists tableName="m_credit_origination_stage_event"/>
+                <not><columnExists tableName="m_credit_origination_stage_event" columnName="measured_value"/></not>
+            </and>
+        </preConditions>
+        <addColumn tableName="m_credit_origination_stage_event">
+            <column name="measured_value" type="DECIMAL(19,6)"/>
+            <column name="result_code" type="VARCHAR(30)"/>
+            <column name="payment_amount" type="DECIMAL(19,6)"/>
+            <column name="income_amount" type="DECIMAL(19,6)"/>
+            <column name="commitments_amount" type="DECIMAL(19,6)"/>
+            <column name="reported_points" type="INT"/>
+        </addColumn>
+        <sql>ALTER TABLE m_credit_origination_stage_event DROP CONSTRAINT ck_credit_stage_event_component</sql>
+        <sql>ALTER TABLE m_credit_origination_stage_event ADD CONSTRAINT ck_credit_stage_event_component CHECK (component_code IS NULL OR (stage_code = 'PARAMETRIC_SCORE' AND component_code IN ('IDENTITY', 'BANK_STATEMENTS', 'LEGAL_DOCUMENTATION', 'CREDIT_BUREAU', 'PAYMENT_CAPACITY', 'SYNTAGE', 'SAT', 'RUG', 'RPC')))</sql>
+        <rollback>
+            <sql>ALTER TABLE m_credit_origination_stage_event DROP CONSTRAINT ck_credit_stage_event_component</sql>
+            <sql>ALTER TABLE m_credit_origination_stage_event ADD CONSTRAINT ck_credit_stage_event_component CHECK (component_code IS NULL OR (stage_code = 'PARAMETRIC_SCORE' AND component_code IN ('SAT', 'CREDIT_BUREAU', 'SYNTAGE', 'RUG', 'RPC')))</sql>
+            <dropColumn tableName="m_credit_origination_stage_event" columnName="reported_points"/>
+            <dropColumn tableName="m_credit_origination_stage_event" columnName="commitments_amount"/>
+            <dropColumn tableName="m_credit_origination_stage_event" columnName="income_amount"/>
+            <dropColumn tableName="m_credit_origination_stage_event" columnName="payment_amount"/>
+            <dropColumn tableName="m_credit_origination_stage_event" columnName="result_code"/>
+            <dropColumn tableName="m_credit_origination_stage_event" columnName="measured_value"/>
+        </rollback>
+    </changeSet>
+</databaseChangeLog>

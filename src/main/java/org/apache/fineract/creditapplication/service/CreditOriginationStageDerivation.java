@@ -20,12 +20,16 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.EnumMap;
 import java.util.Map;
+import org.apache.fineract.creditapplication.data.CreditCustomerProfile;
 import org.apache.fineract.creditapplication.data.CreditOriginationStageCode;
 import org.apache.fineract.creditapplication.data.CreditOriginationStageDetailsData;
 import org.apache.fineract.creditapplication.service.CreditOriginationBoardAssembler.ApplicationContext;
+import org.apache.fineract.creditapplication.service.CreditOriginationBoardAssembler.CrmProjection;
 import org.apache.fineract.creditapplication.service.CreditOriginationBoardAssembler.EventHistory;
 import org.apache.fineract.creditapplication.service.CreditOriginationBoardAssembler.EventRow;
 import org.apache.fineract.creditapplication.service.CreditOriginationBoardAssembler.StageEvidence;
+import org.apache.fineract.creditapplication.service.CreditOriginationProjectionReader.Snapshot;
+import org.apache.fineract.creditapplication.service.CreditParametricScoreEvaluator.Measurement;
 import org.apache.fineract.portfolio.client.domain.ClientStatus;
 import org.apache.fineract.portfolio.loanaccount.domain.LoanStatus;
 
@@ -43,7 +47,8 @@ final class CreditOriginationStageDerivation {
           + " approved.username AS approved_by, l.disbursedon_date, l.disbursedon_userid,"
           + " disbursed.username AS disbursed_by, l.closedon_date,"
           + " c.status_enum AS client_status, c.activation_date,"
-          + " l.loan_officer_id, staff.display_name AS loan_officer_name";
+          + " l.loan_officer_id, staff.display_name AS loan_officer_name,"
+          + " c.legal_form_enum, l.submittedon_date";
 
   /** Joins required by {@link #LOAN_COLUMNS} plus the office-hierarchy scope predicate. */
   static final String LOAN_JOINS =
@@ -63,7 +68,11 @@ final class CreditOriginationStageDerivation {
           + " e.new_status AS event_status, e.occurred_on_utc AS event_occurred_on,"
           + " e.recorded_on_utc AS event_recorded_on, e.actor_id AS event_actor_id,"
           + " actor.username AS event_actor_name, e.source AS event_source,"
-          + " e.source_reference AS event_source_reference, e.reason AS event_reason";
+          + " e.source_reference AS event_source_reference, e.reason AS event_reason,"
+          + " e.measured_value AS event_measured_value, e.result_code AS event_result_code,"
+          + " e.payment_amount AS event_payment_amount, e.income_amount AS event_income_amount,"
+          + " e.commitments_amount AS event_commitments_amount,"
+          + " e.reported_points AS event_reported_points";
 
   /** Deterministic newest-first order required by {@link EventHistory}. */
   static final String EVENT_ORDER = "e.occurred_on_utc DESC, e.id DESC";
@@ -88,6 +97,20 @@ final class CreditOriginationStageDerivation {
   }
 
   static ApplicationContext context(final LoanLifecycle loan, final ProspectRegistration prospect) {
+    return context(loan, prospect, null, null);
+  }
+
+  /**
+   * The application context of a Fineract loan, enriched with its verified CRM projection. The CRM
+   * profile wins over the Fineract legal form, which cannot tell a sole proprietorship apart.
+   */
+  static ApplicationContext context(
+      final LoanLifecycle loan,
+      final ProspectRegistration prospect,
+      final String clientName,
+      final CrmProjection crm) {
+    final Snapshot snapshot = crm == null ? null : crm.snapshot();
+    final CreditCustomerProfile crmProfile = snapshot == null ? null : snapshot.customerProfile();
     return new ApplicationContext(
         loan.loanId(),
         loan.clientId(),
@@ -96,7 +119,35 @@ final class CreditOriginationStageDerivation {
         loan.officeId(),
         loan.productId(),
         loan.loanOfficerId(),
-        loan.loanOfficerName());
+        loan.loanOfficerName(),
+        snapshot == null ? null : snapshot.applicationId(),
+        clientName != null ? clientName : snapshot == null ? null : snapshot.customerName(),
+        CreditCustomerProfile.resolve(crmProfile, loan.legalForm()),
+        CreditCustomerProfile.scoringProfile(crmProfile, loan.legalForm()),
+        atStartOfDay(loan.submittedOn()));
+  }
+
+  /**
+   * The application context of a CRM prospect without a Fineract loan. officeId is the authorized
+   * office (the linked client's office, else the CRM branch) and legalForm the linked client's.
+   */
+  static ApplicationContext prospectContext(
+      final CrmProjection crm, final Long officeId, final Integer legalForm) {
+    final Snapshot snapshot = crm.snapshot();
+    return new ApplicationContext(
+        null,
+        snapshot.linkedClientId(),
+        null,
+        null,
+        officeId,
+        snapshot.productId(),
+        null,
+        null,
+        snapshot.applicationId(),
+        snapshot.customerName(),
+        CreditCustomerProfile.resolve(snapshot.customerProfile(), legalForm),
+        CreditCustomerProfile.scoringProfile(snapshot.customerProfile(), legalForm),
+        null);
   }
 
   static LoanLifecycle readLoan(final ResultSet rs) throws SQLException {
@@ -117,7 +168,9 @@ final class CreditOriginationStageDerivation {
         ClientStatus.fromInt(rs.getInt("client_status")),
         localDate(rs, "activation_date"),
         nullableLong(rs, "loan_officer_id"),
-        rs.getString("loan_officer_name"));
+        rs.getString("loan_officer_name"),
+        nullableInt(rs, "legal_form_enum"),
+        localDate(rs, "submittedon_date"));
   }
 
   /** Reads prospect_id, prospect_status, prospect_created_on and prospect_modified_on. */
@@ -132,7 +185,11 @@ final class CreditOriginationStageDerivation {
             offsetDateTime(rs, "prospect_modified_on"));
   }
 
-  /** Reads kyc_id, kyc_status, kyc_decision_status, kyc_timestamp and kyc_modified_on. */
+  /**
+   * Reads kyc_id, kyc_status, kyc_decision_status, kyc_timestamp and kyc_modified_on. The provider
+   * kyc_timestamp is epoch milliseconds; kyc_modified_on is the verification's TIMESTAMP
+   * last_modified_on_utc column.
+   */
   static ComplianceRecord readCompliance(final ResultSet rs) throws SQLException {
     final Long id = nullableLong(rs, "kyc_id");
     return id == null
@@ -142,7 +199,7 @@ final class CreditOriginationStageDerivation {
             rs.getString("kyc_status"),
             rs.getString("kyc_decision_status"),
             epochMillis(rs, "kyc_timestamp"),
-            epochMillis(rs, "kyc_modified_on"));
+            offsetDateTime(rs, "kyc_modified_on"));
   }
 
   /** Reads {@link #EVENT_COLUMNS}; returns null for the empty side of an outer join. */
@@ -160,11 +217,23 @@ final class CreditOriginationStageDerivation {
             rs.getString("event_actor_name"),
             rs.getString("event_source"),
             rs.getString("event_source_reference"),
-            rs.getString("event_reason"));
+            rs.getString("event_reason"),
+            new Measurement(
+                rs.getBigDecimal("event_measured_value"),
+                rs.getString("event_result_code"),
+                rs.getBigDecimal("event_payment_amount"),
+                rs.getBigDecimal("event_income_amount"),
+                rs.getBigDecimal("event_commitments_amount"),
+                nullableInt(rs, "event_reported_points")));
   }
 
   static Long nullableLong(final ResultSet rs, final String column) throws SQLException {
     final long value = rs.getLong(column);
+    return rs.wasNull() ? null : value;
+  }
+
+  static Integer nullableInt(final ResultSet rs, final String column) throws SQLException {
+    final int value = rs.getInt(column);
     return rs.wasNull() ? null : value;
   }
 
@@ -410,7 +479,9 @@ final class CreditOriginationStageDerivation {
       ClientStatus clientStatus,
       LocalDate clientActivationDate,
       Long loanOfficerId,
-      String loanOfficerName) {}
+      String loanOfficerName,
+      Integer legalForm,
+      LocalDate submittedOn) {}
 
   record ProspectRegistration(
       Long id, String status, OffsetDateTime createdOn, OffsetDateTime modifiedOn) {}

@@ -11,39 +11,61 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import org.apache.fineract.creditapplication.data.CreditCustomerProfile;
 import org.apache.fineract.creditapplication.data.CreditOriginationAgingData;
 import org.apache.fineract.creditapplication.data.CreditOriginationBoardData;
+import org.apache.fineract.creditapplication.data.CreditOriginationDecisionData;
+import org.apache.fineract.creditapplication.data.CreditOriginationOfferEventData;
 import org.apache.fineract.creditapplication.data.CreditOriginationScoreComponent;
+import org.apache.fineract.creditapplication.data.CreditOriginationScoreComponent.Applicability;
 import org.apache.fineract.creditapplication.data.CreditOriginationScoreComponentData;
 import org.apache.fineract.creditapplication.data.CreditOriginationStageCode;
 import org.apache.fineract.creditapplication.data.CreditOriginationStageData;
 import org.apache.fineract.creditapplication.data.CreditOriginationStageDetailsData;
+import org.apache.fineract.creditapplication.data.CreditOriginationSyncData;
+import org.apache.fineract.creditapplication.data.CreditParametricScoreData;
+import org.apache.fineract.creditapplication.service.CreditOriginationProjectionReader.Snapshot;
+import org.apache.fineract.creditapplication.service.CreditParametricScoreEvaluator.ComponentResult;
+import org.apache.fineract.creditapplication.service.CreditParametricScoreEvaluator.Evidence;
+import org.apache.fineract.creditapplication.service.CreditParametricScoreEvaluator.Measurement;
+import org.apache.fineract.creditapplication.service.CreditParametricScoreEvaluator.Result;
 
 /** Pure board assembly shared by the individual board and the global dashboard. */
 final class CreditOriginationBoardAssembler {
 
   static final String COMPLETED = "COMPLETED";
-  static final int STALLED_THRESHOLD_DAYS = 7;
+  static final String PAUSED = "PAUSED";
+
+  /** Stalled means more than five days since the last recorded action (orange or red). */
+  static final int STALLED_THRESHOLD_DAYS = 5;
+
+  /** No prospect may go more than ten days without attention (red). */
+  static final int INACTIVE_THRESHOLD_DAYS = 10;
+
   static final String AGING_UNIT = "CALENDAR_DAYS";
   static final String AGING_STALLED = "STALLED";
   static final String AGING_ON_TIME = "ON_TIME";
   static final String AGING_UNKNOWN = "UNKNOWN";
   static final String AGING_NOT_APPLICABLE = "NOT_APPLICABLE";
+  static final String LIGHT_NONE = "NONE";
+  static final String LIGHT_YELLOW = "YELLOW";
+  static final String LIGHT_ORANGE = "ORANGE";
+  static final String LIGHT_RED = "RED";
 
   /** Final outcomes that remove an application from the active origination population. */
   static final Set<String> INACTIVE_STATUSES =
-      Set.of("CANCELLED", "REJECTED", "WITHDRAWN", "WRITTEN_OFF");
+      Set.of("CANCELLED", "LOST", "REJECTED", "WITHDRAWN", "WRITTEN_OFF");
 
   private static final Set<String> TERMINAL_STATUSES =
-      Set.of("BLOCKED", "CANCELLED", "FAILED", "REJECTED", "WITHDRAWN", "WRITTEN_OFF");
+      Set.of("BLOCKED", "CANCELLED", "FAILED", "LOST", "REJECTED", "WITHDRAWN", "WRITTEN_OFF");
   private static final String UNAVAILABLE = "UNAVAILABLE";
   private static final String EVENT_SOURCE = "m_credit_origination_stage_event";
+  private static final String SUBMITTED_SOURCE = "m_loan.submittedon_date";
 
   private CreditOriginationBoardAssembler() {}
 
@@ -52,9 +74,27 @@ final class CreditOriginationBoardAssembler {
       final Map<CreditOriginationStageCode, StageEvidence> suppliedEvidence,
       final EventHistory history,
       final LocalDate businessDate) {
+    return assemble(application, suppliedEvidence, history, null, null, businessDate);
+  }
+
+  /**
+   * Folds Fineract evidence, published stage events and an optional verified CRM projection into
+   * the board. The caller has already overlaid CRM stage evidence (see {@link #withCrmStages}).
+   */
+  static CreditOriginationBoardData assemble(
+      final ApplicationContext application,
+      final Map<CreditOriginationStageCode, StageEvidence> suppliedEvidence,
+      final EventHistory history,
+      final CrmProjection crm,
+      final CreditOriginationSyncData sync,
+      final LocalDate businessDate) {
     final Map<CreditOriginationStageCode, StageEvidence> evidence =
         new EnumMap<>(CreditOriginationStageCode.class);
     evidence.putAll(suppliedEvidence);
+
+    final Map<CreditOriginationScoreComponent, ComponentEvidence> components =
+        componentEvidence(history, crm);
+    final Result score = evaluate(application.scoringProfile(), components);
 
     CreditOriginationStageCode current = null;
     for (CreditOriginationStageCode code : CreditOriginationStageCode.values()) {
@@ -69,13 +109,13 @@ final class CreditOriginationBoardAssembler {
     String currentStatus = null;
     for (CreditOriginationStageCode code : CreditOriginationStageCode.values()) {
       final StageEvidence item = evidence(evidence, code);
-      final String status = status(code, current, item);
+      final boolean scoring = code == CreditOriginationStageCode.PARAMETRIC_SCORE;
+      final String status = status(code, current, item, scoring && score.paused());
       final Entry entry = entry(code, evidence, history, application);
       if (code == current) {
         currentEntry = entry;
         currentStatus = status;
       }
-      final boolean scoring = code == CreditOriginationStageCode.PARAMETRIC_SCORE;
       stages.add(
           new CreditOriginationStageData(
               code.name(),
@@ -85,9 +125,10 @@ final class CreditOriginationBoardAssembler {
               item.details(),
               entry.on(),
               item.lastUpdatedOn(),
-              scoring ? pendingScoreRequirements(item, history) : null,
-              scoring ? scoreComponents(history) : null));
+              scoring ? (item.completed() ? List.of() : score.pendingRequirements()) : null,
+              scoring ? scoreComponents(application.scoringProfile(), components, score) : null));
     }
+    final Activity lastAction = lastAction(evidence, history, application, crm);
     return new CreditOriginationBoardData(
         application.loanId(),
         application.clientId(),
@@ -99,21 +140,116 @@ final class CreditOriginationBoardAssembler {
         application.productId(),
         application.responsibleStaffId(),
         application.responsibleStaffName(),
-        aging(current, currentStatus, currentEntry, businessDate));
+        aging(current, currentStatus, currentEntry, lastAction, businessDate),
+        application.applicationId(),
+        application.customerName(),
+        application.customerProfile() == null ? null : application.customerProfile().name(),
+        application.responsibleStaffName() != null
+            ? application.responsibleStaffName()
+            : crm == null ? null : crm.snapshot().responsibleOfficer(),
+        scoreData(application, score, offer(history, crm)),
+        crm == null ? null : crm.decisions(),
+        sync);
   }
 
-  /** Mandatory scoring components that have no COMPLETED evidence, in stable order. */
-  static List<String> missingMandatoryComponents(
-      final Map<CreditOriginationScoreComponent, String> latestStatuses) {
-    return Arrays.stream(CreditOriginationScoreComponent.values())
-        .filter(CreditOriginationScoreComponent::isRequired)
-        .filter(component -> !COMPLETED.equals(latestStatuses.get(component)))
-        .map(Enum::name)
-        .toList();
+  /**
+   * Overlays CRM stage evidence on Fineract evidence. Twenty CRM is authoritative up to legal
+   * instrumentation; Fineract stays authoritative for disbursement and recovery, and a CRM WON only
+   * shows disbursement as awaiting Fineract while Fineract has not confirmed it.
+   */
+  static Map<CreditOriginationStageCode, StageEvidence> withCrmStages(
+      final Map<CreditOriginationStageCode, StageEvidence> fineract, final CrmProjection crm) {
+    final Map<CreditOriginationStageCode, StageEvidence> merged =
+        new EnumMap<>(CreditOriginationStageCode.class);
+    merged.putAll(fineract);
+    if (crm == null) {
+      return merged;
+    }
+    crm.stages()
+        .forEach(
+            (code, item) -> {
+              if (code != CreditOriginationStageCode.DISBURSEMENT
+                  || !evidence(merged, code).completed()) {
+                merged.put(code, item);
+              }
+            });
+    return merged;
   }
 
   static String normalize(final String value) {
     return value == null ? "" : value.trim().toUpperCase(Locale.ROOT);
+  }
+
+  private static Result evaluate(
+      final CreditCustomerProfile profile,
+      final Map<CreditOriginationScoreComponent, ComponentEvidence> components) {
+    final Map<CreditOriginationScoreComponent, Evidence> evidence =
+        new EnumMap<>(CreditOriginationScoreComponent.class);
+    components.forEach(
+        (component, item) ->
+            evidence.put(component, new Evidence(item.status(), item.measurement())));
+    return CreditParametricScoreEvaluator.evaluate(profile, evidence);
+  }
+
+  /** Latest evidence per component across published events and the CRM projection. */
+  private static Map<CreditOriginationScoreComponent, ComponentEvidence> componentEvidence(
+      final EventHistory history, final CrmProjection crm) {
+    final Map<CreditOriginationScoreComponent, ComponentEvidence> components =
+        new EnumMap<>(CreditOriginationScoreComponent.class);
+    for (CreditOriginationScoreComponent component : CreditOriginationScoreComponent.values()) {
+      final ComponentEvidence published = history.component(component);
+      final ComponentEvidence projected = crm == null ? null : crm.components().get(component);
+      final ComponentEvidence latest =
+          projected != null
+                  && (published == null || projected.occurredOn().isAfter(published.occurredOn()))
+              ? projected
+              : published;
+      if (latest != null) {
+        components.put(component, latest);
+      }
+    }
+    return components;
+  }
+
+  private static OfferEvidence offer(final EventHistory history, final CrmProjection crm) {
+    final OfferEvidence published = history.offer();
+    final OfferEvidence projected = crm == null ? null : crm.offer();
+    if (projected == null) {
+      return published;
+    }
+    return published == null || projected.occurredOn().isAfter(published.occurredOn())
+        ? projected
+        : published;
+  }
+
+  private static CreditParametricScoreData scoreData(
+      final ApplicationContext application, final Result score, final OfferEvidence offer) {
+    return new CreditParametricScoreData(
+        score.state().name(),
+        application.customerProfile() == null ? null : application.customerProfile().name(),
+        application.scoringProfile() == null ? null : application.scoringProfile().name(),
+        score.filtersSatisfied(),
+        score.satisfiedFilters(),
+        score.requiredFilters(),
+        score.evaluatedBlocks(),
+        CreditParametricScoreEvaluator.BLOCKS,
+        score.accumulatedPoints(),
+        CreditParametricScoreEvaluator.TOTAL_POINTS,
+        score.finalScore(),
+        score.outcome() == null ? null : score.outcome().name(),
+        score.projectedOutcome() == null ? null : score.projectedOutcome().name(),
+        score.paused(),
+        score.pauseReason(),
+        offer == null
+            ? null
+            : new CreditOriginationOfferEventData(
+                offer.occurredOn(),
+                offer.source(),
+                offer.sourceReference(),
+                offer.offerType(),
+                offer.actorId(),
+                offer.actorName()),
+        score.pendingRequirements());
   }
 
   private static StageEvidence evidence(
@@ -125,13 +261,17 @@ final class CreditOriginationBoardAssembler {
   private static String status(
       final CreditOriginationStageCode code,
       final CreditOriginationStageCode current,
-      final StageEvidence evidence) {
+      final StageEvidence evidence,
+      final boolean paused) {
     if (evidence.completed()) {
       return COMPLETED;
     }
     final String sourceStatus = normalize(evidence.sourceStatus());
     if (TERMINAL_STATUSES.contains(sourceStatus)) {
       return sourceStatus;
+    }
+    if (paused) {
+      return PAUSED;
     }
     return code == current ? "CURRENT" : "PENDING";
   }
@@ -198,86 +338,121 @@ final class CreditOriginationBoardAssembler {
     return new Entry(latest, "PRIOR_STAGE_COMPLETION");
   }
 
+  /**
+   * The latest recorded action: any stage or component event, any Fineract lifecycle evidence, the
+   * loan submission and the CRM timeline. Equal timestamps keep the first source in this order.
+   */
+  private static Activity lastAction(
+      final Map<CreditOriginationStageCode, StageEvidence> evidence,
+      final EventHistory history,
+      final ApplicationContext application,
+      final CrmProjection crm) {
+    Activity latest = Activity.NONE;
+    latest = latest.or(history.latestOccurredOn(), EVENT_SOURCE);
+    for (StageEvidence item : evidence.values()) {
+      latest =
+          latest.or(item.lastUpdatedOn(), item.details() == null ? null : item.details().source());
+      latest =
+          latest.or(item.completedOn(), item.details() == null ? null : item.details().source());
+    }
+    latest = latest.or(application.submittedOn(), SUBMITTED_SOURCE);
+    if (crm != null) {
+      latest = latest.or(crm.lastActionOn(), CreditOriginationCrmProjectionService.TIMELINE_SOURCE);
+    }
+    return latest;
+  }
+
   private static CreditOriginationAgingData aging(
       final CreditOriginationStageCode current,
       final String currentStatus,
       final Entry entry,
+      final Activity lastAction,
       final LocalDate businessDate) {
     if (current == null) {
       return null;
     }
-    Long days = null;
-    if (entry.on() != null && businessDate != null) {
-      final LocalDate entered = entry.on().withOffsetSameInstant(ZoneOffset.UTC).toLocalDate();
-      if (!entered.isAfter(businessDate)) {
-        days = ChronoUnit.DAYS.between(entered, businessDate);
-      }
-    }
+    final Long daysInStage = daysUntil(entry.on(), businessDate);
+    final Long idle = daysUntil(lastAction.on(), businessDate);
     final String status;
+    final String light;
     if (current == CreditOriginationStageCode.RECOVERY
         || INACTIVE_STATUSES.contains(currentStatus)) {
       status = AGING_NOT_APPLICABLE;
-    } else if (days == null) {
+      light = AGING_NOT_APPLICABLE;
+    } else if (idle == null) {
       status = AGING_UNKNOWN;
+      light = AGING_UNKNOWN;
     } else {
-      status = days > STALLED_THRESHOLD_DAYS ? AGING_STALLED : AGING_ON_TIME;
+      status = idle > STALLED_THRESHOLD_DAYS ? AGING_STALLED : AGING_ON_TIME;
+      light = trafficLight(idle);
     }
     return new CreditOriginationAgingData(
         current.name(),
         entry.on(),
         entry.source(),
         businessDate,
-        days,
+        daysInStage,
         status,
         STALLED_THRESHOLD_DAYS,
-        AGING_UNIT);
+        AGING_UNIT,
+        lastAction.on(),
+        lastAction.source(),
+        idle,
+        light,
+        INACTIVE_THRESHOLD_DAYS);
   }
 
-  private static List<String> pendingScoreRequirements(
-      final StageEvidence scoring, final EventHistory history) {
-    if (scoring.completed()) {
-      return List.of();
+  /** 0 days NONE, 1-5 YELLOW, 6-10 ORANGE, more than 10 RED. */
+  static String trafficLight(final long days) {
+    if (days == 0) {
+      return LIGHT_NONE;
     }
-    final Map<CreditOriginationScoreComponent, String> statuses =
-        new EnumMap<>(CreditOriginationScoreComponent.class);
-    for (CreditOriginationScoreComponent component : CreditOriginationScoreComponent.values()) {
-      final ComponentEvidence item = history.component(component);
-      if (item != null) {
-        statuses.put(component, item.status());
-      }
+    if (days <= STALLED_THRESHOLD_DAYS) {
+      return LIGHT_YELLOW;
     }
-    return missingMandatoryComponents(statuses);
+    return days <= INACTIVE_THRESHOLD_DAYS ? LIGHT_ORANGE : LIGHT_RED;
+  }
+
+  /** Calendar days from a UTC timestamp's date to the business date; null if unknown or future. */
+  private static Long daysUntil(final OffsetDateTime from, final LocalDate businessDate) {
+    if (from == null || businessDate == null) {
+      return null;
+    }
+    final LocalDate date = from.withOffsetSameInstant(ZoneOffset.UTC).toLocalDate();
+    return date.isAfter(businessDate) ? null : ChronoUnit.DAYS.between(date, businessDate);
   }
 
   private static List<CreditOriginationScoreComponentData> scoreComponents(
-      final EventHistory history) {
-    return Arrays.stream(CreditOriginationScoreComponent.values())
-        .map(
-            component -> {
-              final ComponentEvidence item = history.component(component);
-              return item == null
-                  ? new CreditOriginationScoreComponentData(
-                      component.name(),
-                      component.getDisplayName(),
-                      component.isRequired(),
-                      UNAVAILABLE,
-                      null,
-                      null,
-                      null,
-                      null,
-                      null)
-                  : new CreditOriginationScoreComponentData(
-                      component.name(),
-                      component.getDisplayName(),
-                      component.isRequired(),
-                      item.status(),
-                      item.source(),
-                      item.sourceReference(),
-                      item.occurredOn(),
-                      item.recordedOn(),
-                      item.reason());
-            })
-        .toList();
+      final CreditCustomerProfile profile,
+      final Map<CreditOriginationScoreComponent, ComponentEvidence> components,
+      final Result score) {
+    final List<CreditOriginationScoreComponentData> data = new ArrayList<>();
+    for (CreditOriginationScoreComponent component : CreditOriginationScoreComponent.values()) {
+      final ComponentEvidence item = components.get(component);
+      final ComponentResult result = score.components().get(component);
+      final Applicability applicability = component.applicability(profile);
+      data.add(
+          new CreditOriginationScoreComponentData(
+              component.name(),
+              component.getDisplayName(),
+              applicability == Applicability.REQUIRED,
+              item == null ? UNAVAILABLE : item.status(),
+              item == null ? null : item.source(),
+              item == null ? null : item.sourceReference(),
+              item == null ? null : item.occurredOn(),
+              item == null ? null : item.recordedOn(),
+              item == null ? null : item.reason(),
+              component.getKind().name(),
+              applicability.name(),
+              result.evaluation().name(),
+              result.detail(),
+              result.points(),
+              component.getMaxPoints(),
+              result.measuredValue(),
+              result.requiredValue(),
+              item == null || item.measurement() == null ? null : item.measurement().resultCode()));
+    }
+    return List.copyOf(data);
   }
 
   private static <E extends Enum<E>> E parse(final Class<E> type, final String value) {
@@ -308,7 +483,11 @@ final class CreditOriginationBoardAssembler {
     }
   }
 
-  /** Identity, scope and ownership of one credit application. */
+  /**
+   * Identity, scope and ownership of one credit application. loanId is null for a CRM prospect
+   * without a Fineract loan; applicationId is the CRM Application ID. customerProfile is the
+   * resolved display profile; scoringProfile is the profile whose requirements apply.
+   */
   record ApplicationContext(
       Long loanId,
       Long clientId,
@@ -317,7 +496,39 @@ final class CreditOriginationBoardAssembler {
       Long officeId,
       Long productId,
       Long responsibleStaffId,
-      String responsibleStaffName) {}
+      String responsibleStaffName,
+      String applicationId,
+      String customerName,
+      CreditCustomerProfile customerProfile,
+      CreditCustomerProfile scoringProfile,
+      OffsetDateTime submittedOn) {
+
+    /** A Fineract application without CRM or profile evidence. */
+    ApplicationContext(
+        final Long loanId,
+        final Long clientId,
+        final Long prospectId,
+        final OffsetDateTime prospectCreatedOn,
+        final Long officeId,
+        final Long productId,
+        final Long responsibleStaffId,
+        final String responsibleStaffName) {
+      this(
+          loanId,
+          clientId,
+          prospectId,
+          prospectCreatedOn,
+          officeId,
+          productId,
+          responsibleStaffId,
+          responsibleStaffName,
+          null,
+          null,
+          null,
+          null,
+          null);
+    }
+  }
 
   /** One row of m_credit_origination_stage_event, stage-level when componentCode is null. */
   record EventRow(
@@ -330,7 +541,34 @@ final class CreditOriginationBoardAssembler {
       String actorName,
       String source,
       String sourceReference,
-      String reason) {}
+      String reason,
+      Measurement measurement) {
+
+    EventRow(
+        final String stageCode,
+        final String componentCode,
+        final String status,
+        final OffsetDateTime occurredOn,
+        final OffsetDateTime recordedOn,
+        final Long actorId,
+        final String actorName,
+        final String source,
+        final String sourceReference,
+        final String reason) {
+      this(
+          stageCode,
+          componentCode,
+          status,
+          occurredOn,
+          recordedOn,
+          actorId,
+          actorName,
+          source,
+          sourceReference,
+          reason,
+          Measurement.EMPTY);
+    }
+  }
 
   record ComponentEvidence(
       String status,
@@ -338,7 +576,26 @@ final class CreditOriginationBoardAssembler {
       OffsetDateTime recordedOn,
       String source,
       String sourceReference,
-      String reason) {}
+      String reason,
+      Measurement measurement) {}
+
+  /** The recorded deposit/investment offer of a paused application. */
+  record OfferEvidence(
+      OffsetDateTime occurredOn,
+      String source,
+      String sourceReference,
+      String offerType,
+      Long actorId,
+      String actorName) {}
+
+  /** A verified, fresh CRM snapshot translated into board evidence. */
+  record CrmProjection(
+      Snapshot snapshot,
+      Map<CreditOriginationStageCode, StageEvidence> stages,
+      Map<CreditOriginationScoreComponent, ComponentEvidence> components,
+      OfferEvidence offer,
+      List<CreditOriginationDecisionData> decisions,
+      OffsetDateTime lastActionOn) {}
 
   record StageTimeline(OffsetDateTime firstEventOn, OffsetDateTime reopenedOn) {
     static final StageTimeline EMPTY = new StageTimeline(null, null);
@@ -346,6 +603,16 @@ final class CreditOriginationBoardAssembler {
 
   private record Entry(OffsetDateTime on, String source) {
     static final Entry UNKNOWN = new Entry(null, null);
+  }
+
+  private record Activity(OffsetDateTime on, String source) {
+    static final Activity NONE = new Activity(null, null);
+
+    Activity or(final OffsetDateTime candidate, final String candidateSource) {
+      return candidate != null && (on == null || candidate.isAfter(on))
+          ? new Activity(candidate, candidateSource)
+          : this;
+    }
   }
 
   /**
@@ -361,12 +628,17 @@ final class CreditOriginationBoardAssembler {
         new EnumMap<>(CreditOriginationStageCode.class);
     private final Map<CreditOriginationScoreComponent, ComponentEvidence> components =
         new EnumMap<>(CreditOriginationScoreComponent.class);
+    private OffsetDateTime latestOccurredOn;
+    private OfferEvidence offer;
 
     void accept(final EventRow row) {
       final CreditOriginationStageCode stage =
           parse(CreditOriginationStageCode.class, row.stageCode());
       if (stage == null || row.occurredOn() == null) {
         return;
+      }
+      if (latestOccurredOn == null || row.occurredOn().isAfter(latestOccurredOn)) {
+        latestOccurredOn = row.occurredOn();
       }
       final String status = normalize(row.status());
       if (row.componentCode() != null) {
@@ -381,9 +653,22 @@ final class CreditOriginationBoardAssembler {
                   row.recordedOn(),
                   row.source(),
                   row.sourceReference(),
-                  row.reason()));
+                  row.reason(),
+                  row.measurement() == null ? Measurement.EMPTY : row.measurement()));
         }
         return;
+      }
+      if (stage == CreditOriginationStageCode.PARAMETRIC_SCORE
+          && PAUSED.equals(status)
+          && offer == null) {
+        offer =
+            new OfferEvidence(
+                row.occurredOn(),
+                row.source(),
+                row.sourceReference(),
+                null,
+                row.actorId(),
+                row.actorName());
       }
       final boolean completed = COMPLETED.equals(status);
       latest.putIfAbsent(
@@ -420,6 +705,14 @@ final class CreditOriginationBoardAssembler {
 
     ComponentEvidence component(final CreditOriginationScoreComponent component) {
       return components.get(component);
+    }
+
+    OffsetDateTime latestOccurredOn() {
+      return latestOccurredOn;
+    }
+
+    OfferEvidence offer() {
+      return offer;
     }
   }
 

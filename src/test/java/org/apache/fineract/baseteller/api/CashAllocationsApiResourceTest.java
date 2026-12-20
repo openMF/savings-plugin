@@ -1,9 +1,15 @@
 package org.apache.fineract.baseteller.api;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import java.math.BigDecimal;
@@ -11,13 +17,19 @@ import java.util.List;
 import org.apache.fineract.baseteller.data.CashAllocationContextData;
 import org.apache.fineract.baseteller.data.CashAllocationPreviewData;
 import org.apache.fineract.baseteller.data.CashAllocationReceiptData;
+import org.apache.fineract.baseteller.data.CashAllocationRequest;
+import org.apache.fineract.baseteller.data.CashAllocationSignatureData;
 import org.apache.fineract.baseteller.data.CashAllocationType;
 import org.apache.fineract.baseteller.data.CashManagementStatus;
 import org.apache.fineract.baseteller.service.CashAllocationReadPlatformService;
+import org.apache.fineract.baseteller.service.CashAllocationSignatureService;
 import org.apache.fineract.baseteller.service.CashAllocationWritePlatformService;
+import org.apache.fineract.infrastructure.core.exception.GeneralPlatformDomainRuleException;
+import org.apache.fineract.infrastructure.security.exception.NoAuthorizationException;
 import org.apache.fineract.infrastructure.security.service.PlatformSecurityContext;
 import org.apache.fineract.useradministration.domain.AppUser;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 
 class CashAllocationsApiResourceTest {
 
@@ -25,7 +37,8 @@ class CashAllocationsApiResourceTest {
   void contextRequiresReadPermission() {
     final Fixture fixture = fixture();
     final CashAllocationContextData result =
-        new CashAllocationContextData(null, 1L, "Office", "CRC", BigDecimal.ZERO, List.of(), List.of());
+        new CashAllocationContextData(
+            null, 1L, "Office", "CRC", BigDecimal.ZERO, List.of(), List.of(), false, List.of(), List.of(), null, null, List.of(), false, List.of());
     when(fixture.read.context(1L, "CRC")).thenReturn(result);
 
     assertSame(result, fixture.resource.allocationContext(1L, "CRC"));
@@ -50,7 +63,13 @@ class CashAllocationsApiResourceTest {
             BigDecimal.ZERO,
             BigDecimal.ZERO,
             BigDecimal.ONE,
-            List.of());
+            List.of(),
+            true,
+            null,
+            null,
+            false,
+            "CUSTODIAN",
+            null);
     when(fixture.read.preview(any())).thenReturn(result);
 
     assertSame(result, fixture.resource.preview(json()));
@@ -88,6 +107,11 @@ class CashAllocationsApiResourceTest {
             null,
             null,
             null,
+            List.of(),
+            true,
+            null,
+            null,
+            null,
             List.of());
     when(fixture.write.allocate(any())).thenReturn(result);
 
@@ -108,6 +132,55 @@ class CashAllocationsApiResourceTest {
     verify(fixture.read).reprint(7L);
   }
 
+  @Test
+  void signingRequiresTheSignPermissionAndSeparatesTheInitiatorFromTheRequest() {
+    final Fixture fixture = fixture();
+    final CashAllocationSignatureData signature =
+        new CashAllocationSignatureData("number", "CUSTODIAN", 8L, "Second Custodian", null);
+    when(fixture.signatures.sign(any(), eq(7L))).thenReturn(signature);
+
+    assertSame(
+        signature,
+        fixture.resource.sign(
+            json().replace("{\"idempotencyKey\"", "{\"initiatorUserId\":7,"
+                + "\"signatureNumber\":\"ignored\",\"idempotencyKey\"")));
+
+    final ArgumentCaptor<CashAllocationRequest> request =
+        ArgumentCaptor.forClass(CashAllocationRequest.class);
+    verify(fixture.user).validateHasPermissionTo("SIGN_BASE_TELLER_CASH_ALLOCATION");
+    verify(fixture.signatures).sign(request.capture(), eq(7L));
+    assertEquals("opening-1", request.getValue().idempotencyKey());
+    assertNull(request.getValue().signatureNumber());
+  }
+
+  @Test
+  void signingIsRefusedWithoutTheSignPermission() {
+    final Fixture fixture = fixture();
+    doThrow(new NoAuthorizationException("denied"))
+        .when(fixture.user)
+        .validateHasPermissionTo("SIGN_BASE_TELLER_CASH_ALLOCATION");
+
+    assertThrows(NoAuthorizationException.class, () -> fixture.resource.sign(json()));
+    verifyNoInteractions(fixture.signatures);
+  }
+
+  @Test
+  void signingRefusesAnInitiatorThatIsNotANumber() {
+    final Fixture fixture = fixture();
+
+    final GeneralPlatformDomainRuleException error =
+        assertThrows(
+            GeneralPlatformDomainRuleException.class,
+            () ->
+                fixture.resource.sign(
+                    json().replace("{\"idempotencyKey\"", "{\"initiatorUserId\":\"abc\","
+                        + "\"idempotencyKey\"")));
+    assertEquals(
+        "error.msg.base.teller.cash.allocation.signature.initiator.invalid",
+        error.getGlobalisationMessageCode());
+    verifyNoInteractions(fixture.signatures);
+  }
+
   private static String json() {
     return "{\"idempotencyKey\":\"opening-1\",\"operationType\":\"SAFE_VAULT_OPENING\","
         + "\"officeId\":1,\"businessDate\":\"2026-09-24\",\"currencyCode\":\"CRC\","
@@ -119,13 +192,20 @@ class CashAllocationsApiResourceTest {
     final AppUser user = mock(AppUser.class);
     final CashAllocationReadPlatformService read = mock(CashAllocationReadPlatformService.class);
     final CashAllocationWritePlatformService write = mock(CashAllocationWritePlatformService.class);
+    final CashAllocationSignatureService signatures = mock(CashAllocationSignatureService.class);
     when(context.authenticatedUser()).thenReturn(user);
-    return new Fixture(user, read, write, new CashAllocationsApiResource(context, read, write));
+    return new Fixture(
+        user,
+        read,
+        write,
+        signatures,
+        new CashAllocationsApiResource(context, read, write, signatures));
   }
 
   private record Fixture(
       AppUser user,
       CashAllocationReadPlatformService read,
       CashAllocationWritePlatformService write,
+      CashAllocationSignatureService signatures,
       CashAllocationsApiResource resource) {}
 }

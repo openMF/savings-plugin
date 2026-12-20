@@ -11,14 +11,20 @@ import static org.apache.fineract.creditapplication.service.CreditOriginationSta
 import java.util.List;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
+import org.apache.commons.lang3.StringUtils;
 import org.apache.fineract.creditapplication.data.CreditOriginationBoardData;
+import org.apache.fineract.creditapplication.exception.CreditOriginationProspectNotFoundException;
+import org.apache.fineract.creditapplication.service.CreditOriginationBoardAssembler.CrmProjection;
 import org.apache.fineract.creditapplication.service.CreditOriginationBoardAssembler.EventHistory;
 import org.apache.fineract.creditapplication.service.CreditOriginationBoardAssembler.EventRow;
+import org.apache.fineract.creditapplication.service.CreditOriginationCrmProjectionService.Lookup;
+import org.apache.fineract.creditapplication.service.CreditOriginationProspectAccess.Scope;
 import org.apache.fineract.creditapplication.service.CreditOriginationStageDerivation.ComplianceRecord;
 import org.apache.fineract.creditapplication.service.CreditOriginationStageDerivation.LoanLifecycle;
 import org.apache.fineract.creditapplication.service.CreditOriginationStageDerivation.ProspectRegistration;
 import org.apache.fineract.creditapplication.service.CreditOriginationStageDerivation.Repayment;
 import org.apache.fineract.infrastructure.core.exception.GeneralPlatformDomainRuleException;
+import org.apache.fineract.infrastructure.core.exception.PlatformServiceUnavailableException;
 import org.apache.fineract.infrastructure.core.service.DateUtils;
 import org.apache.fineract.infrastructure.security.service.PlatformSecurityContext;
 import org.apache.fineract.portfolio.loanaccount.domain.LoanTransactionType;
@@ -36,9 +42,11 @@ public class CreditOriginationBoardReadPlatformServiceImpl
     implements CreditOriginationBoardReadPlatformService {
 
   private static final String LOAN_RESOURCE = "LOAN";
+  private static final int MAX_APPLICATION_ID_LENGTH = 100;
 
   private final NamedParameterJdbcTemplate jdbcTemplate;
   private final PlatformSecurityContext context;
+  private final CreditOriginationCrmProjectionService crmProjectionService;
 
   @Override
   public CreditOriginationBoardData retrieve(final Long creditApplicationId) {
@@ -50,8 +58,9 @@ public class CreditOriginationBoardReadPlatformServiceImpl
           "creditApplicationId must be a positive number.");
     }
 
-    final LoanLifecycle loan =
+    final VisibleLoan visible =
         retrieveVisibleLoan(creditApplicationId, user.getOffice().getHierarchy() + "%");
+    final LoanLifecycle loan = visible.loan();
     if (loan.clientId() == null) {
       throw new GeneralPlatformDomainRuleException(
           "error.msg.credit.origination.board.client.required",
@@ -60,28 +69,82 @@ public class CreditOriginationBoardReadPlatformServiceImpl
 
     final ProspectRegistration prospect = retrieveLatestProspect(loan.clientId());
     final EventHistory events = retrieveEventHistory(loan.loanId(), loan.clientId());
+    final Lookup crm = crmProjectionService.forLoan(loan.clientId(), loan.loanId());
     return CreditOriginationBoardAssembler.assemble(
-        CreditOriginationStageDerivation.context(loan, prospect),
-        CreditOriginationStageDerivation.derive(
-            loan,
-            prospect,
-            retrieveLatestCompliance(loan.clientId()),
-            events,
-            retrieveLatestRepayment(loan.loanId())),
+        CreditOriginationStageDerivation.context(
+            loan, prospect, visible.clientName(), crm.projection()),
+        CreditOriginationBoardAssembler.withCrmStages(
+            CreditOriginationStageDerivation.derive(
+                loan,
+                prospect,
+                retrieveLatestCompliance(loan.clientId()),
+                events,
+                retrieveLatestRepayment(loan.loanId())),
+            crm.projection()),
         events,
+        crm.projection(),
+        crm.sync(),
         DateUtils.getBusinessLocalDate());
   }
 
-  private LoanLifecycle retrieveVisibleLoan(final Long loanId, final String officeHierarchy) {
-    final List<LoanLifecycle> loans =
+  @Override
+  public CreditOriginationBoardData retrieveProspect(final String applicationId) {
+    final AppUser user = context.authenticatedUser();
+    user.validateHasReadPermission(LOAN_RESOURCE);
+    if (StringUtils.isBlank(applicationId) || applicationId.length() > MAX_APPLICATION_ID_LENGTH) {
+      throw new GeneralPlatformDomainRuleException(
+          "error.msg.credit.origination.board.application.reference.invalid",
+          "applicationId must be a non-blank CRM Application ID of at most "
+              + MAX_APPLICATION_ID_LENGTH
+              + " characters.");
+    }
+    final Lookup lookup = crmProjectionService.forApplication(applicationId);
+    final String status = lookup.sync().status();
+    if (CreditOriginationCrmProjectionService.UNAVAILABLE.equals(status)
+        || CreditOriginationCrmProjectionService.STALE.equals(status)) {
+      throw new PlatformServiceUnavailableException(
+          "error.msg.credit.origination.crm.unavailable",
+          "The Twenty CRM origination projection is unavailable or older than one minute.",
+          status);
+    }
+    final CrmProjection crm = lookup.projection();
+    if (crm == null) {
+      throw new CreditOriginationProspectNotFoundException(applicationId);
+    }
+    final Long loanId = crm.snapshot().linkedLoanId();
+    if (loanId != null) {
+      // Fineract is authoritative once the loan exists; never key a loan by the Application ID.
+      return retrieve(loanId);
+    }
+    final Scope scope =
+        CreditOriginationProspectAccess.authorize(
+                jdbcTemplate, List.of(crm), user.getOffice().getHierarchy() + "%")
+            .get(crm);
+    if (scope == null) {
+      throw new CreditOriginationProspectNotFoundException(applicationId);
+    }
+    return CreditOriginationBoardAssembler.assemble(
+        CreditOriginationStageDerivation.prospectContext(crm, scope.officeId(), scope.legalForm()),
+        CreditOriginationBoardAssembler.withCrmStages(Map.of(), crm),
+        new EventHistory(),
+        crm,
+        lookup.sync(),
+        DateUtils.getBusinessLocalDate());
+  }
+
+  private VisibleLoan retrieveVisibleLoan(final Long loanId, final String officeHierarchy) {
+    final List<VisibleLoan> loans =
         jdbcTemplate.query(
             "SELECT "
                 + CreditOriginationStageDerivation.LOAN_COLUMNS
+                + ", c.display_name AS client_name"
                 + CreditOriginationStageDerivation.LOAN_JOINS
                 + " WHERE l.id = :loanId AND "
                 + CreditOriginationStageDerivation.OFFICE_SCOPE,
             Map.of("loanId", loanId, "officeHierarchy", officeHierarchy),
-            (rs, rowNumber) -> CreditOriginationStageDerivation.readLoan(rs));
+            (rs, rowNumber) ->
+                new VisibleLoan(
+                    CreditOriginationStageDerivation.readLoan(rs), rs.getString("client_name")));
     if (loans.isEmpty()) {
       // Office scoping intentionally makes an invisible application indistinguishable from absent.
       throw new LoanNotFoundException(loanId);
@@ -160,4 +223,6 @@ public class CreditOriginationBoardReadPlatformServiceImpl
                     rs.getBigDecimal("amount")));
     return repayments.isEmpty() ? null : repayments.getFirst();
   }
+
+  private record VisibleLoan(LoanLifecycle loan, String clientName) {}
 }

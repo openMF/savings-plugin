@@ -11,11 +11,16 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
+import java.math.BigDecimal;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Optional;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -28,9 +33,17 @@ import org.apache.fineract.creditapplication.data.CreditOriginationScoreComponen
 import org.apache.fineract.creditapplication.data.CreditOriginationStageCode;
 import org.apache.fineract.creditapplication.data.CreditOriginationStageData;
 import org.apache.fineract.creditapplication.data.CreditOriginationStageEventCommand;
+import org.apache.fineract.creditapplication.exception.CreditOriginationProspectNotFoundException;
+import org.apache.fineract.creditapplication.service.CreditOriginationProjectionReader.DecisionType;
+import org.apache.fineract.creditapplication.service.CreditOriginationProjectionReader.HumanDecision;
+import org.apache.fineract.creditapplication.service.CreditOriginationProjectionReader.PipelineStatus;
+import org.apache.fineract.infrastructure.core.domain.FineractPlatformTenant;
 import org.apache.fineract.infrastructure.core.exception.GeneralPlatformDomainRuleException;
+import org.apache.fineract.infrastructure.core.exception.PlatformServiceUnavailableException;
+import org.apache.fineract.infrastructure.core.service.ThreadLocalContextUtil;
 import org.apache.fineract.infrastructure.security.service.PlatformSecurityContext;
 import org.apache.fineract.portfolio.loanaccount.exception.LoanNotFoundException;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -59,6 +72,8 @@ class CreditOriginationBoardIntegrationTest {
   private static JdbcTemplate jdbc;
   private CreditOriginationBoardReadPlatformService boardService;
   private CreditOriginationStageEventService eventService;
+  private CreditOriginationProjectionReader reader;
+  private FineractPlatformTenant previousTenant;
 
   @BeforeAll
   static void createSchema() {
@@ -76,7 +91,7 @@ class CreditOriginationBoardIntegrationTest {
     jdbc.update("INSERT INTO m_office VALUES (1, '.1.'), (2, '.2.')");
     jdbc.update("INSERT INTO m_appuser VALUES (5, 'reviewer')");
     jdbc.update("INSERT INTO m_staff VALUES (7, 'Ana Officer')");
-    jdbc.update("INSERT INTO m_client VALUES (10, 1, NULL, 300, DATE '2026-01-01', 'Acme')");
+    jdbc.update("INSERT INTO m_client VALUES (10, 1, NULL, 300, DATE '2026-01-01', 'Acme', 1)");
     jdbc.update("INSERT INTO m_client VALUES (20, 2, NULL, 300, DATE '2026-01-01', 'Hidden')");
     jdbc.update(
         "INSERT INTO m_loan VALUES (100, 10, 1, 100, 'USD', NULL, NULL, NULL, NULL, NULL, 7)");
@@ -89,8 +104,19 @@ class CreditOriginationBoardIntegrationTest {
 
     final PlatformSecurityContext context = CreditOriginationTestSchema.userIn(".1.");
     final NamedParameterJdbcTemplate named = new NamedParameterJdbcTemplate(jdbc);
-    boardService = new CreditOriginationBoardReadPlatformServiceImpl(named, context);
+    previousTenant = CreditOriginationCrmFixtures.bindTenant();
+    reader = mock(CreditOriginationProjectionReader.class);
+    when(reader.findByLoan(CreditOriginationCrmFixtures.TENANT, 10L, 100L))
+        .thenReturn(Optional.empty());
+    boardService =
+        new CreditOriginationBoardReadPlatformServiceImpl(
+            named, context, CreditOriginationCrmFixtures.service(reader));
     eventService = new CreditOriginationStageEventServiceImpl(named, context);
+  }
+
+  @AfterEach
+  void restoreTenant() {
+    ThreadLocalContextUtil.setTenant(previousTenant);
   }
 
   @Test
@@ -107,10 +133,21 @@ class CreditOriginationBoardIntegrationTest {
     assertEquals(1L, board.officeId());
     assertEquals(7L, board.responsibleStaffId());
     assertEquals("Ana Officer", board.responsibleStaffName());
+    // The prospect registration on 2026-01-01 is the last recorded action.
     assertEquals("STALLED", board.currentStageAging().status());
+    assertEquals("RED", board.currentStageAging().trafficLight());
+    assertEquals(19L, board.currentStageAging().daysSinceLastAction());
     assertEquals(19L, board.currentStageAging().daysInStage());
+    assertEquals("Acme", board.customerName());
+    assertNull(board.customerProfile());
+    assertEquals("MISSING", board.crmSync().status());
+    assertNull(board.humanDecisions());
     final CreditOriginationStageData scoring = board.stages().get(2);
-    assertEquals(List.of("SAT", "CREDIT_BUREAU", "SYNTAGE"), scoring.pendingRequirements());
+    assertEquals(
+        List.of(
+            "IDENTITY", "BANK_STATEMENTS", "CREDIT_BUREAU", "PAYMENT_CAPACITY", "SYNTAGE", "SAT"),
+        scoring.pendingRequirements());
+    assertEquals("NATURAL_PERSON", board.parametricScore().scoringProfile());
     assertTrue(scoring.scoreComponents().stream().allMatch(c -> "UNAVAILABLE".equals(c.status())));
     assertNull(scoring.completedOn());
     assertThrows(LoanNotFoundException.class, () -> boardService.retrieve(200L));
@@ -124,7 +161,8 @@ class CreditOriginationBoardIntegrationTest {
             + " last_modified_on_utc = TIMESTAMP '2026-01-02 09:00:00' WHERE id = 30");
     jdbc.update(
         "INSERT INTO m_client_kyc_verification VALUES"
-            + " (40, 10, 'Approved', 1767348000000, 1767348000000, 1767348000000)");
+            + " (40, 10, 'Approved', 1767348000000, TIMESTAMP '2026-01-02 10:00:00',"
+            + " TIMESTAMP '2026-01-02 10:00:00')");
     jdbc.update("INSERT INTO m_client_kyc_decision VALUES (41, 40, 'Approved')");
     publishMandatoryEvidence();
     record(CreditOriginationStageCode.PARAMETRIC_SCORE, "score-1");
@@ -163,6 +201,32 @@ class CreditOriginationBoardIntegrationTest {
     assertNull(board.currentStage());
     assertEquals(9, completedCount(board));
     assertEquals(OffsetDateTime.parse("2026-03-01T00:00:00Z"), board.stages().get(8).completedOn());
+  }
+
+  @Test
+  void complianceReadsTheTimestampColumnsOfAKycVerification() {
+    jdbc.update(
+        "UPDATE m_prospect_registration SET registration_status = 'COMPLETED',"
+            + " last_modified_on_utc = TIMESTAMP '2026-01-02 09:00:00' WHERE id = 30");
+    // No provider timestamp: the verification's own last modification is the compliance evidence.
+    jdbc.update(
+        "INSERT INTO m_client_kyc_verification VALUES"
+            + " (40, 10, 'In Review', NULL, TIMESTAMP '2026-01-02 10:00:00',"
+            + " TIMESTAMP '2026-01-03 11:30:00')");
+
+    CreditOriginationBoardData board = boardService.retrieve(100L);
+    CreditOriginationStageData compliance = board.stages().get(1);
+    assertEquals("COMPLIANCE", board.currentStage());
+    assertEquals("CURRENT", compliance.status());
+    assertEquals("In Review", compliance.details().sourceStatus());
+    assertEquals(OffsetDateTime.parse("2026-01-03T11:30:00Z"), compliance.lastUpdatedOn());
+
+    jdbc.update("INSERT INTO m_client_kyc_decision VALUES (41, 40, 'Approved')");
+    board = boardService.retrieve(100L);
+    compliance = board.stages().get(1);
+    assertEquals("COMPLETED", compliance.status());
+    assertEquals(OffsetDateTime.parse("2026-01-03T11:30:00Z"), compliance.completedOn());
+    assertEquals("PARAMETRIC_SCORE", board.currentStage());
   }
 
   @Test
@@ -212,12 +276,20 @@ class CreditOriginationBoardIntegrationTest {
   @ParameterizedTest
   @EnumSource(
       value = CreditOriginationScoreComponent.class,
-      names = {"SAT", "CREDIT_BUREAU", "SYNTAGE"})
+      names = {
+        "IDENTITY",
+        "BANK_STATEMENTS",
+        "CREDIT_BUREAU",
+        "PAYMENT_CAPACITY",
+        "SYNTAGE",
+        "SAT"
+      })
   void eachMandatoryComponentIsRequiredToCompleteScoring(
       final CreditOriginationScoreComponent missing) {
     for (CreditOriginationScoreComponent component : CreditOriginationScoreComponent.values()) {
-      if (component != missing) {
-        publish(component, "COMPLETED", component.name());
+      if (component != missing
+          && component != CreditOriginationScoreComponent.LEGAL_DOCUMENTATION) {
+        assertTrue(eventService.recordScoreComponentEvent(perfect(component, component.name())));
       }
     }
 
@@ -244,8 +316,259 @@ class CreditOriginationBoardIntegrationTest {
     assertEquals("COMPLETED", scoring.status());
     assertEquals(COMPLETED_ON, scoring.completedOn());
     assertEquals(
-        List.of("COMPLETED", "COMPLETED", "COMPLETED", "FAILED", "UNAVAILABLE"),
+        List.of(
+            "COMPLETED",
+            "COMPLETED",
+            "UNAVAILABLE",
+            "COMPLETED",
+            "COMPLETED",
+            "COMPLETED",
+            "COMPLETED",
+            "FAILED",
+            "UNAVAILABLE"),
         scoring.scoreComponents().stream().map(c -> c.status()).toList());
+  }
+
+  @Test
+  void acceptance1PerfectEvidenceScores100PreApprovedWithoutApprovingTheLoan() {
+    publishMandatoryEvidence();
+
+    final CreditOriginationBoardData board = boardService.retrieve(100L);
+
+    assertEquals("FINALIZED", board.parametricScore().state());
+    assertEquals(Integer.valueOf(100), board.parametricScore().finalScore());
+    assertEquals("PRE_APPROVED", board.parametricScore().outcome());
+    assertEquals(
+        0,
+        new BigDecimal("37")
+            .compareTo(board.stages().get(2).scoreComponents().get(4).measuredValue()));
+    // Read-only: the Fineract loan stays submitted and pending approval.
+    assertEquals(
+        100,
+        jdbc.queryForObject("SELECT loan_status_id FROM m_loan WHERE id = 100", Integer.class));
+    assertNull(
+        jdbc.queryForObject("SELECT approvedon_date FROM m_loan WHERE id = 100", LocalDate.class));
+  }
+
+  @Test
+  void acceptance2TwoMonthsOfStatementsWithholdTheScoreAndBlockCompletion() {
+    publishMandatoryEvidence();
+    assertTrue(
+        eventService.recordScoreComponentEvent(
+            measured(
+                CreditOriginationScoreComponent.BANK_STATEMENTS,
+                "statements-2",
+                EVIDENCE_ON.plusHours(1),
+                new BigDecimal("2"),
+                null,
+                null)));
+
+    final CreditOriginationBoardData board = boardService.retrieve(100L);
+    assertEquals("FILTERS_PENDING", board.parametricScore().state());
+    assertNull(board.parametricScore().accumulatedPoints());
+    assertNull(board.parametricScore().finalScore());
+    final var statements = board.stages().get(2).scoreComponents().get(1);
+    assertEquals("PENDING", statements.evaluation());
+    assertEquals(Integer.valueOf(3), statements.requiredValue());
+    assertThrows(
+        GeneralPlatformDomainRuleException.class,
+        () -> record(CreditOriginationStageCode.PARAMETRIC_SCORE, "score-1"));
+  }
+
+  @Test
+  void acceptance4CommitmentsAtThirtyPercentPauseAndRecordTheOffer() {
+    publishMandatoryEvidence();
+    assertTrue(
+        eventService.recordScoreComponentEvent(
+            measured(
+                CreditOriginationScoreComponent.PAYMENT_CAPACITY,
+                "capacity-paused",
+                EVIDENCE_ON.plusHours(1),
+                null,
+                null,
+                new BigDecimal[] {
+                  new BigDecimal("37"), new BigDecimal("1000"), new BigDecimal("300")
+                })));
+    final GeneralPlatformDomainRuleException paused =
+        assertThrows(
+            GeneralPlatformDomainRuleException.class,
+            () -> record(CreditOriginationStageCode.PARAMETRIC_SCORE, "score-1"));
+    assertEquals(
+        "error.msg.credit.origination.parametric.score.paused",
+        paused.getGlobalisationMessageCode());
+
+    assertTrue(
+        eventService.recordStageEvent(
+            new CreditOriginationStageEventCommand(
+                100L,
+                10L,
+                CreditOriginationStageCode.PARAMETRIC_SCORE,
+                "PAUSED",
+                COMPLETED_ON,
+                5L,
+                "ORCHESTRATOR",
+                "deposit-offer-1",
+                "pause-1",
+                "Deposit offer sent")));
+
+    final CreditOriginationBoardData board = boardService.retrieve(100L);
+    assertEquals("PAUSED", board.parametricScore().state());
+    assertEquals("PAUSED", board.stages().get(2).status());
+    assertEquals("deposit-offer-1", board.parametricScore().depositOfferEvent().sourceReference());
+    assertEquals("reviewer", board.parametricScore().depositOfferEvent().actorName());
+  }
+
+  @Test
+  void reportedPointsThatContradictThePolicyAreRejected() {
+    final GeneralPlatformDomainRuleException mismatch =
+        assertThrows(
+            GeneralPlatformDomainRuleException.class,
+            () ->
+                eventService.recordScoreComponentEvent(
+                    new CreditOriginationScoreComponentEventCommand(
+                        100L,
+                        10L,
+                        CreditOriginationScoreComponent.SYNTAGE,
+                        "COMPLETED",
+                        EVIDENCE_ON,
+                        5L,
+                        "ORCHESTRATOR",
+                        "syntage-x",
+                        "syntage-x",
+                        null,
+                        new BigDecimal("8"),
+                        null,
+                        null,
+                        null,
+                        null,
+                        15)));
+    assertEquals(
+        "error.msg.credit.origination.score.component.measurement.invalid",
+        mismatch.getGlobalisationMessageCode());
+    assertEquals(0, eventCount());
+  }
+
+  @Test
+  void legalEntitiesNeedSixMonthsAndTheirLegalDocumentation() {
+    jdbc.update("UPDATE m_client SET legal_form_enum = 2 WHERE id = 10");
+    publishMandatoryEvidence();
+    assertEquals(
+        List.of("BANK_STATEMENTS", "LEGAL_DOCUMENTATION"),
+        boardService.retrieve(100L).parametricScore().pendingRequirements());
+
+    assertTrue(
+        eventService.recordScoreComponentEvent(
+            measured(
+                CreditOriginationScoreComponent.BANK_STATEMENTS,
+                "statements-6",
+                EVIDENCE_ON,
+                new BigDecimal("6"),
+                null,
+                null)));
+    assertTrue(
+        eventService.recordScoreComponentEvent(
+            perfect(CreditOriginationScoreComponent.LEGAL_DOCUMENTATION, "legal-docs")));
+
+    final CreditOriginationBoardData board = boardService.retrieve(100L);
+    assertEquals("LEGAL_ENTITY", board.customerProfile());
+    assertEquals("FINALIZED", board.parametricScore().state());
+    assertTrue(record(CreditOriginationStageCode.PARAMETRIC_SCORE, "score-1"));
+  }
+
+  @Test
+  void aCorrelatedCrmProjectionDrivesTheFunnelAndHumanDecisions() {
+    final Instant actionAt = Instant.parse("2026-01-18T10:05:00Z");
+    when(reader.findByLoan(CreditOriginationCrmFixtures.TENANT, 10L, 100L))
+        .thenReturn(
+            Optional.of(
+                CreditOriginationCrmFixtures.prospect("SOL-26-04847", PipelineStatus.HUMAN_REVIEW)
+                    .linked(10L, 100L)
+                    .profile(
+                        org.apache.fineract.creditapplication.data.CreditCustomerProfile
+                            .SOLE_PROPRIETORSHIP)
+                    .lastAction(CreditOriginationStageCode.CREDIT_ANALYSIS, actionAt)
+                    .components(CreditOriginationCrmFixtures.perfectScore(actionAt))
+                    .decisions(
+                        List.of(
+                            new HumanDecision(
+                                DecisionType.CREDIT_BUREAU_AUTHORIZATION,
+                                "AUTHORIZED",
+                                "Maria Lopez",
+                                Instant.parse("2026-01-08T16:20:00Z"))))
+                    .build()));
+
+    final CreditOriginationBoardData board = boardService.retrieve(100L);
+
+    assertEquals("AVAILABLE", board.crmSync().status());
+    assertEquals("SOL-26-04847", board.applicationId());
+    assertEquals("SOLE_PROPRIETORSHIP", board.customerProfile());
+    assertEquals("CREDIT_ANALYSIS", board.currentStage());
+    assertEquals("HUMAN_REVIEW", board.stages().get(4).details().sourceStatus());
+    assertEquals("FINALIZED", board.parametricScore().state());
+    assertEquals("PRE_APPROVED", board.parametricScore().outcome());
+    assertEquals("Maria Lopez", board.humanDecisions().getFirst().responsibleUser());
+    assertEquals("TWENTY_CRM_TIMELINE", board.currentStageAging().lastActionSource());
+    assertEquals(2L, board.currentStageAging().daysSinceLastAction());
+    // Fineract stays authoritative for the loan: nothing is approved or disbursed.
+    assertEquals("PENDING", board.stages().get(7).status());
+  }
+
+  @Test
+  void crmProspectsWithoutALoanAreScopedByOfficeAndNeverKeyedAsLoans() {
+    final Instant actionAt = Instant.parse("2026-01-09T10:00:00Z");
+    when(reader.findByApplicationId(CreditOriginationCrmFixtures.TENANT, "SOL-1"))
+        .thenReturn(
+            Optional.of(
+                CreditOriginationCrmFixtures.prospect("SOL-1", PipelineStatus.BUREAU_CONSULTED)
+                    .office(1L)
+                    .lastAction(CreditOriginationStageCode.PARAMETRIC_SCORE, actionAt)
+                    .build()));
+    when(reader.findByApplicationId(CreditOriginationCrmFixtures.TENANT, "SOL-2"))
+        .thenReturn(
+            Optional.of(
+                CreditOriginationCrmFixtures.prospect("SOL-2", PipelineStatus.NEW)
+                    .office(2L)
+                    .build()));
+    when(reader.findByApplicationId(CreditOriginationCrmFixtures.TENANT, "SOL-3"))
+        .thenReturn(
+            Optional.of(
+                CreditOriginationCrmFixtures.prospect("SOL-3", PipelineStatus.WON)
+                    .linked(10L, 100L)
+                    .build()));
+    when(reader.findByApplicationId(CreditOriginationCrmFixtures.TENANT, "100"))
+        .thenReturn(Optional.empty());
+
+    final CreditOriginationBoardData prospect = boardService.retrieveProspect("SOL-1");
+    assertNull(prospect.creditApplicationId());
+    assertNull(prospect.loanId());
+    assertEquals("SOL-1", prospect.applicationId());
+    assertEquals(1L, prospect.officeId());
+    assertEquals("PARAMETRIC_SCORE", prospect.currentStage());
+    assertEquals("RED", prospect.currentStageAging().trafficLight());
+    assertEquals(11L, prospect.currentStageAging().daysSinceLastAction());
+    assertEquals("Carlos Ramirez", prospect.responsibleParty());
+
+    // Office 2 is outside the user's hierarchy: indistinguishable from a missing prospect.
+    assertThrows(
+        CreditOriginationProspectNotFoundException.class,
+        () -> boardService.retrieveProspect("SOL-2"));
+    // A written-back prospect resolves to its Fineract loan board.
+    assertEquals(100L, boardService.retrieveProspect("SOL-3").creditApplicationId());
+    // A loan id is never accepted as a CRM Application ID.
+    assertThrows(
+        CreditOriginationProspectNotFoundException.class,
+        () -> boardService.retrieveProspect("100"));
+    assertThrows(
+        GeneralPlatformDomainRuleException.class, () -> boardService.retrieveProspect(" "));
+  }
+
+  @Test
+  void prospectBoardsNeedAnAvailableCrmProjection() {
+    when(reader.findByApplicationId(CreditOriginationCrmFixtures.TENANT, "SOL-1"))
+        .thenThrow(new CreditOriginationProjectionReader.UnavailableException());
+
+    assertThrows(
+        PlatformServiceUnavailableException.class, () -> boardService.retrieveProspect("SOL-1"));
   }
 
   @Test
@@ -260,8 +583,13 @@ class CreditOriginationBoardIntegrationTest {
         () -> record(CreditOriginationStageCode.PARAMETRIC_SCORE, "score-1"));
 
     eventService.recordScoreComponentEvent(
-        componentAt(
-            CreditOriginationScoreComponent.SAT, "COMPLETED", "sat-3", COMPLETED_ON.plusDays(1)));
+        measured(
+            CreditOriginationScoreComponent.SAT,
+            "sat-3",
+            COMPLETED_ON.plusDays(1),
+            null,
+            "POSITIVE",
+            null));
     // Evidence dated after the completion it would have to support is ignored.
     assertThrows(
         GeneralPlatformDomainRuleException.class,
@@ -307,8 +635,15 @@ class CreditOriginationBoardIntegrationTest {
 
   @Test
   void concurrentEvidenceAndCompletionAreSerializedPerApplication() throws Exception {
-    publish(CreditOriginationScoreComponent.SAT, "COMPLETED", "sat-1");
-    publish(CreditOriginationScoreComponent.CREDIT_BUREAU, "COMPLETED", "buro-1");
+    for (CreditOriginationScoreComponent component :
+        List.of(
+            CreditOriginationScoreComponent.IDENTITY,
+            CreditOriginationScoreComponent.BANK_STATEMENTS,
+            CreditOriginationScoreComponent.CREDIT_BUREAU,
+            CreditOriginationScoreComponent.PAYMENT_CAPACITY,
+            CreditOriginationScoreComponent.SAT)) {
+      assertTrue(eventService.recordScoreComponentEvent(perfect(component, component.name())));
+    }
     final TransactionTemplate transactions =
         new TransactionTemplate(new DataSourceTransactionManager(dataSource));
     final CountDownLatch evidenceWritten = new CountDownLatch(1);
@@ -322,11 +657,7 @@ class CreditOriginationBoardIntegrationTest {
                       status -> {
                         final boolean recorded =
                             eventService.recordScoreComponentEvent(
-                                component(
-                                    CreditOriginationScoreComponent.SYNTAGE,
-                                    "COMPLETED",
-                                    "syntage-1",
-                                    10L));
+                                perfect(CreditOriginationScoreComponent.SYNTAGE, "syntage-1"));
                         evidenceWritten.countDown();
                         await(releaseEvidence);
                         return recorded;
@@ -351,10 +682,69 @@ class CreditOriginationBoardIntegrationTest {
     }
   }
 
+  /** Natural-person evidence of acceptance scenario 1: every filter and block, 100 points. */
   private void publishMandatoryEvidence() {
-    publish(CreditOriginationScoreComponent.SAT, "COMPLETED", "sat-1");
-    publish(CreditOriginationScoreComponent.CREDIT_BUREAU, "COMPLETED", "buro-1");
-    publish(CreditOriginationScoreComponent.SYNTAGE, "COMPLETED", "syntage-1");
+    for (CreditOriginationScoreComponent component :
+        List.of(
+            CreditOriginationScoreComponent.IDENTITY,
+            CreditOriginationScoreComponent.BANK_STATEMENTS,
+            CreditOriginationScoreComponent.CREDIT_BUREAU,
+            CreditOriginationScoreComponent.PAYMENT_CAPACITY,
+            CreditOriginationScoreComponent.SYNTAGE,
+            CreditOriginationScoreComponent.SAT)) {
+      assertTrue(
+          eventService.recordScoreComponentEvent(
+              perfect(component, component.name().toLowerCase(java.util.Locale.ROOT) + "-1")));
+    }
+  }
+
+  /** COMPLETED evidence of acceptance scenario 1 for one component. */
+  private static CreditOriginationScoreComponentEventCommand perfect(
+      final CreditOriginationScoreComponent component, final String key) {
+    return switch (component) {
+      case BANK_STATEMENTS ->
+          measured(component, key, EVIDENCE_ON, new BigDecimal("3"), null, null);
+      case CREDIT_BUREAU -> measured(component, key, EVIDENCE_ON, BigDecimal.ONE, null, null);
+      case SYNTAGE -> measured(component, key, EVIDENCE_ON, BigDecimal.TEN, null, null);
+      case SAT -> measured(component, key, EVIDENCE_ON, null, "POSITIVE", null);
+      case PAYMENT_CAPACITY ->
+          measured(
+              component,
+              key,
+              EVIDENCE_ON,
+              null,
+              null,
+              new BigDecimal[] {
+                new BigDecimal("37"), new BigDecimal("1000"), new BigDecimal("200")
+              });
+      default -> component(component, "COMPLETED", key, 10L);
+    };
+  }
+
+  private static CreditOriginationScoreComponentEventCommand measured(
+      final CreditOriginationScoreComponent component,
+      final String key,
+      final OffsetDateTime occurredOn,
+      final BigDecimal value,
+      final String resultCode,
+      final BigDecimal[] capacity) {
+    return new CreditOriginationScoreComponentEventCommand(
+        100L,
+        10L,
+        component,
+        "COMPLETED",
+        occurredOn,
+        5L,
+        "SCORING_INTEGRATION",
+        key,
+        key,
+        null,
+        value,
+        resultCode,
+        capacity == null ? null : capacity[0],
+        capacity == null ? null : capacity[1],
+        capacity == null ? null : capacity[2],
+        null);
   }
 
   private void publish(

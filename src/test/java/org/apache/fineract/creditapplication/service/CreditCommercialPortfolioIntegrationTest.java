@@ -1,0 +1,640 @@
+/**
+ * Copyright since 2026 Mifos Initiative
+ *
+ * <p>This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy
+ * of the MPL was not distributed with this file, You can obtain one at http://mozilla.org/MPL/2.0/.
+ */
+package org.apache.fineract.creditapplication.service;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.util.List;
+import java.util.Optional;
+import java.util.function.Consumer;
+import org.apache.fineract.creditapplication.data.CreditCommercialPortfolioData;
+import org.apache.fineract.creditapplication.data.CreditCommercialPortfolioData.Application;
+import org.apache.fineract.creditapplication.data.CreditCommercialPortfolioRequest;
+import org.apache.fineract.creditapplication.data.CreditOriginationBoardData;
+import org.apache.fineract.creditapplication.data.CreditOriginationHistoryData;
+import org.apache.fineract.creditapplication.data.CreditOriginationHistoryData.Event;
+import org.apache.fineract.creditapplication.data.CreditOriginationStageCode;
+import org.apache.fineract.creditapplication.exception.CreditOriginationProspectNotFoundException;
+import org.apache.fineract.creditapplication.service.CreditOriginationProjectionReader.DecisionType;
+import org.apache.fineract.creditapplication.service.CreditOriginationProjectionReader.HumanDecision;
+import org.apache.fineract.creditapplication.service.CreditOriginationProjectionReader.PipelineStatus;
+import org.apache.fineract.creditapplication.service.CreditOriginationProjectionReader.Snapshot;
+import org.apache.fineract.infrastructure.core.domain.FineractPlatformTenant;
+import org.apache.fineract.infrastructure.core.exception.PlatformServiceUnavailableException;
+import org.apache.fineract.infrastructure.core.service.ThreadLocalContextUtil;
+import org.apache.fineract.infrastructure.security.exception.NoAuthorizationException;
+import org.apache.fineract.infrastructure.security.service.PlatformSecurityContext;
+import org.apache.fineract.portfolio.loanaccount.exception.LoanNotFoundException;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.transaction.annotation.Transactional;
+import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+
+@Testcontainers
+class CreditCommercialPortfolioIntegrationTest {
+
+  @Container
+  private static final PostgreSQLContainer<?> POSTGRES =
+      new PostgreSQLContainer<>("postgres:15-alpine");
+
+  private static final Instant NOW = CreditOriginationCrmFixtures.NOW;
+
+  private static JdbcTemplate jdbc;
+  private NamedParameterJdbcTemplate named;
+  private CreditOriginationProjectionReader reader;
+  private FineractPlatformTenant previousTenant;
+
+  @BeforeAll
+  static void createSchema() {
+    jdbc =
+        new JdbcTemplate(
+            new DriverManagerDataSource(
+                POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword()));
+    CreditOriginationTestSchema.create(jdbc);
+  }
+
+  /**
+   * Business date 2026-01-20, reporting period January. Visible to '.1.': offices 1 and 3.
+   *
+   * <ul>
+   *   <li>100: onboarding, last action 01-13 (7 days, orange), loan officer 7.
+   *   <li>110: compliance (KYC in review since 01-16), approved 01-18 (2 days, yellow), no officer,
+   *       client staff 8, office 3.
+   *   <li>150: onboarding without any recorded action (unknown aging).
+   *   <li>120: disbursed 01-10, onboarding entered 01-02 (cycle 8 days).
+   *   <li>Excluded: 130 disbursed in December, 140 rejected, 200 in office 2.
+   * </ul>
+   */
+  @BeforeEach
+  void seed() {
+    CreditOriginationTestSchema.truncate(jdbc);
+    CreditOriginationTestSchema.businessDate(LocalDate.of(2026, 1, 20));
+    named = new NamedParameterJdbcTemplate(jdbc);
+    previousTenant = CreditOriginationCrmFixtures.bindTenant();
+    reader = mock(CreditOriginationProjectionReader.class);
+    jdbc.update(
+        "INSERT INTO m_office (id, hierarchy, name) VALUES (1, '.1.', 'Head Office'),"
+            + " (2, '.2.', 'Other Office'), (3, '.1.3.', 'North Branch')");
+    jdbc.update(
+        "INSERT INTO m_staff (id, display_name, office_id) VALUES (7, 'Ana Officer', 1),"
+            + " (8, 'Beto Staff', 3), (9, 'Foreign Staff', 2)");
+    jdbc.update("INSERT INTO m_appuser (id, username) VALUES (5, 'maria')");
+    jdbc.update(
+        "INSERT INTO m_product_loan (id, name) VALUES (1, 'Simple credit'), (2, 'SME credit')");
+    client(10, 1, 300, "Seven Days", null);
+    client(11, 3, 300, "Branch Client", 8L);
+    client(12, 1, 300, "Disbursed In Period", null);
+    client(13, 1, 300, "Disbursed Before", null);
+    client(14, 1, 300, "Rejected", null);
+    client(15, 1, 100, "Unknown Aging", null);
+    client(20, 2, 300, "Other Office", null);
+    loan(100, 10, 1, 100, null, null, 7L);
+    loan(110, 11, 2, 200, "2026-01-18", null, null);
+    loan(120, 12, 1, 300, "2026-01-05", "2026-01-10", null);
+    loan(130, 13, 1, 300, "2025-12-01", "2025-12-15", null);
+    loan(140, 14, 1, 500, null, null, null);
+    loan(150, 15, 1, 100, null, null, null);
+    loan(200, 20, 1, 100, null, null, null);
+    prospect(30, 10, "PENDING", "2026-01-13 09:00:00");
+    prospect(32, 12, "COMPLETED", "2026-01-02 09:00:00");
+    // Real TIMESTAMP audit columns: the compliance reader must not take them as epoch millis.
+    jdbc.update(
+        "INSERT INTO m_client_kyc_verification VALUES"
+            + " (60, 11, 'In Review', NULL, TIMESTAMP '2026-01-16 09:00:00',"
+            + " TIMESTAMP '2026-01-16 09:00:00')");
+  }
+
+  @AfterEach
+  void restoreTenant() {
+    ThreadLocalContextUtil.setTenant(previousTenant);
+  }
+
+  @Test
+  void portfolioHoldsApplicationsInOriginationAndDisbursementsOfThePeriod() {
+    final CreditCommercialPortfolioData portfolio = portfolio(request -> {});
+
+    assertEquals(LocalDate.of(2026, 1, 1), portfolio.period().from());
+    assertEquals(LocalDate.of(2026, 1, 20), portfolio.period().to());
+    assertEquals(List.of(100L, 110L, 150L, 120L), loanIds(portfolio));
+    assertEquals(4, portfolio.metrics().totalApplications());
+    assertEquals(3, portfolio.metrics().inOrigination());
+    assertEquals(1, portfolio.metrics().disbursedInPeriod());
+    assertEquals(0, portfolio.metrics().inactiveOverThreshold());
+    assertEquals(1, portfolio.metrics().aging().orange());
+    assertEquals(1, portfolio.metrics().aging().yellow());
+    assertEquals(1, portfolio.metrics().aging().unknown());
+    assertEquals(2, portfolio.metrics().tenDayRule().measured());
+    assertEquals(new BigDecimal("100.00"), portfolio.metrics().tenDayRule().compliancePercent());
+    assertEquals(new BigDecimal("8.00"), portfolio.metrics().cycleTime().medianDays());
+    assertEquals(4, portfolio.metrics().scoreDistribution().notScored());
+    assertEquals(8, portfolio.stages().size());
+    assertEquals(2, portfolio.stages().get(0).applications());
+    assertEquals(1, portfolio.stages().get(1).applications());
+    assertEquals(1, portfolio.stages().get(7).completed());
+    assertEquals("AVAILABLE", portfolio.crmSync().status());
+
+    final Application sevenDays = application(portfolio, 100L);
+    assertEquals("ONBOARDING", sevenDays.currentStage());
+    assertEquals(7L, sevenDays.aging().daysSinceLastAction());
+    assertEquals("ORANGE", sevenDays.aging().trafficLight());
+    assertEquals(7L, sevenDays.executive().staffId());
+    assertEquals("m_loan.loan_officer_id", sevenDays.executive().source());
+    assertEquals("Head Office", sevenDays.officeName());
+    assertEquals("Simple credit", sevenDays.productName());
+    assertEquals("000000100", sevenDays.references().loanAccountNo());
+    assertEquals(30L, sevenDays.references().prospectId());
+    assertEquals(10L, sevenDays.references().clientId());
+    assertNull(sevenDays.applicationId());
+    assertEquals("MISSING", sevenDays.crmSync().status());
+    assertEquals("COMMERCIAL_EXECUTIVE", sevenDays.responsibleDepartment());
+
+    final Application clientStaff = application(portfolio, 110L);
+    assertEquals("COMPLIANCE", clientStaff.currentStage());
+    assertEquals(8L, clientStaff.executive().staffId());
+    assertEquals("m_client.staff_id", clientStaff.executive().source());
+    assertEquals("North Branch", clientStaff.officeName());
+
+    final Application disbursed = application(portfolio, 120L);
+    assertEquals("DISBURSEMENT", disbursed.currentStage());
+    assertEquals("COMPLETED", disbursed.stageStatus());
+    assertEquals(LocalDate.of(2026, 1, 10), disbursed.aging().disbursedOn());
+    assertEquals(8L, disbursed.aging().daysInOrigination());
+  }
+
+  @Test
+  void reportingPeriodSelectsTheDisbursedCohort() {
+    final CreditCommercialPortfolioData december =
+        portfolio(
+            request -> {
+              request.setPeriodFrom("2025-12-01");
+              request.setPeriodTo("2025-12-31");
+            });
+
+    assertEquals(List.of(100L, 110L, 150L, 130L), loanIds(december));
+    assertEquals(1, december.metrics().disbursedInPeriod());
+    // No onboarding entry is recorded for loan 130: its cycle is not measured.
+    assertEquals(1, december.metrics().cycleTime().unmeasured());
+    assertNull(december.metrics().cycleTime().medianDays());
+  }
+
+  /** Acceptance 4: each row references its individual board, and both agree. */
+  @Test
+  void applicationsAgreeWithTheirIndividualOriginationBoards() {
+    final CreditOriginationBoardReadPlatformService boards =
+        new CreditOriginationBoardReadPlatformServiceImpl(
+            named, user(".1."), CreditOriginationCrmFixtures.service(reader));
+
+    for (Application application : portfolio(request -> {}).applications().getPageItems()) {
+      assertEquals("CREDIT_APPLICATION", application.board().type());
+      assertEquals(
+          "/v2/credit-applications/" + application.references().loanId() + "/origination-board",
+          application.board().path());
+      final CreditOriginationBoardData board =
+          boards.retrieve(Long.valueOf(application.board().key()));
+      assertEquals(application.references().loanId(), board.creditApplicationId());
+      assertEquals(application.aging().lastActionOn(), board.currentStageAging().lastActionOn());
+      if (!"COMPLETED".equals(application.stageStatus())) {
+        assertEquals(board.currentStage(), application.currentStage());
+        assertEquals(
+            board.currentStageAging().daysSinceLastAction(),
+            application.aging().daysSinceLastAction());
+        assertEquals(board.currentStageAging().trafficLight(), application.aging().trafficLight());
+      }
+    }
+  }
+
+  @Test
+  void crmApplicationsWithoutLoansAndCorrelatedSnapshotsJoinThePortfolio() {
+    stubPipeline();
+
+    final CreditCommercialPortfolioData portfolio = portfolio(request -> {});
+
+    assertEquals(
+        List.of("SOL-A", "110", "SOL-B", "150", "SOL-C", "120"),
+        portfolio.applications().getPageItems().stream()
+            .map(item -> item.applicationId() != null ? item.applicationId() : key(item))
+            .toList());
+    assertEquals(6, portfolio.metrics().totalApplications());
+    assertEquals(1, portfolio.metrics().inactiveOverThreshold());
+    assertEquals(1, portfolio.crmSync().staleCount());
+
+    final Application crmOnly = application(portfolio, "SOL-A");
+    assertNull(crmOnly.references().loanId());
+    assertNull(crmOnly.references().clientId());
+    assertEquals("FILE_INTEGRATION", crmOnly.currentStage());
+    assertEquals("ACTION_REQUIRED", crmOnly.crmStatus());
+    assertEquals(12L, crmOnly.aging().daysSinceLastAction());
+    assertEquals("RED", crmOnly.aging().trafficLight());
+    assertEquals("CRM_PROSPECT", crmOnly.board().type());
+    assertEquals("Head Office", crmOnly.officeName());
+    assertEquals("Simple credit", crmOnly.productName());
+    assertNull(crmOnly.executive());
+    assertEquals("Carlos Ramirez", crmOnly.crmResponsibleOfficer());
+    assertEquals("AVAILABLE", crmOnly.crmSync().status());
+
+    final Application enriched = application(portfolio, "SOL-B");
+    assertEquals(100L, enriched.references().loanId());
+    assertEquals("CREDIT_ANALYSIS", enriched.currentStage());
+    assertEquals("CREDIT", enriched.responsibleDepartment());
+    assertEquals(1L, enriched.aging().daysSinceLastAction());
+    assertEquals("hash-SOL-B", enriched.idHash());
+    assertEquals(NOW.minusSeconds(30), enriched.crmSync().observedAt().toInstant());
+
+    final Application linkedClient = application(portfolio, "SOL-C");
+    assertEquals(11L, linkedClient.references().clientId());
+    assertNull(linkedClient.references().loanId());
+    assertEquals(8L, linkedClient.executive().staffId());
+    assertEquals("m_client.staff_id", linkedClient.executive().source());
+    assertEquals("North Branch", linkedClient.officeName());
+
+    assertEquals("STALE", application(portfolio, 120L).crmSync().status());
+    assertEquals("MISSING", application(portfolio, 150L).crmSync().status());
+    // Only SOL-A recorded Action Required; SOL-B's timeline never entered that stage.
+    assertEquals(1, portfolio.metrics().actionRequired().numerator());
+
+    // One bulk CRM read per request; never one call per application.
+    verify(reader, times(1)).findCreditPipeline(CreditOriginationCrmFixtures.TENANT);
+    verify(reader, never()).findByLoan(any(), any(), any());
+    verify(reader, never()).findByApplicationId(any(), any());
+  }
+
+  @Test
+  void unavailableCrmKeepsFineractApplicationsAndSaysSo() {
+    final CreditCommercialPortfolioData portfolio =
+        new CreditCommercialPortfolioReadPlatformServiceImpl(
+                named, user(".1."), CreditOriginationCrmFixtures.service(null))
+            .retrieve(new CreditCommercialPortfolioRequest());
+
+    assertEquals("UNAVAILABLE", portfolio.crmSync().status());
+    assertEquals(4, portfolio.metrics().totalApplications());
+    portfolio
+        .applications()
+        .getPageItems()
+        .forEach(item -> assertEquals("UNAVAILABLE", item.crmSync().status()));
+  }
+
+  /** Acceptance 3: an executive filter shows only their applications and recalculates metrics. */
+  @Test
+  void executiveAndBranchFiltersRecalculateMetrics() {
+    stubPipeline();
+
+    final CreditCommercialPortfolioData executive =
+        portfolio(request -> request.setExecutiveId(8L));
+    assertEquals(List.of("110", "SOL-C"), keys(executive));
+    assertEquals(2, executive.metrics().totalApplications());
+    assertEquals(0, executive.metrics().disbursedInPeriod());
+    assertEquals(1, executive.metrics().aging().unknown());
+    assertEquals(8L, executive.filters().executiveId());
+
+    final CreditCommercialPortfolioData officer = portfolio(request -> request.setExecutiveId(7L));
+    assertEquals(List.of("100"), keys(officer));
+
+    final CreditCommercialPortfolioData branch = portfolio(request -> request.setOfficeId(3L));
+    assertEquals(List.of("110", "SOL-C"), keys(branch));
+
+    final CreditCommercialPortfolioData product = portfolio(request -> request.setProductId(2L));
+    assertEquals(List.of("110", "SOL-C"), keys(product));
+  }
+
+  @Test
+  void filtersOutsideTheOfficeHierarchyAreRefused() {
+    assertThrows(NoAuthorizationException.class, () -> portfolio(r -> r.setOfficeId(2L)));
+    assertThrows(NoAuthorizationException.class, () -> portfolio(r -> r.setOfficeId(99L)));
+    assertThrows(NoAuthorizationException.class, () -> portfolio(r -> r.setExecutiveId(9L)));
+    assertThrows(NoAuthorizationException.class, () -> portfolio(r -> r.setExecutiveId(99L)));
+
+    // A branch user cannot reach the parent office or its staff either.
+    final CreditCommercialPortfolioReadPlatformServiceImpl branchUser =
+        new CreditCommercialPortfolioReadPlatformServiceImpl(
+            named, user(".1.3."), CreditOriginationCrmFixtures.service(reader));
+    final CreditCommercialPortfolioRequest parent = new CreditCommercialPortfolioRequest();
+    parent.setOfficeId(1L);
+    assertThrows(NoAuthorizationException.class, () -> branchUser.retrieve(parent));
+    final CreditCommercialPortfolioData scoped =
+        branchUser.retrieve(new CreditCommercialPortfolioRequest());
+    assertEquals(List.of(110L), loanIds(scoped));
+    assertEquals(1, scoped.metrics().totalApplications());
+  }
+
+  @Test
+  void paginationIsStableAndMetricsCoverTheWholePopulation() {
+    stubPipeline();
+
+    final CreditCommercialPortfolioData first =
+        portfolio(
+            request -> {
+              request.setOffset(0);
+              request.setLimit(2);
+            });
+    final CreditCommercialPortfolioData second =
+        portfolio(
+            request -> {
+              request.setOffset(2);
+              request.setLimit(2);
+            });
+    final CreditCommercialPortfolioData third =
+        portfolio(
+            request -> {
+              request.setOffset(4);
+              request.setLimit(2);
+            });
+
+    assertEquals(List.of("SOL-A", "110"), keys(first));
+    assertEquals(List.of("100", "150"), keys(second));
+    assertEquals(List.of("SOL-C", "120"), keys(third));
+    assertEquals(6, first.applications().getTotalFilteredRecords());
+    assertEquals(first.metrics(), third.metrics());
+    assertEquals(first.stages(), second.stages());
+
+    final CreditCommercialPortfolioData ascending =
+        portfolio(request -> request.setSortOrder("ASC"));
+    assertEquals(List.of("100", "110", "SOL-A", "150", "SOL-C", "120"), keys(ascending));
+  }
+
+  @Test
+  void portfolioReadsNeverWrite() {
+    stubPipeline();
+    final String snapshot =
+        "SELECT (SELECT COUNT(*) FROM m_credit_origination_stage_event) || ':'"
+            + " || (SELECT COUNT(*) FROM m_loan) || ':'"
+            + " || (SELECT COUNT(*) FROM m_loan WHERE disbursedon_date IS NOT NULL) || ':'"
+            + " || (SELECT COUNT(*) FROM m_prospect_registration)";
+    final String before = jdbc.queryForObject(snapshot, String.class);
+
+    portfolio(request -> {});
+    history().retrieve(100L);
+
+    assertEquals(before, jdbc.queryForObject(snapshot, String.class));
+    assertTrue(
+        CreditCommercialPortfolioReadPlatformServiceImpl.class
+            .getAnnotation(Transactional.class)
+            .readOnly());
+    assertTrue(
+        CreditOriginationHistoryReadPlatformServiceImpl.class
+            .getAnnotation(Transactional.class)
+            .readOnly());
+  }
+
+  @Test
+  void loanHistoryListsRecordedEventsNewestFirstWithActors() {
+    stubPipeline();
+    jdbc.update(
+        "INSERT INTO m_credit_origination_stage_event (loan_id, client_id, stage_code,"
+            + " new_status, occurred_on_utc, recorded_on_utc, actor_id, source, event_key, reason,"
+            + " component_code, income_amount) VALUES"
+            + " (100, 10, 'ONBOARDING', 'IN_PROGRESS', TIMESTAMP '2026-01-14 10:00:00',"
+            + " TIMESTAMP '2026-01-14 10:00:01', 5, 'ORCHESTRATOR', 'e-1', 'Documents requested',"
+            + " NULL, NULL),"
+            + " (100, 10, 'PARAMETRIC_SCORE', 'COMPLETED', TIMESTAMP '2026-01-15 08:00:00',"
+            + " TIMESTAMP '2026-01-15 08:00:01', NULL, 'ORCHESTRATOR', 'e-2', NULL,"
+            + " 'IDENTITY', 12345.67)");
+    when(reader.findByLoan(CreditOriginationCrmFixtures.TENANT, 10L, 100L))
+        .thenReturn(Optional.of(solB()));
+
+    final CreditOriginationHistoryData history = history().retrieve(100L);
+
+    assertEquals(100L, history.creditApplicationId());
+    assertEquals("SOL-B", history.applicationId());
+    assertEquals("Seven Days", history.customerName());
+    assertFalse(history.truncated());
+    assertEquals("AVAILABLE", history.crmSync().status());
+    final List<String> types = history.events().stream().map(Event::type).toList();
+    assertEquals(
+        List.of(
+            "CRM_STAGE_ACTION",
+            "CRM_STAGE_ENTERED",
+            "CRM_HUMAN_DECISION",
+            "SCORE_COMPONENT_EVENT",
+            "STAGE_EVENT",
+            "PROSPECT_REGISTERED"),
+        types);
+    final Event stage = history.events().get(4);
+    assertEquals("maria", stage.actorName());
+    assertEquals(5L, stage.actorId());
+    assertEquals("Documents requested", stage.reason());
+    assertEquals("IN_PROGRESS", stage.status());
+    final Event component = history.events().get(3);
+    assertEquals("IDENTITY", component.subject());
+    assertEquals("PARAMETRIC_SCORE", component.stage());
+    final Event decision = history.events().get(2);
+    assertEquals("HUMAN_REVIEW", decision.subject());
+    assertEquals("Laura Credit", decision.actorName());
+    assertEquals(1, history.humanDecisions().size());
+    assertEquals("Laura Credit", history.humanDecisions().getFirst().responsibleUser());
+  }
+
+  @Test
+  void historyIsOfficeScopedAndFailsClosedOnCrmProblems() {
+    stubPipeline();
+    when(reader.findByApplicationId(CreditOriginationCrmFixtures.TENANT, "SOL-A"))
+        .thenReturn(Optional.of(solA()));
+    when(reader.findByApplicationId(CreditOriginationCrmFixtures.TENANT, "SOL-B"))
+        .thenReturn(Optional.of(solB()));
+    when(reader.findByApplicationId(CreditOriginationCrmFixtures.TENANT, "SOL-STALE"))
+        .thenReturn(Optional.of(stale()));
+    when(reader.findByApplicationId(CreditOriginationCrmFixtures.TENANT, "SOL-OTHER"))
+        .thenReturn(Optional.of(other()));
+
+    final CreditOriginationHistoryData prospect = history().retrieveProspect("SOL-A");
+    assertNull(prospect.creditApplicationId());
+    assertEquals("SOL-A", prospect.applicationId());
+    assertEquals(
+        List.of("CRM_STAGE_ACTION", "CRM_STAGE_ENTERED"),
+        prospect.events().stream().map(Event::type).toList());
+    assertEquals("FILE_INTEGRATION", prospect.events().getFirst().stage());
+    assertEquals("Timeline action", prospect.events().getFirst().reason());
+
+    // A prospect written back with a loan returns that loan's history.
+    assertEquals(100L, history().retrieveProspect("SOL-B").creditApplicationId());
+
+    assertThrows(LoanNotFoundException.class, () -> history().retrieve(200L));
+    assertThrows(
+        CreditOriginationProspectNotFoundException.class,
+        () -> history().retrieveProspect("SOL-OTHER"));
+    assertThrows(
+        CreditOriginationProspectNotFoundException.class,
+        () -> history().retrieveProspect("SOL-NONE"));
+    assertThrows(
+        PlatformServiceUnavailableException.class, () -> history().retrieveProspect("SOL-STALE"));
+    assertThrows(
+        PlatformServiceUnavailableException.class,
+        () ->
+            new CreditOriginationHistoryReadPlatformServiceImpl(
+                    named, user(".1."), CreditOriginationCrmFixtures.service(null))
+                .retrieveProspect("SOL-A"));
+  }
+
+  private void stubPipeline() {
+    when(reader.findCreditPipeline(CreditOriginationCrmFixtures.TENANT))
+        .thenReturn(
+            List.of(
+                solA(),
+                solB(),
+                CreditOriginationCrmFixtures.prospect("SOL-C", PipelineStatus.BUREAU_CONSULTED)
+                    .linked(11L, null)
+                    .office(99L)
+                    .product(2L)
+                    .build(),
+                stale(),
+                other(),
+                CreditOriginationCrmFixtures.prospect("SOL-LOST", PipelineStatus.LOST).build()));
+  }
+
+  private static Snapshot solA() {
+    return CreditOriginationCrmFixtures.prospect("SOL-A", PipelineStatus.ACTION_REQUIRED)
+        .office(1L)
+        .lastAction(
+            CreditOriginationStageCode.FILE_INTEGRATION, Instant.parse("2026-01-08T09:00:00Z"))
+        .build();
+  }
+
+  private static Snapshot solB() {
+    return CreditOriginationCrmFixtures.prospect("SOL-B", PipelineStatus.HUMAN_REVIEW)
+        .linked(10L, 100L)
+        .lastAction(
+            CreditOriginationStageCode.CREDIT_ANALYSIS, Instant.parse("2026-01-19T09:00:00Z"))
+        .decisions(
+            List.of(
+                new HumanDecision(
+                    DecisionType.HUMAN_REVIEW,
+                    "APPROVED",
+                    "Laura Credit",
+                    Instant.parse("2026-01-19T08:00:00Z"))))
+        .build();
+  }
+
+  private static Snapshot stale() {
+    return CreditOriginationCrmFixtures.prospect("SOL-STALE", PipelineStatus.WON)
+        .linked(12L, 120L)
+        .observedAt(NOW.minusSeconds(300))
+        .build();
+  }
+
+  private static Snapshot other() {
+    return CreditOriginationCrmFixtures.prospect("SOL-OTHER", PipelineStatus.BUREAU_CONSULTED)
+        .office(2L)
+        .build();
+  }
+
+  private CreditCommercialPortfolioData portfolio(
+      final Consumer<CreditCommercialPortfolioRequest> setup) {
+    final CreditCommercialPortfolioRequest request = new CreditCommercialPortfolioRequest();
+    setup.accept(request);
+    return new CreditCommercialPortfolioReadPlatformServiceImpl(
+            named, user(".1."), CreditOriginationCrmFixtures.service(reader))
+        .retrieve(request);
+  }
+
+  private CreditOriginationHistoryReadPlatformServiceImpl history() {
+    return new CreditOriginationHistoryReadPlatformServiceImpl(
+        named, user(".1."), CreditOriginationCrmFixtures.service(reader));
+  }
+
+  private static PlatformSecurityContext user(final String hierarchy) {
+    return CreditOriginationTestSchema.userIn(hierarchy);
+  }
+
+  private static List<Long> loanIds(final CreditCommercialPortfolioData portfolio) {
+    return portfolio.applications().getPageItems().stream()
+        .map(item -> item.references().loanId())
+        .toList();
+  }
+
+  private static List<String> keys(final CreditCommercialPortfolioData portfolio) {
+    return portfolio.applications().getPageItems().stream()
+        .map(CreditCommercialPortfolioIntegrationTest::key)
+        .toList();
+  }
+
+  /** The application's own board key: the loan ID, else the CRM Application ID. */
+  private static String key(final Application application) {
+    return application.board().key();
+  }
+
+  private static Application application(
+      final CreditCommercialPortfolioData portfolio, final Long loanId) {
+    return portfolio.applications().getPageItems().stream()
+        .filter(item -> loanId.equals(item.references().loanId()))
+        .findFirst()
+        .orElseThrow();
+  }
+
+  private static Application application(
+      final CreditCommercialPortfolioData portfolio, final String applicationId) {
+    return portfolio.applications().getPageItems().stream()
+        .filter(item -> applicationId.equals(item.applicationId()))
+        .findFirst()
+        .orElseThrow();
+  }
+
+  private static void client(
+      final long id, final long officeId, final int status, final String name, final Long staff) {
+    jdbc.update(
+        "INSERT INTO m_client (id, office_id, status_enum, activation_date, display_name,"
+            + " staff_id) VALUES (?, ?, ?, CASE WHEN ? = 300 THEN DATE '2026-01-01' END, ?, ?)",
+        id,
+        officeId,
+        status,
+        status,
+        name,
+        staff);
+  }
+
+  private static void loan(
+      final long id,
+      final long clientId,
+      final long productId,
+      final int status,
+      final String approvedOn,
+      final String disbursedOn,
+      final Long officer) {
+    jdbc.update(
+        "INSERT INTO m_loan (id, client_id, product_id, loan_status_id, currency_code,"
+            + " approvedon_date, disbursedon_date, loan_officer_id, account_no)"
+            + " VALUES (?, ?, ?, ?, 'USD', CAST(? AS DATE), CAST(? AS DATE), ?, ?)",
+        id,
+        clientId,
+        productId,
+        status,
+        approvedOn,
+        disbursedOn,
+        officer,
+        String.format("%09d", id));
+  }
+
+  private static void prospect(
+      final long id, final long clientId, final String status, final String createdOn) {
+    jdbc.update(
+        "INSERT INTO m_prospect_registration VALUES (?, ?, ?, CAST(? AS TIMESTAMP),"
+            + " CAST(? AS TIMESTAMP))",
+        id,
+        clientId,
+        status,
+        createdOn,
+        createdOn);
+  }
+}

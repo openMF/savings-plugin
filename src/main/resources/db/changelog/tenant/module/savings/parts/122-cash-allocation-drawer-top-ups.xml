@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+ Copyright since 2026 Mifos Initiative
+
+ This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy
+ of the MPL was not distributed with this file, You can obtain one at http://mozilla.org/MPL/2.0/.
+-->
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.3.xsd">
+    <!--
+     WEB-1747: a drawer can receive more cash after its opening. Only the first allocation of the
+     day opens a drawer or the vault; opening_key holds the destination key for that opening and is
+     NULL for top-ups. The unique constraint moves to opening_key, so each drawer and the vault
+     still open once per office, business date and currency, while top-ups are not limited.
+     Every existing allocation was an opening.
+    -->
+    <changeSet author="fineract" id="ss-122-1">
+        <comment>Add cash allocation opening key</comment>
+        <addColumn tableName="m_cash_allocation">
+            <column name="opening_key" type="varchar(100)"/>
+        </addColumn>
+    </changeSet>
+
+    <changeSet author="fineract" id="ss-122-2">
+        <comment>Mark existing cash allocations as openings</comment>
+        <update tableName="m_cash_allocation">
+            <column name="opening_key" valueComputed="destination_key"/>
+        </update>
+    </changeSet>
+
+    <changeSet author="fineract" id="ss-122-3">
+        <comment>Allow drawer top-ups: one opening per destination and day</comment>
+        <!-- Add the new constraint before dropping the old one, so openings stay guarded throughout. -->
+        <addUniqueConstraint tableName="m_cash_allocation"
+                             columnNames="office_id,business_date,currency_code,opening_key"
+                             constraintName="uk_cash_allocation_opening"/>
+        <dropUniqueConstraint tableName="m_cash_allocation" constraintName="uk_cash_allocation_drawer_day"/>
+    </changeSet>
+</databaseChangeLog>

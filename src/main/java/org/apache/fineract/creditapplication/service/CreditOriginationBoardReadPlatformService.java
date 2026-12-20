@@ -11,4 +11,11 @@ import org.apache.fineract.creditapplication.data.CreditOriginationBoardData;
 public interface CreditOriginationBoardReadPlatformService {
 
   CreditOriginationBoardData retrieve(Long creditApplicationId);
+
+  /**
+   * The board of a Twenty CRM credit prospect by its Application ID. A prospect already written
+   * back with a Fineract loan returns that loan's board; one without a loan is built from the CRM
+   * projection alone and must be visible in the user's office hierarchy.
+   */
+  CreditOriginationBoardData retrieveProspect(String applicationId);
 }

@@ -15,6 +15,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.fineract.accounting.common.AccountingConstants.FinancialActivity;
@@ -27,6 +28,7 @@ import org.apache.fineract.baseteller.data.CashAllocationDenominationData;
 import org.apache.fineract.baseteller.data.CashAllocationPreviewData;
 import org.apache.fineract.baseteller.data.CashAllocationReceiptData;
 import org.apache.fineract.baseteller.data.CashAllocationRequest;
+import org.apache.fineract.baseteller.data.CashAllocationSignerData;
 import org.apache.fineract.baseteller.data.CashAllocationType;
 import org.apache.fineract.baseteller.data.CashManagementStatus;
 import org.apache.fineract.baseteller.validation.CashAllocationValidator;
@@ -65,6 +67,11 @@ public class CashAllocationPlatformServiceImpl
   private final CashAllocationValidator validator;
   private final PortfolioCommandSourceWritePlatformService commandService;
   private final FinancialActivityAccountRepositoryWrapper financialActivityAccounts;
+  private final CashAllocationDayStateReader dayState;
+  private final VaultLimitPlatformService vaultLimits;
+  private final VaultStandardFundPlatformService standardFunds;
+  private final VaultFundingSourcePlatformService fundingSources;
+  private final CashAllocationSignatureService signatures;
 
   @Override
   @Transactional(readOnly = true)
@@ -76,14 +83,43 @@ public class CashAllocationPlatformServiceImpl
     final List<CashAllocationCurrencyData> currencies = currencies(currencyCode);
     final String selectedCurrency =
         StringUtils.isBlank(currencyCode) ? null : currencyCode.trim().toUpperCase(Locale.ROOT);
+    final BigDecimal vaultBalance =
+        selectedCurrency == null ? ZERO : vaultBalance(office.id(), businessDate, selectedCurrency);
+    final List<String> catalogOrder = catalogOrder(currencies, selectedCurrency);
     return new CashAllocationContextData(
         businessDate,
         office.id(),
         office.name(),
         selectedCurrency,
-        selectedCurrency == null ? ZERO : vaultBalance(office.id(), businessDate, selectedCurrency),
+        vaultBalance,
         currencies,
-        activeCashiers(office.id(), businessDate, selectedCurrency));
+        activeCashiers(office.id(), businessDate, selectedCurrency, catalogOrder),
+        selectedCurrency == null
+            ? null
+            : dayState.vaultOpened(office.id(), businessDate, selectedCurrency),
+        selectedCurrency == null
+            ? null
+            : dayState.vaultHoldings(
+                office.id(), businessDate, selectedCurrency, vaultBalance, catalogOrder),
+        dayState.unassignedTellers(office.id(), businessDate),
+        selectedCurrency == null ? null : vaultLimits.limit(office.id(), selectedCurrency),
+        selectedCurrency == null
+            ? null
+            : standardFunds.fund(office.id(), selectedCurrency, catalogOrder),
+        fundingSources.active(),
+        signatures.required(),
+        signatures.custodians(office.id(), user));
+  }
+
+  /** Denomination identifiers of the selected currency's catalog, in display order. */
+  private static List<String> catalogOrder(
+      final List<CashAllocationCurrencyData> currencies, final String selectedCurrency) {
+    if (selectedCurrency == null) return List.of();
+    return currencies.stream()
+        .filter(currency -> selectedCurrency.equals(currency.code()))
+        .flatMap(currency -> currency.denominations().stream())
+        .map(CashAllocationDenominationData::identifier)
+        .toList();
   }
 
   @Override
@@ -92,7 +128,11 @@ public class CashAllocationPlatformServiceImpl
     final AppUser user = context.authenticatedUser();
     user.validateHasReadPermission(RESOURCE);
     final PreparedAllocation prepared = prepare(request, user, false, false);
-    return preview(prepared);
+    final CashAllocationSignatureService.Signature signature =
+        CashAllocationSignatureService.signed(request)
+            ? signatures.verify(request, user, false)
+            : null;
+    return preview(prepared, signatures.required(), signature == null ? null : signature.signer());
   }
 
   @Override
@@ -101,7 +141,7 @@ public class CashAllocationPlatformServiceImpl
     final AppUser user = context.authenticatedUser();
     user.validateHasCreatePermission(RESOURCE);
     validator.validate(request);
-    final String fingerprint = hash(GSON.toJson(request));
+    final String fingerprint = CashAllocationFingerprint.of(request);
     Existing existing = existing(request.idempotencyKey());
     if (existing != null) {
       validateFingerprint(existing, fingerprint);
@@ -120,6 +160,11 @@ public class CashAllocationPlatformServiceImpl
       return receipt(existing.id(), user);
     }
     ensureDrawerNotOpened(prepared);
+    // WEB-1747: dual control. A signature is verified when required, and recorded when given.
+    final CashAllocationSignatureService.Signature signature =
+        signatures.required() || CashAllocationSignatureService.signed(request)
+            ? signatures.verify(request, user)
+            : null;
     final String reference =
         "CA-"
             + request.businessDate()
@@ -129,7 +174,7 @@ public class CashAllocationPlatformServiceImpl
             + shortHash(request.idempotencyKey());
 
     try {
-      insertAllocation(prepared, user, fingerprint, reference);
+      insertAllocation(prepared, user, fingerprint, reference, signature);
     } catch (DuplicateKeyException duplicate) {
       final Existing concurrent = existing(request.idempotencyKey());
       if (concurrent != null) {
@@ -141,6 +186,7 @@ public class CashAllocationPlatformServiceImpl
           "The destination drawer or vault is already opened for this business date and currency.");
     }
     final Long id = allocationId(request.idempotencyKey());
+    if (signature != null) signatures.consume(signature, id);
     insertDenominations(id, prepared.denominations());
 
     Long sourceTransactionId = null;
@@ -222,7 +268,9 @@ public class CashAllocationPlatformServiceImpl
         authoritativeDenominations(request.denominations(), currency);
     final BigDecimal total = CashAllocationCalculator.total(denominations);
     validator.validateAuthoritativeTotal(request, total, currency.decimalPlaces());
-    validateAccountingConfiguration(request.operationType());
+    final VaultFundingSourcePlatformService.Snapshot fundingSource =
+        fundingSource(request.fundingSourceId());
+    validateAccountingConfiguration(request.operationType(), fundingSource);
 
     CashierSnapshot source = null;
     CashierSnapshot destination = null;
@@ -263,6 +311,19 @@ public class CashAllocationPlatformServiceImpl
     }
     final BigDecimal sourceAfter = sourceBefore == null ? null : sourceBefore.subtract(total);
     final BigDecimal destinationAfter = destinationBefore.add(total);
+    final boolean opening =
+        !destinationOpened(
+            office.id(), request.businessDate(), currency.code(), destinationKey(request));
+    final BigDecimal vaultLimit =
+        request.operationType() == CashAllocationType.SAFE_VAULT_OPENING
+            ? vaultLimits.limit(office.id(), currency.code())
+            : null;
+    // The vault is filled only by its opening; a repeated opening is rejected as such instead.
+    if (opening && vaultLimit != null && destinationAfter.compareTo(vaultLimit) > 0) {
+      throw invalid(
+          "vault.limit.exceeded",
+          "The vault opening exceeds the vault limit configured for this office and currency.");
+    }
     final PreparedAllocation prepared =
         new PreparedAllocation(
             request,
@@ -276,15 +337,23 @@ public class CashAllocationPlatformServiceImpl
             sourceBefore,
             sourceAfter,
             destinationBefore,
-            destinationAfter);
+            destinationAfter,
+            opening,
+            vaultLimit,
+            fundingSource);
     if (rejectOpenedDestination) ensureDrawerNotOpened(prepared);
     return prepared;
   }
 
-  private CashAllocationPreviewData preview(final PreparedAllocation value) {
+  private CashAllocationPreviewData preview(
+      final PreparedAllocation value,
+      final boolean signatureRequired,
+      final CashAllocationSignerData cosigner) {
     final String source =
         value.request().operationType() == CashAllocationType.SAFE_VAULT_OPENING
-            ? "Configured opening balance contra"
+            ? value.fundingSource() == null
+                ? "Configured opening balance contra"
+                : value.fundingSource().name()
             : value.request().operationType() == CashAllocationType.HEAD_CASHIER_ALLOCATION
                 ? "Safe/Vault - " + value.office().name()
                 : value.source().displayName();
@@ -306,7 +375,13 @@ public class CashAllocationPlatformServiceImpl
         ZERO,
         ZERO,
         value.total(),
-        value.denominations());
+        value.denominations(),
+        value.opening(),
+        value.vaultLimit(),
+        value.fundingSource() == null ? null : value.fundingSource().id(),
+        signatureRequired,
+        CashAllocationSignatureService.role(value.request().operationType()),
+        cosigner);
   }
 
   private OfficeSnapshot office(final Long id, final AppUser user, final boolean lock) {
@@ -397,7 +472,10 @@ public class CashAllocationPlatformServiceImpl
   }
 
   private List<CashAllocationCashierData> activeCashiers(
-      final Long officeId, final LocalDate date, final String currency) {
+      final Long officeId,
+      final LocalDate date,
+      final String currency,
+      final List<String> catalogOrder) {
     final List<CashierSnapshot> cashiers =
         namedJdbcTemplate.query(
             "SELECT c.id,t.id teller_id,t.name teller_name,c.staff_id,s.display_name FROM m_cashiers c"
@@ -415,17 +493,44 @@ public class CashAllocationPlatformServiceImpl
                     rs.getString("teller_name"),
                     rs.getLong("staff_id"),
                     rs.getString("display_name")));
+    if (currency == null) {
+      return cashiers.stream()
+          .map(
+              cashier ->
+                  new CashAllocationCashierData(
+                      cashier.id(),
+                      cashier.tellerId(),
+                      cashier.tellerName(),
+                      cashier.staffId(),
+                      cashier.cashierName(),
+                      false,
+                      ZERO,
+                      null,
+                      null,
+                      null))
+          .toList();
+    }
+    final Map<Long, BigDecimal> supplied = dayState.suppliedAmounts(officeId, date, currency);
+    final Set<Long> closed = dayState.closedCashiers(officeId, date, currency);
     return cashiers.stream()
         .map(
-            cashier ->
-                new CashAllocationCashierData(
-                    cashier.id(),
-                    cashier.tellerId(),
-                    cashier.tellerName(),
-                    cashier.staffId(),
-                    cashier.cashierName(),
-                    currency != null && isFundedHeadCashier(cashier.id(), officeId, date, currency),
-                    currency == null ? ZERO : cashierBalance(cashier.id(), date, currency)))
+            cashier -> {
+              final boolean headCashierSource =
+                  isFundedHeadCashier(cashier.id(), officeId, date, currency);
+              return new CashAllocationCashierData(
+                  cashier.id(),
+                  cashier.tellerId(),
+                  cashier.tellerName(),
+                  cashier.staffId(),
+                  cashier.cashierName(),
+                  headCashierSource,
+                  cashierBalance(cashier.id(), date, currency),
+                  CashAllocationDayStateReader.dayStatus(cashier.id(), supplied, closed),
+                  supplied.get(cashier.id()),
+                  headCashierSource
+                      ? dayState.cashierHoldings(cashier.id(), currency, date, catalogOrder)
+                      : null);
+            })
         .toList();
   }
 
@@ -522,33 +627,74 @@ public class CashAllocationPlatformServiceImpl
     }
   }
 
+  /**
+   * The vault opens once per office, business date and currency. Drawers are not limited: after
+   * their opening they can receive top-ups (WEB-1747).
+   */
   private void ensureDrawerNotOpened(final PreparedAllocation prepared) {
-    final String destinationKey = destinationKey(prepared.request());
-    final Integer count =
-        jdbcTemplate.queryForObject(
-            "SELECT COUNT(*) FROM m_cash_allocation WHERE office_id=? AND business_date=?"
-                + " AND LOWER(currency_code)=LOWER(?) AND destination_key=? AND status='COMPLETED'",
-            Integer.class,
-            prepared.office().id(),
-            prepared.date(),
-            prepared.currency(),
-            destinationKey);
-    if (count != null && count > 0) {
+    if (prepared.request().operationType() != CashAllocationType.SAFE_VAULT_OPENING) return;
+    if (!prepared.opening()) {
       throw invalid(
           "drawer.already.opened",
           "The destination drawer or vault is already opened for this business date and currency.");
     }
   }
 
-  private void validateAccountingConfiguration(final CashAllocationType type) {
-    financialActivityAccounts.findByFinancialActivityTypeWithNotFoundDetection(
-        FinancialActivity.CASH_AT_MAINVAULT.getValue());
-    if (type == CashAllocationType.SAFE_VAULT_OPENING) {
-      financialActivityAccounts.findByFinancialActivityTypeWithNotFoundDetection(
-          FinancialActivity.OPENING_BALANCES_TRANSFER_CONTRA.getValue());
-    } else {
+  /** True when a completed allocation already opened the destination for the date and currency. */
+  private boolean destinationOpened(
+      final Long officeId,
+      final LocalDate date,
+      final String currency,
+      final String destinationKey) {
+    final Integer count =
+        jdbcTemplate.queryForObject(
+            "SELECT COUNT(*) FROM m_cash_allocation WHERE office_id=? AND business_date=?"
+                + " AND LOWER(currency_code)=LOWER(?) AND destination_key=? AND status='COMPLETED'",
+            Integer.class,
+            officeId,
+            date,
+            currency,
+            destinationKey);
+    return count != null && count > 0;
+  }
+
+  /**
+   * The funding source a vault opening names, or null when it names none. The source must be active
+   * and its account still postable, and it cannot be the vault's own account (WEB-1747).
+   */
+  private VaultFundingSourcePlatformService.Snapshot fundingSource(final Long id) {
+    if (id == null) return null;
+    final VaultFundingSourcePlatformService.Snapshot source = fundingSources.forOpening(id);
+    if (source == null) {
+      throw invalid(
+          "funding.source.invalid", "fundingSourceId must identify an active funding source.");
+    }
+    if (!source.accountPostable()) {
+      throw invalid(
+          "funding.source.account.invalid",
+          "The funding source's GL account is disabled or does not allow manual journal entries.");
+    }
+    return source;
+  }
+
+  private void validateAccountingConfiguration(
+      final CashAllocationType type, final VaultFundingSourcePlatformService.Snapshot source) {
+    final Object vaultAccount =
+        financialActivityAccounts
+            .findByFinancialActivityTypeWithNotFoundDetection(
+                FinancialActivity.CASH_AT_MAINVAULT.getValue())
+            .getGlAccount()
+            .getId();
+    if (type != CashAllocationType.SAFE_VAULT_OPENING) {
       financialActivityAccounts.findByFinancialActivityTypeWithNotFoundDetection(
           FinancialActivity.CASH_AT_TELLER.getValue());
+    } else if (source == null) {
+      financialActivityAccounts.findByFinancialActivityTypeWithNotFoundDetection(
+          FinancialActivity.OPENING_BALANCES_TRANSFER_CONTRA.getValue());
+    } else if (source.glAccountId().equals(vaultAccount)) {
+      throw invalid(
+          "funding.source.account.invalid",
+          "The funding source's GL account is the vault account itself.");
     }
   }
 
@@ -556,14 +702,18 @@ public class CashAllocationPlatformServiceImpl
       final PreparedAllocation value,
       final AppUser user,
       final String fingerprint,
-      final String reference) {
+      final String reference,
+      final CashAllocationSignatureService.Signature signature) {
     final CashAllocationRequest request = value.request();
+    final CashAllocationPreviewData names = preview(value, false, null);
     jdbcTemplate.update(
         "INSERT INTO m_cash_allocation (idempotency_key,request_fingerprint,receipt_number,"
             + "operation_type,status,business_date,office_id,office_name,initiated_by,initiated_by_username,"
             + "source_cashier_id,source_name,destination_cashier_id,destination_name,destination_key,"
             + "currency_code,amount,source_balance_before,source_balance_after,destination_balance_before,"
-            + "destination_balance_after,note) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            + "destination_balance_after,note,opening_key,vault_limit,funding_source_id,"
+            + "funding_gl_account_id,cosigned_by,cosign_role,cosigned_on_utc)"
+            + " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         request.idempotencyKey(),
         fingerprint,
         reference,
@@ -575,9 +725,9 @@ public class CashAllocationPlatformServiceImpl
         user.getId(),
         user.getUsername(),
         value.source() == null ? null : value.source().id(),
-        preview(value).source(),
+        names.source(),
         value.destination() == null ? null : value.destination().id(),
-        preview(value).destination(),
+        names.destination(),
         destinationKey(request),
         value.currency(),
         value.total(),
@@ -585,7 +735,14 @@ public class CashAllocationPlatformServiceImpl
         value.sourceAfter(),
         value.destinationBefore(),
         value.destinationAfter(),
-        StringUtils.abbreviate(request.note(), 500));
+        StringUtils.abbreviate(request.note(), 500),
+        value.opening() ? destinationKey(request) : null,
+        value.vaultLimit(),
+        value.fundingSource() == null ? null : value.fundingSource().id(),
+        value.fundingSource() == null ? null : value.fundingSource().glAccountId(),
+        signature == null ? null : signature.signerId(),
+        signature == null ? null : signature.role(),
+        signature == null ? null : Timestamp.from(signature.signedOn()));
   }
 
   private void insertDenominations(
@@ -612,13 +769,16 @@ public class CashAllocationPlatformServiceImpl
                     FinancialActivity.CASH_AT_MAINVAULT.getValue())
                 .getGlAccount()
                 .getId();
+    // WEB-1747: an opening funded from a source credits the source's account.
     final Long contraAccount =
-        (Long)
-            financialActivityAccounts
-                .findByFinancialActivityTypeWithNotFoundDetection(
-                    FinancialActivity.OPENING_BALANCES_TRANSFER_CONTRA.getValue())
-                .getGlAccount()
-                .getId();
+        value.fundingSource() != null
+            ? value.fundingSource().glAccountId()
+            : (Long)
+                financialActivityAccounts
+                    .findByFinancialActivityTypeWithNotFoundDetection(
+                        FinancialActivity.OPENING_BALANCES_TRANSFER_CONTRA.getValue())
+                    .getGlAccount()
+                    .getId();
     final Map<String, Object> body = new HashMap<>();
     body.put("officeId", value.office().id());
     body.put("transactionDate", value.date().toString());
@@ -737,12 +897,46 @@ public class CashAllocationPlatformServiceImpl
                     rs.getString("note"),
                     offset(rs.getTimestamp("created_on_utc")),
                     offset(rs.getTimestamp("completed_on_utc")),
-                    receiptDenominations(rs.getLong("id"))));
+                    receiptDenominations(rs.getLong("id")),
+                    rs.getString("opening_key") != null,
+                    rs.getBigDecimal("vault_limit"),
+                    nullableLong(rs.getObject("funding_source_id")),
+                    nullableLong(rs.getObject("funding_gl_account_id")),
+                    receiptSignatures(
+                        CashAllocationType.valueOf(rs.getString("operation_type")),
+                        rs.getLong("initiated_by"),
+                        offset(rs.getTimestamp("created_on_utc")),
+                        nullableLong(rs.getObject("cosigned_by")),
+                        rs.getString("cosign_role"),
+                        offset(rs.getTimestamp("cosigned_on_utc")))));
     if (rows.isEmpty()) {
       throw new PlatformDataIntegrityException(
           "error.msg.base.teller.cash.allocation.not.found", "Cash allocation was not found.");
     }
     return rows.get(0);
+  }
+
+  /** The initiator, then the second signer when there was one (WEB-1747). */
+  private List<CashAllocationSignerData> receiptSignatures(
+      final CashAllocationType type,
+      final Long initiatedBy,
+      final OffsetDateTime initiatedOn,
+      final Long cosignedBy,
+      final String cosignRole,
+      final OffsetDateTime cosignedOn) {
+    final List<CashAllocationSignerData> result = new ArrayList<>();
+    result.add(
+        new CashAllocationSignerData(
+            CashAllocationSignatureService.initiatorRole(type),
+            initiatedBy,
+            signatures.displayName(initiatedBy),
+            initiatedOn));
+    if (cosignedBy != null) {
+      result.add(
+          new CashAllocationSignerData(
+              cosignRole, cosignedBy, signatures.displayName(cosignedBy), cosignedOn));
+    }
+    return result;
   }
 
   private List<CashAllocationDenominationData> receiptDenominations(final Long allocationId) {
@@ -847,5 +1041,8 @@ public class CashAllocationPlatformServiceImpl
       BigDecimal sourceBefore,
       BigDecimal sourceAfter,
       BigDecimal destinationBefore,
-      BigDecimal destinationAfter) {}
+      BigDecimal destinationAfter,
+      boolean opening,
+      BigDecimal vaultLimit,
+      VaultFundingSourcePlatformService.Snapshot fundingSource) {}
 }

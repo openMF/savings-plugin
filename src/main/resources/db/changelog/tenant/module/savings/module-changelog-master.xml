@@ -142,6 +142,13 @@
   <include file="parts/117-legal-figure-integration.xml" relativeToChangelogFile="true"/>
   <include file="parts/118-economic-classification-catalog.xml" relativeToChangelogFile="true"/>
   <include file="parts/119-client-economic-activity.xml" relativeToChangelogFile="true"/>
+  <include file="parts/120-credit-origination-parametric-score-v13.xml" relativeToChangelogFile="true"/>
+  <include file="parts/121-financial-panel-permission.xml" relativeToChangelogFile="true"/>
+  <include file="parts/122-cash-allocation-drawer-top-ups.xml" relativeToChangelogFile="true"/>
+  <include file="parts/123-cash-allocation-vault-limit.xml" relativeToChangelogFile="true"/>
+  <include file="parts/124-cash-allocation-standard-fund-and-funding-sources.xml" relativeToChangelogFile="true"/>
+  <include file="parts/125-cash-allocation-signatures.xml" relativeToChangelogFile="true"/>
+  <include file="parts/126-cash-allocation-signature-requests.xml" relativeToChangelogFile="true"/>
 
   <include file="parts/120-m_office_operational_profile.xml" relativeToChangelogFile="true"/>
   <include file="parts/121-office-mobile-stop.xml" relativeToChangelogFile="true"/>

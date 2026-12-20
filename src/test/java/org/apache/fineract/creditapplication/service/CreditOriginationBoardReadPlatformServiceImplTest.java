@@ -35,7 +35,9 @@ class CreditOriginationBoardReadPlatformServiceImplTest {
     final PlatformSecurityContext context = mock(PlatformSecurityContext.class);
     user = mock(AppUser.class);
     when(context.authenticatedUser()).thenReturn(user);
-    service = new CreditOriginationBoardReadPlatformServiceImpl(jdbcTemplate, context);
+    service =
+        new CreditOriginationBoardReadPlatformServiceImpl(
+            jdbcTemplate, context, CreditOriginationCrmFixtures.service(null));
   }
 
   @Test
@@ -53,5 +55,21 @@ class CreditOriginationBoardReadPlatformServiceImplTest {
     assertThrows(SecurityException.class, () -> service.retrieve(1L));
 
     verify(jdbcTemplate, never()).query(any(String.class), anyMap(), any(RowMapper.class));
+  }
+
+  @Test
+  void blankOrOverlongApplicationIdsAreRejectedBeforeReadingTheCrm() {
+    assertThrows(GeneralPlatformDomainRuleException.class, () -> service.retrieveProspect(null));
+    assertThrows(
+        GeneralPlatformDomainRuleException.class, () -> service.retrieveProspect("x".repeat(101)));
+
+    verify(jdbcTemplate, never()).query(any(String.class), anyMap(), any(RowMapper.class));
+  }
+
+  @Test
+  void prospectBoardsFailClosedWithoutTheCrmAdapter() {
+    assertThrows(
+        org.apache.fineract.infrastructure.core.exception.PlatformServiceUnavailableException.class,
+        () -> service.retrieveProspect("SOL-1"));
   }
 }
