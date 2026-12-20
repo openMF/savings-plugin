@@ -23,6 +23,7 @@ import org.apache.fineract.baseteller.service.CashExchangeInventory;
 import org.apache.fineract.infrastructure.core.serialization.FromJsonHelper;
 import org.apache.fineract.infrastructure.core.service.DateUtils;
 import org.apache.fineract.infrastructure.security.service.PlatformSecurityContext;
+import org.apache.fineract.office.service.OfficeOperationalGuard;
 import org.apache.fineract.organisation.teller.service.TellerWritePlatformService;
 import org.apache.fineract.useradministration.domain.AppUser;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -107,6 +108,10 @@ public class CashTransferPlatformService {
     }
     lockInventory();
     CashTransferData prepared = prepare(request, actor);
+    OfficeOperationalGuard.requireActive(jdbc, prepared.source().officeId());
+    if (!prepared.source().officeId().equals(prepared.destination().officeId())) {
+      OfficeOperationalGuard.requireActive(jdbc, prepared.destination().officeId());
+    }
     // Lock both cashiers in ascending order, matching the shared office-before-cashier protocol.
     jdbc.queryForObject(
         "SELECT id FROM m_office WHERE id=? FOR UPDATE", Long.class, prepared.source().officeId());

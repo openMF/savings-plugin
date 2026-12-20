@@ -136,7 +136,9 @@ class EndOfDayClosingPlatformServiceIntegrationTest {
             + " VALUES(1,1,101,?,1000,CURRENT_TIMESTAMP,'AAA')",
         date);
     jdbc.update(
-        "INSERT INTO m_cash_allocation(id,operation_type,status,business_date,office_id,currency_code,amount,destination_cashier_transaction_id,destination_cashier_id) VALUES(1,'OPERATIONAL_TELLER_ALLOCATION','COMPLETED',?,1,'AAA',1000,1,1)",
+        "INSERT INTO"
+            + " m_cash_allocation(id,operation_type,status,business_date,office_id,currency_code,amount,destination_cashier_transaction_id,destination_cashier_id)"
+            + " VALUES(1,'OPERATIONAL_TELLER_ALLOCATION','COMPLETED',?,1,'AAA',1000,1,1)",
         date);
     actor = mock(AppUser.class);
     when(actor.getId()).thenReturn(1L);
@@ -294,6 +296,34 @@ class EndOfDayClosingPlatformServiceIntegrationTest {
             .contains("test-only-secret"));
     assertThrows(RuntimeException.class, () -> complete(request(9, "complete")));
     assertThrows(RuntimeException.class, () -> complete(request(10, "other")));
+  }
+
+  @Test
+  void previewAndCompletionAttributeNativeReturnToThePriorSession() {
+    jdbc.update(
+        """
+        INSERT INTO m_cashier_transactions
+          (id,cashier_id,txn_type,txn_date,txn_amount,created_date,currency_code)
+        VALUES (2,1,101,?,1000,?,'AAA'), (3,1,102,?,1000,CURRENT_TIMESTAMP,'AAA')
+        """,
+        date.minusDays(1),
+        date.minusDays(1).atStartOfDay(),
+        date);
+    var declaration = request(10, "prior-day-return");
+    var preview = service.preview(declaration).balancesByCurrency().getFirst();
+    assertEquals("BALANCED", preview.reconciliationStatus());
+    assertEquals(0, preview.expectedCash().compareTo(new BigDecimal("1000")));
+
+    var completed = complete(declaration).balancesByCurrency().getFirst();
+    assertEquals("BALANCED", completed.reconciliationStatus());
+    assertEquals(0, completed.settledCash().compareTo(new BigDecimal("1000")));
+    assertEquals(
+        0,
+        jdbc.queryForObject(
+                "SELECT previous_settlements FROM m_cashier_reconciliation WHERE"
+                    + " currency_code='AAA'",
+                BigDecimal.class)
+            .signum());
   }
 
   @Test

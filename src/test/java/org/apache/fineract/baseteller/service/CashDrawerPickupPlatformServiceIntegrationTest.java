@@ -61,11 +61,18 @@ class CashDrawerPickupPlatformServiceIntegrationTest {
     jdbc = new JdbcTemplate(ds);
     jdbc.execute("DROP SCHEMA public CASCADE");
     jdbc.execute("CREATE SCHEMA public");
-    ThreadLocalContextUtil.setBusinessDates(new HashMap<>(Map.of(BusinessDateType.BUSINESS_DATE, date)));
-    jdbc.execute("CREATE TABLE m_office(id bigint PRIMARY KEY,name varchar(100),hierarchy varchar(100))");
-    jdbc.execute("CREATE TABLE m_staff(id bigint PRIMARY KEY,display_name varchar(100),is_active boolean NOT NULL DEFAULT true)");
-    jdbc.execute("CREATE TABLE m_tellers(id bigint PRIMARY KEY,office_id bigint,name varchar(100),state int,valid_from date,valid_to date)");
-    jdbc.execute("CREATE TABLE m_cashiers(id bigint PRIMARY KEY,teller_id bigint,staff_id bigint,start_date date,end_date date)");
+    ThreadLocalContextUtil.setBusinessDates(
+        new HashMap<>(Map.of(BusinessDateType.BUSINESS_DATE, date)));
+    jdbc.execute(
+        "CREATE TABLE m_office(id bigint PRIMARY KEY,name varchar(100),hierarchy varchar(100))");
+    jdbc.execute(
+        "CREATE TABLE m_office_operational_profile(office_id bigint PRIMARY KEY,status text NOT NULL)");
+    jdbc.execute(
+        "CREATE TABLE m_staff(id bigint PRIMARY KEY,display_name varchar(100),is_active boolean NOT NULL DEFAULT true)");
+    jdbc.execute(
+        "CREATE TABLE m_tellers(id bigint PRIMARY KEY,office_id bigint,name varchar(100),state int,valid_from date,valid_to date)");
+    jdbc.execute(
+        "CREATE TABLE m_cashiers(id bigint PRIMARY KEY,teller_id bigint,staff_id bigint,start_date date,end_date date)");
     jdbc.execute("CREATE TABLE m_appuser(id bigint PRIMARY KEY)");
     jdbc.execute("CREATE TABLE m_permission(id bigserial PRIMARY KEY,grouping varchar(100),code varchar(100) UNIQUE,entity_name varchar(100),action_name varchar(100),can_maker_checker boolean)");
     try (var connection = DriverManager.getConnection(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword())) {

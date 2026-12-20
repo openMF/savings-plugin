@@ -9,6 +9,8 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.matches;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
@@ -33,6 +35,7 @@ import org.apache.fineract.infrastructure.businessdate.domain.BusinessDateType;
 import org.apache.fineract.infrastructure.core.exception.GeneralPlatformDomainRuleException;
 import org.apache.fineract.infrastructure.core.service.ThreadLocalContextUtil;
 import org.apache.fineract.infrastructure.security.service.PlatformSecurityContext;
+import org.apache.fineract.office.api.OfficeDisabledException;
 import org.apache.fineract.organisation.monetary.data.CurrencyData;
 import org.apache.fineract.organisation.office.domain.Office;
 import org.apache.fineract.organisation.teller.data.CashierData;
@@ -103,14 +106,7 @@ class BaseTellerWritePlatformServiceImplTest {
   @ParameterizedTest
   @ValueSource(strings = {"CASH", "SUBJECT_TO_COLLECTION", "CLEARED"})
   void depositScreensBeforeCreatingAnyOperationOrPosting(String instrument) {
-    when(savings.retrieveOne(33L)).thenReturn(activeSavingsAccount());
-    var office = mock(Office.class);
-    when(office.getId()).thenReturn(10L);
-    when(user.getOffice()).thenReturn(office);
-    when(user.getStaffId()).thenReturn(99L);
-    when(tellers.getTellers(10L)).thenReturn(List.of(new TellerData().setId(8L).setOfficeId(10L)));
-    when(tellers.getCashiersForTeller(8L, DATE, DATE))
-        .thenReturn(List.of(new CashierData().setId(7L).setStaffId(99L)));
+    stubPostingCashier();
     boolean cash = "CASH".equals(instrument);
     when(paymentTypes.retrieveOne(2L))
         .thenReturn(PaymentTypeData.builder().isCashPayment(cash).build());
@@ -162,7 +158,48 @@ class BaseTellerWritePlatformServiceImplTest {
     assertSame(
         blocked,
         assertThrows(GeneralPlatformDomainRuleException.class, () -> service.deposit(request)));
-    verifyNoInteractions(jdbcTemplate, commands);
+    verify(jdbcTemplate, never()).update(anyString(), any(Object[].class));
+    verifyNoInteractions(commands);
+  }
+
+  @Test
+  void disabledOfficeRejectsSavingsDepositBeforeScreeningOrPosting() {
+    stubPostingCashier();
+    when(paymentTypes.retrieveOne(2L))
+        .thenReturn(PaymentTypeData.builder().isCashPayment(true).build());
+    when(jdbcTemplate.queryForList(
+            "SELECT office_id FROM m_office_operational_profile WHERE office_id=? AND"
+                + " status='DISABLED'",
+            Long.class,
+            10L))
+        .thenReturn(List.of(10L));
+    var amount = new BigDecimal("50.00");
+    var funding =
+        new BaseTellerDepositFundingData(
+            BaseTellerFundingType.CASH,
+            amount,
+            "MXN",
+            2L,
+            List.of(new BaseTellerDenominationData("fifty", amount, 1L)),
+            null);
+    var request =
+        new BaseTellerDepositRequest(
+            "mx743-disabled-deposit", 11L, 33L, "en", "yyyy-MM-dd", DATE.toString(), funding);
+
+    assertThrows(OfficeDisabledException.class, () -> service.deposit(request));
+    verify(jdbcTemplate, never()).update(anyString(), any(Object[].class));
+    verifyNoInteractions(aml, commands);
+  }
+
+  private void stubPostingCashier() {
+    when(savings.retrieveOne(33L)).thenReturn(activeSavingsAccount());
+    var office = mock(Office.class);
+    when(office.getId()).thenReturn(10L);
+    when(user.getOffice()).thenReturn(office);
+    when(user.getStaffId()).thenReturn(99L);
+    when(tellers.getTellers(10L)).thenReturn(List.of(new TellerData().setId(8L).setOfficeId(10L)));
+    when(tellers.getCashiersForTeller(8L, DATE, DATE))
+        .thenReturn(List.of(new CashierData().setId(7L).setStaffId(99L)));
   }
 
   private static SavingsAccountData activeSavingsAccount() {

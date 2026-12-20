@@ -67,13 +67,16 @@ class CashManagementPlatformServiceIntegrationTest {
             "m_cash_operation_transaction",
             "m_end_of_day_closing_check")) jdbc.execute("DROP TABLE " + table);
     jdbc.execute(
-        "CREATE TABLE m_permission(id bigserial PRIMARY KEY, grouping varchar(100),code varchar(100) UNIQUE,entity_name varchar(100),action_name varchar(100),can_maker_checker boolean)");
+        "CREATE TABLE m_permission(id bigserial PRIMARY KEY, grouping varchar(100),code"
+            + " varchar(100) UNIQUE,entity_name varchar(100),action_name"
+            + " varchar(100),can_maker_checker boolean)");
     migrate("059-create-cashier-reconciliation-schema.xml");
     migrate("068-create-end-of-day-closing-schema.xml");
     migrate("069-separate-closing-settlement.xml");
     jdbc.execute("ALTER TABLE m_base_teller_deposit ADD COLUMN office_id bigint");
     jdbc.execute(
-        "ALTER TABLE m_base_teller_deposit_check_detail ADD COLUMN check_bank varchar(100), ADD COLUMN check_number varchar(100), ADD COLUMN clearing_status varchar(30)");
+        "ALTER TABLE m_base_teller_deposit_check_detail ADD COLUMN check_bank varchar(100), ADD"
+            + " COLUMN check_number varchar(100), ADD COLUMN clearing_status varchar(30)");
     jdbc.update("INSERT INTO m_office VALUES(1,'Office','.1.'),(2,'Other','.2.')");
     jdbc.update("INSERT INTO m_staff VALUES(10,'Cashier'),(20,'Authorizer')");
     jdbc.update(
@@ -109,7 +112,9 @@ class CashManagementPlatformServiceIntegrationTest {
               var body =
                   com.google.gson.JsonParser.parseString(wrapper.getJson()).getAsJsonObject();
               jdbc.update(
-                  "INSERT INTO m_cashier_transactions(id,cashier_id,txn_type,txn_date,txn_amount,currency_code) VALUES(900,1,102,?,?,?)",
+                  "INSERT INTO"
+                      + " m_cashier_transactions(id,cashier_id,txn_type,txn_date,txn_amount,currency_code)"
+                      + " VALUES(900,1,102,?,?,?)",
                   date,
                   body.get("txnAmount").getAsBigDecimal(),
                   body.get("currencyCode").getAsString());
@@ -158,10 +163,14 @@ class CashManagementPlatformServiceIntegrationTest {
 
   private void open() {
     jdbc.update(
-        "INSERT INTO m_cashier_transactions(id,cashier_id,txn_type,txn_date,txn_amount,currency_code) VALUES(1,1,101,?,100,'AAA')",
+        "INSERT INTO"
+            + " m_cashier_transactions(id,cashier_id,txn_type,txn_date,txn_amount,currency_code)"
+            + " VALUES(1,1,101,?,100,'AAA')",
         date);
     jdbc.update(
-        "INSERT INTO m_cash_allocation(id,operation_type,status,business_date,office_id,currency_code,amount,destination_cashier_transaction_id,destination_cashier_id) VALUES(1,'OPERATIONAL_TELLER_ALLOCATION','COMPLETED',?,1,'AAA',100,1,1)",
+        "INSERT INTO"
+            + " m_cash_allocation(id,operation_type,status,business_date,office_id,currency_code,amount,destination_cashier_transaction_id,destination_cashier_id)"
+            + " VALUES(1,'OPERATIONAL_TELLER_ALLOCATION','COMPLETED',?,1,'AAA',100,1,1)",
         date);
   }
 
@@ -198,7 +207,9 @@ class CashManagementPlatformServiceIntegrationTest {
   @Test
   void unopenedZeroCashAndInflowsCannotAuthorizeClosing() {
     jdbc.update(
-        "INSERT INTO m_cashier_transactions(id,cashier_id,txn_type,txn_date,txn_amount,currency_code) VALUES(1,1,103,?,100,'AAA')",
+        "INSERT INTO"
+            + " m_cashier_transactions(id,cashier_id,txn_type,txn_date,txn_amount,currency_code)"
+            + " VALUES(1,1,103,?,100,'AAA')",
         date);
     assertEquals(
         CashierClosingStatus.NOT_OPENED, service.closingContext(1L, "AAA", date).registerStatus());
@@ -227,7 +238,9 @@ class CashManagementPlatformServiceIntegrationTest {
   void openedRegisterRemainsEligibleAtZeroBalance() {
     open();
     jdbc.update(
-        "INSERT INTO m_cashier_transactions(id,cashier_id,txn_type,txn_date,txn_amount,currency_code) VALUES(2,1,104,?,100,'AAA')",
+        "INSERT INTO"
+            + " m_cashier_transactions(id,cashier_id,txn_type,txn_date,txn_amount,currency_code)"
+            + " VALUES(2,1,104,?,100,'AAA')",
         date);
     assertEquals(0, service.closingContext(1L, "AAA", date).expectedAmount().signum());
     assertEquals(CashManagementStatus.COMPLETED, close("zero-balance", 0).status());
@@ -367,6 +380,22 @@ class CashManagementPlatformServiceIntegrationTest {
         new HashMap<>(Map.of(BusinessDateType.BUSINESS_DATE, date.plusDays(1))));
     assertEquals(receipt, close("historical", 100));
     verify(commands, times(1)).logCommandSource(any());
+  }
+
+  @Test
+  void overdueClosingCannotPostIntoAClosedAccountingPeriod() {
+    open();
+    jdbc.execute(
+        "CREATE TABLE acc_gl_closure (office_id bigint, closing_date date, is_deleted boolean)");
+    jdbc.update("INSERT INTO acc_gl_closure VALUES (1, ?, false)", date);
+    ThreadLocalContextUtil.setBusinessDates(
+        new HashMap<>(Map.of(BusinessDateType.BUSINESS_DATE, date.plusDays(1))));
+
+    var error =
+        assertThrows(
+            GeneralPlatformDomainRuleException.class, () -> close("accounting-closed", 100));
+    assertTrue(error.getMessage().contains("accounting period"));
+    noSideEffects();
   }
 
   private void concurrent(boolean sameKey) throws Exception {

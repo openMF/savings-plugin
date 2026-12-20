@@ -6,6 +6,8 @@
  */
 package org.apache.fineract.office.api;
 
+import com.google.gson.JsonArray;
+import com.google.gson.JsonParser;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.media.ArraySchema;
@@ -25,7 +27,10 @@ import jakarta.ws.rs.core.UriInfo;
 import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import lombok.RequiredArgsConstructor;
 import org.apache.fineract.infrastructure.core.api.ApiRequestParameterHelper;
 import org.apache.fineract.infrastructure.core.serialization.ApiRequestJsonSerializationSettings;
@@ -34,6 +39,9 @@ import org.apache.fineract.infrastructure.core.service.ExternalIdFactory;
 import org.apache.fineract.infrastructure.core.service.SearchParameters;
 import org.apache.fineract.infrastructure.security.service.PlatformSecurityContext;
 import org.apache.fineract.infrastructure.security.service.SqlValidator;
+import org.apache.fineract.office.service.OfficeOperationalService;
+import org.apache.fineract.office.service.OfficeOperationalService.OfficeType;
+import org.apache.fineract.office.service.OfficeOperationalService.Status;
 import org.apache.fineract.organisation.office.data.OfficeData;
 import org.apache.fineract.organisation.office.service.OfficeReadPlatformService;
 import org.springframework.stereotype.Component;
@@ -43,7 +51,9 @@ import org.springframework.stereotype.Component;
 @Tag(
     name = "Offices",
     description =
-        "Offices are used to model an MFIs structure. A hierarchical representation of offices is supported. There will always be at least one office (which represents the MFI or an MFIs head office). All subsequent offices added must have a parent office.")
+        "Offices are used to model an MFIs structure. A hierarchical representation of offices is"
+            + " supported. There will always be at least one office (which represents the MFI or an"
+            + " MFIs head office). All subsequent offices added must have a parent office.")
 @RequiredArgsConstructor
 public class SavingsOfficesApiResource {
 
@@ -61,6 +71,10 @@ public class SavingsOfficesApiResource {
               "parentName",
               "allowedParents"));
 
+  private static final Set<String> LIST_RESPONSE_DATA_PARAMETERS =
+      Stream.concat(RESPONSE_DATA_PARAMETERS.stream(), Stream.of("status", "officeType"))
+          .collect(Collectors.toUnmodifiableSet());
+
   private static final String RESOURCE_NAME_FOR_PERMISSIONS = "OFFICE";
 
   private final SavingsOfficeSwaggerMapper officeSwaggerMapper;
@@ -69,6 +83,7 @@ public class SavingsOfficesApiResource {
   private final DefaultToApiJsonSerializer<OfficeData> toApiJsonSerializer;
   private final ApiRequestParameterHelper apiRequestParameterHelper;
   private final SqlValidator sqlValidator;
+  private final OfficeOperationalService operationalService;
 
   @GET
   @Produces({MediaType.APPLICATION_JSON})
@@ -91,7 +106,7 @@ public class SavingsOfficesApiResource {
                       schema =
                           @Schema(
                               implementation =
-                                  SavingsOfficesApiResourceSwagger.GetOfficesResponse.class))))
+                                  SavingsOfficesApiResourceSwagger.OfficeListItem.class))))
   public String retrieveOffices(
       @Context final UriInfo uriInfo,
       @DefaultValue("false")
@@ -99,7 +114,9 @@ public class SavingsOfficesApiResource {
           @Parameter(description = "includeAllOffices")
           final boolean onlyManualEntries,
       @QueryParam("orderBy") @Parameter(description = "orderBy") final String orderBy,
-      @QueryParam("sortOrder") @Parameter(description = "sortOrder") final String sortOrder) {
+      @QueryParam("sortOrder") @Parameter(description = "sortOrder") final String sortOrder,
+      @QueryParam("status") final String status,
+      @QueryParam("officeType") final String officeType) {
     context.authenticatedUser().validateHasReadPermission(RESOURCE_NAME_FOR_PERMISSIONS);
     sqlValidator.validate(orderBy);
     sqlValidator.validate(sortOrder);
@@ -109,7 +126,51 @@ public class SavingsOfficesApiResource {
         readPlatformService.retrieveAllOffices(onlyManualEntries, searchParameters);
     final ApiRequestJsonSerializationSettings settings =
         apiRequestParameterHelper.process(uriInfo.getQueryParameters());
-    return toApiJsonSerializer.serialize(settings, offices, RESPONSE_DATA_PARAMETERS);
+    Status statusFilter = officeFilter(Status.class, status, "status");
+    OfficeType typeFilter = officeFilter(OfficeType.class, officeType, "officeType");
+    var profiles = operationalService.summaries(offices.stream().map(OfficeData::getId).toList());
+    var visible =
+        offices.stream()
+            .filter(
+                office -> {
+                  var summary =
+                      profiles.getOrDefault(
+                          office.getId(), OfficeOperationalService.DEFAULT_SUMMARY);
+                  return (statusFilter == null || statusFilter == summary.status())
+                      && (typeFilter == null || typeFilter == summary.officeType());
+                })
+            .toList();
+
+    JsonArray data =
+        JsonParser.parseString(
+                toApiJsonSerializer.serialize(settings, visible, LIST_RESPONSE_DATA_PARAMETERS))
+            .getAsJsonArray();
+    for (int i = 0; i < visible.size(); i++) {
+      var item = data.get(i).getAsJsonObject();
+      var summary =
+          profiles.getOrDefault(visible.get(i).getId(), OfficeOperationalService.DEFAULT_SUMMARY);
+      if (!settings.isPartialResponseRequired()
+          || settings.getParametersForPartialResponse().contains("status")) {
+        item.addProperty("status", summary.status().name());
+      }
+      if (!settings.isPartialResponseRequired()
+          || settings.getParametersForPartialResponse().contains("officeType")) {
+        item.addProperty("officeType", summary.officeType().name());
+      }
+    }
+    return data.toString();
+  }
+
+  private static <T extends Enum<T>> T officeFilter(Class<T> type, String value, String field) {
+    if (value == null || value.isBlank()) {
+      return null;
+    }
+    try {
+      return Enum.valueOf(type, value.trim().toUpperCase(Locale.ROOT));
+    } catch (IllegalArgumentException e) {
+      throw OfficeOperationalService.error(
+          400, "error.msg.office.invalid.filter", "Invalid " + field + " filter.");
+    }
   }
 
   @GET
@@ -118,7 +179,9 @@ public class SavingsOfficesApiResource {
   @Operation(
       summary = "Retrieve Office Details Template",
       description =
-          "This is a convenience resource. It can be useful when building maintenance user interface screens for client applications. The template data returned consists of any or all of:\n"
+          "This is a convenience resource. It can be useful when building maintenance user"
+              + " interface screens for client applications. The template data returned consists of"
+              + " any or all of:\n"
               + "\n"
               + "Field Defaults\n"
               + "Allowed description Lists\n"

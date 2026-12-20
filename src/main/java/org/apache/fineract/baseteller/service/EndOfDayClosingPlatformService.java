@@ -17,6 +17,7 @@ import org.apache.fineract.baseteller.data.EndOfDayClosingData.Currency;
 import org.apache.fineract.baseteller.data.EndOfDayClosingRequest.*;
 import org.apache.fineract.infrastructure.core.service.DateUtils;
 import org.apache.fineract.infrastructure.security.service.PlatformSecurityContext;
+import org.apache.fineract.office.service.OfficeOperationalGuard;
 import org.apache.fineract.organisation.teller.service.TellerManagementReadPlatformService;
 import org.apache.fineract.useradministration.domain.AppUser;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -112,6 +113,7 @@ public class EndOfDayClosingPlatformService {
         throw invalid("idempotency.conflict", "Idempotency key was used for another declaration.");
       return stored(previous.get(0).id(), user);
     }
+    OfficeOperationalGuard.requireActive(jdbc, cashier.officeId());
     if (Boolean.TRUE.equals(
         jdbc.queryForObject(
             "SELECT COUNT(*)>0 FROM m_cashier_reconciliation WHERE cashier_id=? AND"
@@ -169,10 +171,7 @@ public class EndOfDayClosingPlatformService {
           cashPosition.stream()
               .map(CashInventoryData::accumulatedOutflows)
               .reduce(BigDecimal.ZERO, BigDecimal::add);
-      BigDecimal cutoffs =
-          cashPosition.stream()
-              .map(CashInventoryData::cutOffs)
-              .reduce(BigDecimal.ZERO, BigDecimal::add);
+      BigDecimal cutoffs = opening.add(inflows).subtract(outflows).subtract(b.expectedCash());
       var position =
           new CashierClosingContextData(
               date,
@@ -192,21 +191,8 @@ public class EndOfDayClosingPlatformService {
               CashManagementStatus.OPEN,
               null,
               null);
-      // Use the same authoritative summary that native settlement validation uses.
-      // Physical count and discrepancy are audit metadata, never the settlement amount.
-      BigDecimal settledCash =
-          EndOfDayClosingCalculator.amount(
-              tellerService
-                  .retrieveCashierTransactionsWithSummary(
-                      cashier.cashierId(),
-                      false,
-                      null,
-                      null,
-                      b.currencyCode(),
-                      org.apache.fineract.infrastructure.core.service.SearchParameters.builder()
-                          .build())
-                  .getNetCash(),
-              b.decimalPlaces());
+      // Settle the same dated cash position the declaration reconciled.
+      BigDecimal settledCash = b.expectedCash();
       // WEB-1232 owns both reconciliation persistence and the single native settlement.
       CashierClosingReceiptData receipt =
           closing.postEndOfDayClosing(
@@ -311,25 +297,17 @@ public class EndOfDayClosingPlatformService {
     if (!declared.equals(new HashSet<>(currencies.stream().map(Currency::currencyCode).toList())))
       throw invalid(
           "currency.incomplete", "Declare every configured tenant currency exactly once.");
-    List<CashInventoryData> expected =
-        inventory.inventoryForUser("TELLER:" + cashier.cashierId(), null, null, false, user);
+    List<CashInventoryData> checkInventory =
+        inventory.inventoryForUser("TELLER:" + cashier.cashierId(), "CHECK", null, false, user);
     List<Check> checks = eligibleChecks(cashier);
     List<Balance> balances = new ArrayList<>();
     for (Currency currency : currencies) {
       BigDecimal cash =
-          expected.stream()
-              .filter(
-                  v ->
-                      v.currencyCode().equals(currency.currencyCode())
-                          && v.inventoryType() == CashInventoryType.CASH)
-              .map(CashInventoryData::balance)
-              .reduce(BigDecimal.ZERO, BigDecimal::add);
+          CashierCashLedger.balanceOn(
+              named, cashier.cashierId(), currency.currencyCode(), date, date);
       BigDecimal checkTotal =
-          expected.stream()
-              .filter(
-                  v ->
-                      v.currencyCode().equals(currency.currencyCode())
-                          && v.inventoryType() == CashInventoryType.CHECK)
+          checkInventory.stream()
+              .filter(v -> v.currencyCode().equals(currency.currencyCode()))
               .map(CashInventoryData::balance)
               .reduce(BigDecimal.ZERO, BigDecimal::add);
       List<Check> eligible =
@@ -453,11 +431,11 @@ public class EndOfDayClosingPlatformService {
     return named.query(
         "SELECT q.* FROM ("
             + CHECKS
-            + ") q LEFT JOIN m_cash_drawer_pickup_check pc ON pc.source_type=q.source_type AND pc.source_id=q.id"
-            + " WHERE COALESCE(pc.destination_cashier_id,q.cashier_id)=:cashier AND q.office_id=:office AND q.accepted_date<=:date"
-            + " AND NOT EXISTS (SELECT 1 FROM m_end_of_day_closing_check x WHERE"
-            + " x.source_type=q.source_type AND x.source_id=q.id) ORDER BY"
-            + " q.currency_code,q.source_type,q.id",
+            + ") q LEFT JOIN m_cash_drawer_pickup_check pc ON pc.source_type=q.source_type AND"
+            + " pc.source_id=q.id WHERE COALESCE(pc.destination_cashier_id,q.cashier_id)=:cashier"
+            + " AND q.office_id=:office AND q.accepted_date<=:date AND NOT EXISTS (SELECT 1 FROM"
+            + " m_end_of_day_closing_check x WHERE x.source_type=q.source_type AND"
+            + " x.source_id=q.id) ORDER BY q.currency_code,q.source_type,q.id",
         p,
         (rs, row) ->
             new Check(

@@ -8,22 +8,36 @@ final class CashManagementTestSchema {
     jdbc.execute("DROP SCHEMA public CASCADE");
     jdbc.execute("CREATE SCHEMA public");
     jdbc.execute(
-        "CREATE TABLE m_base_teller_withdrawal(id bigint PRIMARY KEY,cashier_id bigint,currency_code varchar(3),amount numeric(19,6),method varchar(10),status varchar(20),business_date date)");
+        "CREATE TABLE m_base_teller_withdrawal(id bigint PRIMARY KEY,cashier_id"
+            + " bigint,currency_code varchar(3),amount numeric(19,6),method varchar(10),status"
+            + " varchar(20),business_date date,completed_at timestamptz)");
     jdbc.execute(
-        "CREATE TABLE m_cash_drawer_pickup(id bigint PRIMARY KEY,business_date date,status varchar(20))");
+        "CREATE TABLE m_cash_drawer_pickup(id bigint PRIMARY KEY,business_date date,status"
+            + " varchar(20))");
     jdbc.execute(
-        "CREATE TABLE m_cash_teller_transfer_currency(id bigint PRIMARY KEY,transfer_id bigint,currency_code varchar(3),business_date date,status varchar(20),source_cashier_id bigint,destination_cashier_id bigint,cash_total numeric(19,6),source_cashier_transaction_id bigint,destination_cashier_transaction_id bigint)");
+        "CREATE TABLE m_cash_teller_transfer_currency(id bigint PRIMARY KEY,transfer_id"
+            + " bigint,currency_code varchar(3),business_date date,status"
+            + " varchar(20),source_cashier_id bigint,destination_cashier_id bigint,cash_total"
+            + " numeric(19,6),source_cashier_transaction_id"
+            + " bigint,destination_cashier_transaction_id bigint)");
     jdbc.execute(
-        "CREATE TABLE m_cash_teller_transfer_denomination(id bigint PRIMARY KEY,transfer_currency_id bigint,denomination_identifier varchar(100),denomination_type varchar(10),denomination_value numeric(19,6),quantity bigint,line_total numeric(19,6))");
+        "CREATE TABLE m_cash_teller_transfer_denomination(id bigint PRIMARY"
+            + " KEY,transfer_currency_id bigint,denomination_identifier"
+            + " varchar(100),denomination_type varchar(10),denomination_value"
+            + " numeric(19,6),quantity bigint,line_total numeric(19,6))");
     jdbc.execute(
-        "CREATE TABLE m_cash_drawer_pickup_currency(id bigint PRIMARY KEY,pickup_id bigint,currency_code varchar(3),source_cashier_transaction_id bigint,destination_cashier_transaction_id bigint)");
+        "CREATE TABLE m_cash_drawer_pickup_currency(id bigint PRIMARY KEY,pickup_id"
+            + " bigint,currency_code varchar(3),source_cashier_transaction_id"
+            + " bigint,destination_cashier_transaction_id bigint)");
     jdbc.execute(
-        "CREATE TABLE m_cash_drawer_pickup_check(id bigint PRIMARY KEY,pickup_currency_id bigint,source_type varchar(10),source_id bigint,source_cashier_id bigint,destination_cashier_id bigint,amount numeric(19,6))");
+        "CREATE TABLE m_cash_drawer_pickup_check(id bigint PRIMARY KEY,pickup_currency_id"
+            + " bigint,source_type varchar(10),source_id bigint,source_cashier_id"
+            + " bigint,destination_cashier_id bigint,amount numeric(19,6))");
     jdbc.execute("CREATE TABLE m_cash_drawer_pickup_cash(id bigint PRIMARY KEY)");
     jdbc.execute(
         "CREATE TABLE m_transaction_reversal(id bigint PRIMARY KEY,cashier_id bigint,business_date"
             + " date,currency_code varchar(3),cash_effect numeric(19,6),check_effect"
-            + " numeric(19,6),reversed_at timestamp)");
+            + " numeric(19,6),reversed_at timestamp,source_type text,source_id bigint)");
     jdbc.execute(
         "CREATE TABLE m_transaction_reversal_check(id bigint,source_type"
             + " varchar(50),source_check_id bigint)");
@@ -34,6 +48,9 @@ final class CashManagementTestSchema {
     jdbc.update("INSERT INTO m_cash_exchange_mutex VALUES(1)");
     jdbc.execute(
         "CREATE TABLE m_office(id BIGINT PRIMARY KEY,name VARCHAR(100),hierarchy VARCHAR(100))");
+    jdbc.execute(
+        "CREATE TABLE m_office_operational_profile(office_id bigint PRIMARY KEY,status text NOT"
+            + " NULL)");
     jdbc.execute("CREATE TABLE m_staff(id BIGINT PRIMARY KEY,display_name VARCHAR(100))");
     jdbc.execute(
         "CREATE TABLE m_tellers(id BIGINT PRIMARY KEY,office_id BIGINT,name VARCHAR(100),"
@@ -65,18 +82,21 @@ final class CashManagementTestSchema {
             + " DATE,currency_code VARCHAR(3),cash_total NUMERIC(19,6),office_id BIGINT,status"
             + " VARCHAR(30),cashier_id BIGINT,completed_on_utc TIMESTAMP)");
     jdbc.execute(
-        "CREATE TABLE m_savings_account_transaction(id BIGINT PRIMARY KEY,transaction_date DATE)");
+        "CREATE TABLE m_savings_account_transaction(id BIGINT PRIMARY KEY,transaction_date DATE,"
+            + " is_reversed BOOLEAN NOT NULL DEFAULT false)");
     jdbc.execute(
         "CREATE TABLE m_base_teller_deposit(id BIGINT PRIMARY KEY,cashier_id BIGINT,"
             + "currency_code VARCHAR(3),funding_type VARCHAR(20),status VARCHAR(30),"
-            + "amount NUMERIC(19,6),created_on_utc TIMESTAMP,savings_transaction_id BIGINT)");
+            + "amount NUMERIC(19,6),created_on_utc TIMESTAMP,savings_transaction_id BIGINT,"
+            + "completed_on_utc TIMESTAMP)");
     jdbc.execute(
         "CREATE TABLE m_base_teller_deposit_session(id BIGINT PRIMARY KEY,cashier_id BIGINT,"
             + "business_date DATE,currency_code VARCHAR(3),status VARCHAR(30))");
     jdbc.execute(
         "CREATE TABLE m_base_teller_savings_opening(id BIGINT PRIMARY KEY,cashier_id"
             + " BIGINT,currency_code VARCHAR(3),funding_type VARCHAR(20),status VARCHAR(30),amount"
-            + " NUMERIC(19,6),created_on_utc TIMESTAMP,initial_deposit_transaction_id BIGINT)");
+            + " NUMERIC(19,6),created_on_utc TIMESTAMP,initial_deposit_transaction_id BIGINT,"
+            + "completed_on_utc TIMESTAMP)");
     jdbc.execute(
         "CREATE TABLE m_base_teller_deposit_check_detail(id BIGINT PRIMARY KEY,deposit_id BIGINT,"
             + "amount NUMERIC(19,6))");

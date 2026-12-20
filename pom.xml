@@ -536,6 +536,31 @@
 
     <build>
       <plugins>
+        <plugin>
+          <groupId>io.swagger.core.v3</groupId>
+          <artifactId>swagger-maven-plugin-jakarta</artifactId>
+          <version>${swagger.version}</version>
+          <executions>
+            <execution>
+              <id>mx-743-openapi</id>
+              <phase>process-classes</phase>
+              <goals><goal>resolve</goal></goals>
+            </execution>
+          </executions>
+          <configuration>
+            <outputPath>${project.build.outputDirectory}/META-INF/savings</outputPath>
+            <outputFileName>mx-743-openapi</outputFileName>
+            <outputFormat>JSON</outputFormat>
+            <skipResolveAppPath>true</skipResolveAppPath>
+            <resourceClasses>
+              <resourceClass>org.apache.fineract.office.api.SavingsOfficesApiResource</resourceClass>
+              <resourceClass>org.apache.fineract.office.api.OfficeOperationalApiResource</resourceClass>
+              <resourceClass>org.apache.fineract.office.api.OfficeExtensionApiResource</resourceClass>
+              <resourceClass>org.apache.fineract.servicecatalog.ServiceCatalogApiResource</resourceClass>
+            </resourceClasses>
+          </configuration>
+        </plugin>
+
         <!-- Build BE-06's exact native runtime automatically, independently of the shared IT image. -->
         <plugin>
           <groupId>org.apache.maven.plugins</groupId>

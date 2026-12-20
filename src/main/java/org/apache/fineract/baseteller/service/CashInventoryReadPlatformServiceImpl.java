@@ -335,7 +335,8 @@ public class CashInventoryReadPlatformServiceImpl implements CashInventoryReadPl
         });
     jdbcTemplate.query(
         "SELECT office_id,UPPER(currency_code)"
-            + " currency_code,SUM(COALESCE(settled_cash_total,cash_total)) amount FROM"
+            + " currency_code,SUM(LEAST(cash_total,COALESCE(settled_cash_total,cash_total))) amount"
+            + " FROM"
             + " m_cashier_reconciliation WHERE office_id IN (:officeIds) AND business_date=:date"
             + " AND status='COMPLETED'"
             + currencyClause(currency)

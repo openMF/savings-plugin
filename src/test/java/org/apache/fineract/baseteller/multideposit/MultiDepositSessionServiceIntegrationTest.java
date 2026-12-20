@@ -74,6 +74,7 @@ import org.apache.fineract.infrastructure.core.exception.AbstractPlatformDomainR
 import org.apache.fineract.infrastructure.core.exception.GeneralPlatformDomainRuleException;
 import org.apache.fineract.infrastructure.core.service.ThreadLocalContextUtil;
 import org.apache.fineract.infrastructure.security.service.PlatformSecurityContext;
+import org.apache.fineract.office.api.OfficeDisabledException;
 import org.apache.fineract.organisation.office.domain.Office;
 import org.apache.fineract.useradministration.domain.AppUser;
 import org.junit.jupiter.api.AfterEach;
@@ -269,6 +270,29 @@ class MultiDepositSessionServiceIntegrationTest {
         reads.active().stream().map(MultiDepositData.ActiveSession::id).toList());
     current.set(tellerB);
     assertTrue(reads.active().isEmpty());
+  }
+
+  @Test
+  void disabledOfficePreventsCashAndCheckPostingEvenWithAnExistingSession() {
+    final Session opened = open("open", "500", cash("MXN-500", 1));
+    jdbc.update("INSERT INTO m_office_operational_profile VALUES (?,'DISABLED')", OFFICE);
+
+    assertThrows(
+        OfficeDisabledException.class,
+        () -> deposit(opened.id(), "cash", SAVINGS, "500", opened.version()));
+    assertThrows(
+        OfficeDisabledException.class,
+        () -> checkDeposit(opened.id(), "check", opened.version(), check("1", "200", null)));
+    assertThrows(
+        OfficeDisabledException.class,
+        () -> tender(opened.id(), "cash-added", "500", opened.version(), cash("MXN-500", 1)));
+    assertEquals(opened.version(), reads.session(opened.id(), tellerA).version());
+    assertEquals(0, nativeCalls.get());
+    verify(checkDeposits, never()).deposit(any());
+    assertEquals(
+        0,
+        jdbc.queryForObject(
+            "SELECT COUNT(*) FROM m_base_teller_deposit_session_allocation", Integer.class));
   }
 
   @Test
@@ -567,7 +591,8 @@ class MultiDepositSessionServiceIntegrationTest {
     assertEquals(0, nativeCalls.get());
     // The drawer must be open: a reconciled drawer cannot take new cash.
     jdbc.update(
-        "INSERT INTO m_cashier_reconciliation(cashier_id,business_date,currency_code) VALUES (30,?,'MXN')",
+        "INSERT INTO m_cashier_reconciliation(cashier_id,business_date,currency_code) VALUES"
+            + " (30,?,'MXN')",
         DATE);
     assertCode(
         "cashier.assignment", () -> tender(opened.id(), "add-1", "100", 1, cash("MXN-100", 1)));
@@ -1028,8 +1053,9 @@ class MultiDepositSessionServiceIntegrationTest {
         transaction,
         amount);
     jdbc.update(
-        "INSERT INTO m_portfolio_command_source(idempotency_key,status,result_resource_id,"
-            + "result_ids_written,entity_name,action_name) VALUES (?,1,?,true,'SAVINGSACCOUNT','DEPOSIT')",
+        "INSERT INTO"
+            + " m_portfolio_command_source(idempotency_key,status,result_resource_id,result_ids_written,entity_name,action_name)"
+            + " VALUES (?,1,?,true,'SAVINGSACCOUNT','DEPOSIT')",
         key,
         transaction);
     return transaction;
@@ -1051,10 +1077,10 @@ class MultiDepositSessionServiceIntegrationTest {
               current.get().getId());
     }
     jdbc.update(
-        "INSERT INTO m_base_teller_deposit(idempotency_key,request_fingerprint,receipt_number,status,"
-            + "client_id,savings_account_id,savings_transaction_id,funding_type,amount,currency_code,"
-            + "payment_type_id,operator_id,office_id,teller_id,cashier_id) VALUES"
-            + " (?,'x',?,?,?,?,?,'CHECK',?,?,?,?,?,20,30)",
+        "INSERT INTO"
+            + " m_base_teller_deposit(idempotency_key,request_fingerprint,receipt_number,status,"
+            + "client_id,savings_account_id,savings_transaction_id,funding_type,amount,currency_code,payment_type_id,operator_id,office_id,teller_id,cashier_id)"
+            + " VALUES (?,'x',?,?,?,?,?,'CHECK',?,?,?,?,?,20,30)",
         request.idempotencyKey(),
         "BTD-" + request.idempotencyKey(),
         cleared ? "COMPLETED" : "PENDING_COLLECTION",
@@ -1071,8 +1097,9 @@ class MultiDepositSessionServiceIntegrationTest {
 
   private BaseTellerDepositReceiptData receipt(final String number) {
     return jdbc.queryForObject(
-        "SELECT receipt_number,status,savings_account_id,savings_transaction_id,funding_type,amount,"
-            + "currency_code FROM m_base_teller_deposit WHERE receipt_number=?",
+        "SELECT"
+            + " receipt_number,status,savings_account_id,savings_transaction_id,funding_type,amount,currency_code"
+            + " FROM m_base_teller_deposit WHERE receipt_number=?",
         (rs, i) ->
             new BaseTellerDepositReceiptData(
                 rs.getString(1),
@@ -1110,10 +1137,10 @@ class MultiDepositSessionServiceIntegrationTest {
     final String reference = session.reference() + "-D" + sequence;
     final Long deposit =
         jdbc.queryForObject(
-            "INSERT INTO m_base_teller_deposit(idempotency_key,request_fingerprint,receipt_number,status,"
-                + "client_id,savings_account_id,funding_type,amount,currency_code,payment_type_id,"
-                + "operator_id,office_id,teller_id,cashier_id) VALUES"
-                + " (?,'x',?,'IN_PROGRESS',?,?,'CASH',?,'MXN',?,100,?,20,30) RETURNING id",
+            "INSERT INTO"
+                + " m_base_teller_deposit(idempotency_key,request_fingerprint,receipt_number,status,"
+                + "client_id,savings_account_id,funding_type,amount,currency_code,payment_type_id,operator_id,office_id,teller_id,cashier_id)"
+                + " VALUES (?,'x',?,'IN_PROGRESS',?,?,'CASH',?,'MXN',?,100,?,20,30) RETURNING id",
             Long.class,
             reference,
             "BTD-" + reference,
@@ -1172,46 +1199,57 @@ class MultiDepositSessionServiceIntegrationTest {
     for (String ddl :
         List.of(
             "CREATE TABLE m_office(id BIGINT PRIMARY KEY,name VARCHAR(100),hierarchy VARCHAR(100))",
-            "CREATE TABLE m_staff(id BIGINT PRIMARY KEY,display_name VARCHAR(100),is_active BOOLEAN)",
+            "CREATE TABLE m_office_operational_profile(office_id BIGINT PRIMARY KEY,status TEXT NOT"
+                + " NULL)",
+            "CREATE TABLE m_staff(id BIGINT PRIMARY KEY,display_name VARCHAR(100),is_active"
+                + " BOOLEAN)",
             "CREATE TABLE m_appuser(id BIGINT PRIMARY KEY,username VARCHAR(100),staff_id BIGINT)",
-            "CREATE TABLE m_tellers(id BIGINT PRIMARY KEY,office_id BIGINT,name VARCHAR(100),state INT,"
-                + "valid_from DATE,valid_to DATE)",
-            "CREATE TABLE m_cashiers(id BIGINT PRIMARY KEY,teller_id BIGINT,staff_id BIGINT,start_date DATE,"
-                + "end_date DATE,full_day BOOLEAN,start_time VARCHAR(10),end_time VARCHAR(10))",
+            "CREATE TABLE m_tellers(id BIGINT PRIMARY KEY,office_id BIGINT,name VARCHAR(100),state"
+                + " INT,valid_from DATE,valid_to DATE)",
+            "CREATE TABLE m_cashiers(id BIGINT PRIMARY KEY,teller_id BIGINT,staff_id"
+                + " BIGINT,start_date DATE,end_date DATE,full_day BOOLEAN,start_time"
+                + " VARCHAR(10),end_time VARCHAR(10))",
             "CREATE TABLE m_cashier_reconciliation(id BIGSERIAL PRIMARY KEY,cashier_id BIGINT,"
                 + "business_date DATE,currency_code VARCHAR(3))",
-            "CREATE TABLE m_client(id BIGINT PRIMARY KEY,account_no VARCHAR(20),display_name VARCHAR(100),"
-                + "office_id BIGINT,status_enum INT,legal_form_enum INT)",
-            "CREATE TABLE m_savings_product(id BIGINT PRIMARY KEY,name VARCHAR(100),accounting_type INT)",
-            "CREATE TABLE m_savings_account(id BIGINT PRIMARY KEY,account_no VARCHAR(20),client_id BIGINT,"
-                + "product_id BIGINT,status_enum INT,sub_status_enum INT,deposit_type_enum INT,"
-                + "currency_code VARCHAR(3),currency_multiplesof INT,group_id BIGINT)",
-            "CREATE TABLE m_payment_type(id BIGINT PRIMARY KEY,value VARCHAR(100),is_cash_payment BOOLEAN)",
+            "CREATE TABLE m_client(id BIGINT PRIMARY KEY,account_no VARCHAR(20),display_name"
+                + " VARCHAR(100),office_id BIGINT,status_enum INT,legal_form_enum INT)",
+            "CREATE TABLE m_savings_product(id BIGINT PRIMARY KEY,name VARCHAR(100),accounting_type"
+                + " INT)",
+            "CREATE TABLE m_savings_account(id BIGINT PRIMARY KEY,account_no VARCHAR(20),client_id"
+                + " BIGINT,product_id BIGINT,status_enum INT,sub_status_enum INT,deposit_type_enum"
+                + " INT,currency_code VARCHAR(3),currency_multiplesof INT,group_id BIGINT)",
+            "CREATE TABLE m_payment_type(id BIGINT PRIMARY KEY,value VARCHAR(100),is_cash_payment"
+                + " BOOLEAN)",
             // Native types: payment_type_id is INT, which the evidence reader must tolerate.
             "CREATE TABLE m_payment_detail(id BIGSERIAL PRIMARY KEY,payment_type_id INT)",
-            "CREATE TABLE m_savings_account_transaction(id BIGSERIAL PRIMARY KEY,savings_account_id BIGINT,"
-                + "transaction_type_enum INT,amount NUMERIC(19,6),transaction_date DATE,"
-                + "is_reversed BOOLEAN NOT NULL DEFAULT false,payment_detail_id BIGINT,created_by BIGINT)",
+            "CREATE TABLE m_savings_account_transaction(id BIGSERIAL PRIMARY KEY,savings_account_id"
+                + " BIGINT,transaction_type_enum INT,amount NUMERIC(19,6),transaction_date"
+                + " DATE,is_reversed BOOLEAN NOT NULL DEFAULT false,payment_detail_id"
+                + " BIGINT,created_by BIGINT)",
             "CREATE TABLE m_account_transfer_transaction(id BIGSERIAL PRIMARY KEY,"
                 + "from_savings_transaction_id BIGINT,to_savings_transaction_id BIGINT)",
-            "CREATE TABLE acc_gl_journal_entry(id BIGSERIAL PRIMARY KEY,savings_transaction_id BIGINT,"
-                + "type_enum INT,amount NUMERIC(19,6),reversed BOOLEAN NOT NULL DEFAULT false)",
-            "CREATE TABLE m_portfolio_command_source(id BIGSERIAL PRIMARY KEY,idempotency_key VARCHAR(100)"
-                + " UNIQUE,status INT,result_resource_id BIGINT,result_ids_written BOOLEAN,"
-                + "entity_name VARCHAR(100),action_name VARCHAR(100))",
+            "CREATE TABLE acc_gl_journal_entry(id BIGSERIAL PRIMARY KEY,savings_transaction_id"
+                + " BIGINT,type_enum INT,amount NUMERIC(19,6),reversed BOOLEAN NOT NULL DEFAULT"
+                + " false)",
+            "CREATE TABLE m_portfolio_command_source(id BIGSERIAL PRIMARY KEY,idempotency_key"
+                + " VARCHAR(100) UNIQUE,status INT,result_resource_id BIGINT,result_ids_written"
+                + " BOOLEAN,entity_name VARCHAR(100),action_name VARCHAR(100))",
             "CREATE TABLE m_organisation_currency(code VARCHAR(3) PRIMARY KEY,decimal_places INT)",
-            "CREATE TABLE m_service_payment_denomination(id BIGSERIAL PRIMARY KEY,identifier VARCHAR(100),"
-                + "currency_code VARCHAR(3),value NUMERIC(19,6),denomination_type VARCHAR(10),active BOOLEAN)",
+            "CREATE TABLE m_service_payment_denomination(id BIGSERIAL PRIMARY KEY,identifier"
+                + " VARCHAR(100),currency_code VARCHAR(3),value NUMERIC(19,6),denomination_type"
+                + " VARCHAR(10),active BOOLEAN)",
             "CREATE TABLE m_cash_exchange_mutex(id BIGINT PRIMARY KEY)",
-            "CREATE TABLE m_base_teller_deposit(id BIGSERIAL PRIMARY KEY,idempotency_key VARCHAR(100) UNIQUE,"
-                + "request_fingerprint VARCHAR(64),receipt_number VARCHAR(100) UNIQUE,status VARCHAR(30),"
-                + "failure_message VARCHAR(1000),client_id BIGINT,savings_account_id BIGINT,"
-                + "savings_transaction_id BIGINT,funding_type VARCHAR(20),amount NUMERIC(19,6),"
-                + "currency_code VARCHAR(3),payment_type_id BIGINT,operator_id BIGINT,office_id BIGINT,"
-                + "teller_id BIGINT,cashier_id BIGINT,created_on_utc TIMESTAMP DEFAULT CURRENT_TIMESTAMP,"
-                + "completed_on_utc TIMESTAMP)",
-            "CREATE TABLE m_permission(id BIGSERIAL PRIMARY KEY,grouping VARCHAR(45),code VARCHAR(100)"
-                + " UNIQUE,entity_name VARCHAR(100),action_name VARCHAR(100),can_maker_checker BOOLEAN)",
+            "CREATE TABLE m_base_teller_deposit(id BIGSERIAL PRIMARY KEY,idempotency_key"
+                + " VARCHAR(100) UNIQUE,request_fingerprint VARCHAR(64),receipt_number VARCHAR(100)"
+                + " UNIQUE,status VARCHAR(30),failure_message VARCHAR(1000),client_id"
+                + " BIGINT,savings_account_id BIGINT,savings_transaction_id BIGINT,funding_type"
+                + " VARCHAR(20),amount NUMERIC(19,6),currency_code VARCHAR(3),payment_type_id"
+                + " BIGINT,operator_id BIGINT,office_id BIGINT,teller_id BIGINT,cashier_id"
+                + " BIGINT,created_on_utc TIMESTAMP DEFAULT CURRENT_TIMESTAMP,completed_on_utc"
+                + " TIMESTAMP)",
+            "CREATE TABLE m_permission(id BIGSERIAL PRIMARY KEY,grouping VARCHAR(45),code"
+                + " VARCHAR(100) UNIQUE,entity_name VARCHAR(100),action_name"
+                + " VARCHAR(100),can_maker_checker BOOLEAN)",
             "CREATE TABLE m_role(id BIGSERIAL PRIMARY KEY,name VARCHAR(100))",
             "CREATE TABLE m_role_permission(role_id BIGINT,permission_id BIGINT)",
             // Fineract creates the built-in role before any module changelog runs.
@@ -1241,13 +1279,17 @@ class MultiDepositSessionServiceIntegrationTest {
     for (String dml :
         List.of(
             "INSERT INTO m_office VALUES (1,'Head','.'),(2,'Branch','.2.'),(3,'Other','.3.')",
-            "INSERT INTO m_staff VALUES (10,'Teller A',true),(11,'Teller B',true),(12,'Foreign',true)",
-            "INSERT INTO m_appuser VALUES (100,'teller-a',10),(101,'teller-b',11),(102,'supervisor',NULL),"
+            "INSERT INTO m_staff VALUES (10,'Teller A',true),(11,'Teller"
+                + " B',true),(12,'Foreign',true)",
+            "INSERT INTO m_appuser VALUES"
+                + " (100,'teller-a',10),(101,'teller-b',11),(102,'supervisor',NULL),"
                 + "(103,'foreign',12),(104,'read-only',10)",
-            "INSERT INTO m_tellers VALUES (20,2,'Counter',300,NULL,NULL),(21,3,'Remote',300,NULL,NULL)",
+            "INSERT INTO m_tellers VALUES"
+                + " (20,2,'Counter',300,NULL,NULL),(21,3,'Remote',300,NULL,NULL)",
             "INSERT INTO m_cashiers VALUES (30,20,10,NULL,NULL,true,NULL,NULL),"
                 + "(31,20,11,NULL,NULL,true,NULL,NULL),(32,21,12,NULL,NULL,true,NULL,NULL)",
-            "INSERT INTO m_client VALUES (40,'000040','Owner',2,300,1),(41,'000041','Other',2,300,1),"
+            "INSERT INTO m_client VALUES"
+                + " (40,'000040','Owner',2,300,1),(41,'000041','Other',2,300,1),"
                 + "(42,'000042','Elsewhere',3,300,2)",
             "INSERT INTO m_savings_product VALUES (50,'Savings',2),(51,'Term',2)",
             "INSERT INTO m_savings_account VALUES (60,'SA60',40,50,300,NULL,100,'MXN',NULL,NULL),"
@@ -1257,8 +1299,10 @@ class MultiDepositSessionServiceIntegrationTest {
                 + "(64,'SA64',40,50,300,500,100,'MXN',NULL,NULL)",
             "INSERT INTO m_payment_type VALUES (70,'Cash',true),(71,'Check',false)",
             "INSERT INTO m_organisation_currency VALUES ('MXN',2),('USD',2)",
-            "INSERT INTO m_service_payment_denomination(identifier,currency_code,value,denomination_type,"
-                + "active) VALUES ('MXN-500','MXN',500,'BANKNOTE',true),('MXN-200','MXN',200,'BANKNOTE',true),"
+            "INSERT INTO"
+                + " m_service_payment_denomination(identifier,currency_code,value,denomination_type,active)"
+                + " VALUES"
+                + " ('MXN-500','MXN',500,'BANKNOTE',true),('MXN-200','MXN',200,'BANKNOTE',true),"
                 + "('MXN-100','MXN',100,'BANKNOTE',true),('MXN-50','MXN',50,'BANKNOTE',true),"
                 + "('MXN-10','MXN',10,'COIN',true)",
             "INSERT INTO m_cash_exchange_mutex VALUES (1)")) {

@@ -25,6 +25,7 @@ import org.apache.fineract.office.data.OfficeWorkingHoursData;
 import org.apache.fineract.office.data.OfficeWorkingHoursDayData;
 import org.apache.fineract.office.service.OfficeExtensionReadPlatformService;
 import org.apache.fineract.office.service.OfficeExtensionWritePlatformService;
+import org.apache.fineract.office.service.OfficeOperationalService;
 import org.apache.fineract.useradministration.domain.AppUser;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -38,6 +39,7 @@ class OfficeExtensionApiResourceTest {
   @Mock private PlatformSecurityContext context;
   @Mock private OfficeExtensionReadPlatformService readService;
   @Mock private OfficeExtensionWritePlatformService writeService;
+  @Mock private OfficeOperationalService operationalService;
   @Mock private DefaultToApiJsonSerializer<OfficeServiceData> serviceSerializer;
   @Mock private DefaultToApiJsonSerializer<OfficeGeolocationData> geolocationSerializer;
   @Mock private DefaultToApiJsonSerializer<OfficeWorkingHoursData> workingHoursSerializer;
@@ -54,6 +56,7 @@ class OfficeExtensionApiResourceTest {
             context,
             readService,
             writeService,
+            operationalService,
             serviceSerializer,
             geolocationSerializer,
             workingHoursSerializer);
@@ -83,7 +86,6 @@ class OfficeExtensionApiResourceTest {
 
   @Test
   void createOfficeService_delegatesToWriteService() {
-    mockAuthenticatedUser();
     CommandProcessingResult cpr =
         new CommandProcessingResultBuilder().withEntityId(SERVICE_ID).build();
     String jsonBody = "{\"serviceName\":\"Loans\",\"workingHours\":\"Mon-Fri\"}";
@@ -98,7 +100,6 @@ class OfficeExtensionApiResourceTest {
 
   @Test
   void updateOfficeService_passesOfficeIdToWriteService() {
-    mockAuthenticatedUser();
     CommandProcessingResult cpr =
         new CommandProcessingResultBuilder().withEntityId(SERVICE_ID).build();
     String jsonBody = "{\"serviceName\":\"Updated\"}";
@@ -113,7 +114,6 @@ class OfficeExtensionApiResourceTest {
 
   @Test
   void deleteOfficeService_passesOfficeIdToWriteService() {
-    mockAuthenticatedUser();
     CommandProcessingResult cpr =
         new CommandProcessingResultBuilder().withEntityId(SERVICE_ID).build();
     when(writeService.deleteOfficeService(OFFICE_ID, SERVICE_ID)).thenReturn(cpr);

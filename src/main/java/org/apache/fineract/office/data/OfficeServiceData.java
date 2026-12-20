@@ -14,18 +14,27 @@ public final class OfficeServiceData {
   private final String serviceName;
   private final String serviceExternalId;
   private final String workingHours;
+  private final Long catalogServiceId;
+  private final boolean active;
+  private final Boolean catalogActive;
 
   private OfficeServiceData(
       final Long id,
       final Long officeId,
       final String serviceName,
       final String serviceExternalId,
-      final String workingHours) {
+      final String workingHours,
+      final Long catalogServiceId,
+      final boolean active,
+      final Boolean catalogActive) {
     this.id = id;
     this.officeId = officeId;
     this.serviceName = serviceName;
     this.serviceExternalId = serviceExternalId;
     this.workingHours = workingHours;
+    this.catalogServiceId = catalogServiceId;
+    this.active = active;
+    this.catalogActive = catalogActive;
   }
 
   /**
@@ -44,7 +53,43 @@ public final class OfficeServiceData {
       final String serviceName,
       final String serviceExternalId,
       final String workingHours) {
-    return new OfficeServiceData(id, officeId, serviceName, serviceExternalId, workingHours);
+    return instance(id, officeId, serviceName, serviceExternalId, workingHours, null, true, null);
+  }
+
+  /** Creates an office service with its optional catalog link and availability flags. */
+  public static OfficeServiceData instance(
+      Long id,
+      Long officeId,
+      String serviceName,
+      String serviceExternalId,
+      String workingHours,
+      Long catalogServiceId,
+      boolean active,
+      Boolean catalogActive) {
+    return new OfficeServiceData(
+        id,
+        officeId,
+        serviceName,
+        serviceExternalId,
+        workingHours,
+        catalogServiceId,
+        active,
+        catalogActive);
+  }
+
+  /** Returns the linked catalog service identifier, if assigned. */
+  public Long getCatalogServiceId() {
+    return catalogServiceId;
+  }
+
+  /** Returns whether this office assignment is active. */
+  public boolean isActive() {
+    return active;
+  }
+
+  /** Returns whether the linked catalog entry is active, or null for a standalone assignment. */
+  public Boolean getCatalogActive() {
+    return catalogActive;
   }
 
   /**

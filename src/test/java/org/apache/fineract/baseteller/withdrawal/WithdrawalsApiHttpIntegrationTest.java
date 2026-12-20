@@ -588,6 +588,84 @@ class WithdrawalsApiHttpIntegrationTest extends WithdrawalNativeTestSupport {
   }
 
   @Test
+  void overdueClosingSettlesOnlyTheCashLeftAfterAWithdrawal() {
+    create(request(2, 2));
+    assertEquals(0, cash().compareTo(new BigDecimal("808")));
+    String configuration =
+        "/v1/configurations/"
+            + querySingleValueInDefaultTenant(
+                "SELECT id FROM c_configuration WHERE name='enable-business-date'");
+    boolean previouslyEnabled =
+        ok("mifos", "GET", configuration, null).jsonPath().getBoolean("enabled");
+    ok("mifos", "PUT", configuration, Map.of("enabled", true));
+    try {
+      setBusinessDate(LocalDate.parse(date).plusDays(1).toString());
+      String path = "/v2/base-teller/closings";
+      var position =
+          ok(
+                  "mifos",
+                  "GET",
+                  path + "/context?cashierId=" + source + "&currencyCode=USD&businessDate=" + date,
+                  null)
+              .jsonPath();
+      assertEquals(808.0, position.getDouble("expectedAmount"));
+      assertEquals(202.0, position.getDouble("cashOutflows"));
+      assertEquals(0.0, position.getDouble("previousSettlements"));
+
+      var closing =
+          ok(
+                  "mifos",
+                  "POST",
+                  path,
+                  Map.of(
+                      "cashierId",
+                      source,
+                      "currencyCode",
+                      "USD",
+                      "businessDate",
+                      date,
+                      "idempotencyKey",
+                      "overdue-withdrawal-" + source,
+                      "denominations",
+                      List.of(
+                          Map.of("denominationId", "USD-note", "value", 100, "quantity", 8),
+                          Map.of("denominationId", "USD-coin", "value", 1, "quantity", 8)),
+                      "checkIds",
+                      List.of()))
+              .jsonPath();
+      assertEquals("COMPLETED", closing.getString("status"));
+      assertEquals("BALANCED", closing.getString("differenceType"));
+      assertEquals(
+          "808",
+          querySingleValueInDefaultTenant(
+              "SELECT TRIM_SCALE(ct.txn_amount) FROM m_cashier_reconciliation r JOIN"
+                  + " m_cashier_transactions ct ON ct.id=r.cashier_transaction_id WHERE"
+                  + " ct.txn_date=r.business_date AND r.cashier_id="
+                  + source));
+      assertEquals(0, cash().signum());
+    } finally {
+      setBusinessDate(date);
+      ok("mifos", "PUT", configuration, Map.of("enabled", previouslyEnabled));
+    }
+  }
+
+  private static void setBusinessDate(String selectedDate) {
+    ok(
+        "mifos",
+        "POST",
+        "/v1/businessdate",
+        Map.of(
+            "type",
+            "BUSINESS_DATE",
+            "date",
+            selectedDate,
+            "dateFormat",
+            "yyyy-MM-dd",
+            "locale",
+            "en"));
+  }
+
+  @Test
   void finalSubmissionRevalidatesFundsAfterPreviewAndNativeHolds() {
     var r = request(8, 0);
     ok(username, "POST", ROOT + "/preview", r);

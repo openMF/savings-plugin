@@ -22,6 +22,7 @@ import org.apache.fineract.infrastructure.core.exception.PlatformApiDataValidati
 import org.apache.fineract.infrastructure.core.exception.PlatformInternalServerException;
 import org.apache.fineract.infrastructure.core.service.ThreadLocalContextUtil;
 import org.apache.fineract.infrastructure.security.service.PlatformSecurityContext;
+import org.apache.fineract.office.api.OfficeDisabledException;
 import org.apache.fineract.useradministration.domain.AppUser;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -141,6 +142,16 @@ class VaultDepositExecutionServiceTest {
     assertNotNull(snapshot);
     // The only permitted write is append-only attempt evidence.
     verify(jdbc).update(startsWith("INSERT INTO m_vault_deposit_attempt"), any(Object[].class));
+  }
+
+  @Test
+  void disabledOfficeRejectsVaultDepositBeforePersistingAttempt() {
+    when(jdbc.queryForList(contains("m_office_operational_profile"), eq(Long.class), eq(8L)))
+        .thenReturn(List.of(8L));
+    var failure = assertThrows(OfficeDisabledException.class, () -> service.execute(REQUEST));
+    assertEquals(403, new OfficeDisabledException.Mapper().toResponse(failure).getStatus());
+    verify(jdbc, never()).update(anyString(), any(Object[].class));
+    assertNull(snapshot);
   }
 
   @Test
