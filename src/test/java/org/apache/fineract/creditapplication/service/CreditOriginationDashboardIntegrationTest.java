@@ -110,7 +110,8 @@ class CreditOriginationDashboardIntegrationTest {
     prospect(40, 20, "PENDING", "2025-12-01 00:00:00", "2025-12-01 00:00:00");
     jdbc.update(
         "INSERT INTO m_client_kyc_verification VALUES"
-            + " (44, 14, 'Approved', 1768471200000, 1768471200000, 1768471200000)");
+            + " (44, 14, 'Approved', 1768471200000, TIMESTAMP '2026-01-15 10:00:00',"
+            + " TIMESTAMP '2026-01-15 10:00:00')");
     jdbc.update(
         "INSERT INTO m_credit_origination_stage_event (loan_id, client_id, stage_code,"
             + " new_status, occurred_on_utc, recorded_on_utc, source, event_key)"

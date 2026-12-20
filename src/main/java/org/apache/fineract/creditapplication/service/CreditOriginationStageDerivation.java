@@ -185,7 +185,11 @@ final class CreditOriginationStageDerivation {
             offsetDateTime(rs, "prospect_modified_on"));
   }
 
-  /** Reads kyc_id, kyc_status, kyc_decision_status, kyc_timestamp and kyc_modified_on. */
+  /**
+   * Reads kyc_id, kyc_status, kyc_decision_status, kyc_timestamp and kyc_modified_on. The provider
+   * kyc_timestamp is epoch milliseconds; kyc_modified_on is the verification's TIMESTAMP
+   * last_modified_on_utc column.
+   */
   static ComplianceRecord readCompliance(final ResultSet rs) throws SQLException {
     final Long id = nullableLong(rs, "kyc_id");
     return id == null
@@ -195,7 +199,7 @@ final class CreditOriginationStageDerivation {
             rs.getString("kyc_status"),
             rs.getString("kyc_decision_status"),
             epochMillis(rs, "kyc_timestamp"),
-            epochMillis(rs, "kyc_modified_on"));
+            offsetDateTime(rs, "kyc_modified_on"));
   }
 
   /** Reads {@link #EVENT_COLUMNS}; returns null for the empty side of an outer join. */
