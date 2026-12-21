@@ -30,7 +30,9 @@ import java.util.concurrent.Future;
 import org.apache.fineract.testing.support.SavingsTestUtils;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestInfo;
 
 /**
  * WEB-1566 against real Fineract commands, accounting and PostgreSQL. Financial state is created
@@ -45,6 +47,7 @@ class MultiDepositSessionsApiHttpIntegrationTest extends MultiDepositNativeTestS
   private static final String END_OF_DAY = "/v2/base-teller/end-of-day-closing";
   private static final String SECRET = "MultiDeposit-test-29!";
   private static final String MXN = "MXN";
+  private static final String LEGACY_OVERLAPPING_DRAWERS = "legacy-overlapping-drawers";
   private static final Map<String, Integer> CATALOG = new LinkedHashMap<>();
 
   static {
@@ -234,8 +237,8 @@ class MultiDepositSessionsApiHttpIntegrationTest extends MultiDepositNativeTestS
   }
 
   @BeforeEach
-  void drawers() {
-    drawers(true);
+  void drawers(TestInfo test) {
+    drawers(!test.getTags().contains(LEGACY_OVERLAPPING_DRAWERS));
   }
 
   private void drawers(boolean provision) {
@@ -285,10 +288,7 @@ class MultiDepositSessionsApiHttpIntegrationTest extends MultiDepositNativeTestS
     user(tellerB, staffB, List.of(tellerRole, clearingRole));
     user(reader, null, List.of(readerRole));
     if (provision) {
-      allocate("SAFE_VAULT_OPENING", 20, null, null);
-      allocate("HEAD_CASHIER_ALLOCATION", 20, null, head);
-      allocate("OPERATIONAL_TELLER_ALLOCATION", 5, head, cashierA);
-      allocate("OPERATIONAL_TELLER_ALLOCATION", 5, head, cashierB);
+      provisionDrawers();
     }
     client = person("Ledger", suffix + " Person");
     otherClient = person("Other", suffix);
@@ -370,6 +370,13 @@ class MultiDepositSessionsApiHttpIntegrationTest extends MultiDepositNativeTestS
     body.put("repeatPassword", SECRET);
     body.put("passwordNeverExpires", true);
     post("/v1/users", body);
+  }
+
+  private void provisionDrawers() {
+    allocate("SAFE_VAULT_OPENING", 20, null, null);
+    allocate("HEAD_CASHIER_ALLOCATION", 20, null, head);
+    allocate("OPERATIONAL_TELLER_ALLOCATION", 5, head, cashierA);
+    allocate("OPERATIONAL_TELLER_ALLOCATION", 5, head, cashierB);
   }
 
   private void allocate(final String type, final int each, final Long from, final Long to) {
@@ -647,15 +654,23 @@ class MultiDepositSessionsApiHttpIntegrationTest extends MultiDepositNativeTestS
   }
 
   @Test
+  @Tag(LEGACY_OVERLAPPING_DRAWERS)
   void endOfDayClosingSettlesTodaysDepositAndLeavesTheEarlierDrawerCashForItsOwnClosing() {
     String authorizer = "mds-head-" + suffix;
     user(
         authorizer,
         headStaff,
         List.of(role("MX743 dated closing", List.of("AUTHORIZE_BASE_TELLER_END_OF_DAY_CLOSING"))));
-    completeCashDeposit("first", "500", "MXN-500");
     String firstDay = date;
-    assertAmount("4800", netCash(cashierA));
+    String secondDay = LocalDate.parse(firstDay).plusDays(1).toString();
+    String priorContext =
+        CLOSINGS
+            + "/context?cashierId="
+            + cashierA
+            + "&currencyCode="
+            + MXN
+            + "&businessDate="
+            + firstDay;
 
     String configuration =
         "/v1/configurations/"
@@ -664,11 +679,22 @@ class MultiDepositSessionsApiHttpIntegrationTest extends MultiDepositNativeTestS
     boolean previouslyEnabled = ok("mifos", "GET", configuration, null).getBoolean("enabled");
     ok("mifos", "PUT", configuration, Map.of("enabled", true));
     try {
-      date = LocalDate.parse(firstDay).plusDays(1).toString();
+      // Recreate a legacy overlapping drawer while retaining real native postings for both dates.
+      date = secondDay;
       setBusinessDate(date);
       allocate("SAFE_VAULT_OPENING", 5, null, null);
       allocate("HEAD_CASHIER_ALLOCATION", 5, null, head);
       allocate("OPERATIONAL_TELLER_ALLOCATION", 5, head, cashierA);
+
+      date = firstDay;
+      setBusinessDate(date);
+      provisionDrawers();
+      completeCashDeposit("first", "500", "MXN-500");
+      assertAmount("4800", dec(ok("mifos", "GET", priorContext, null), "expectedAmount"));
+
+      date = secondDay;
+      setBusinessDate(date);
+      assertAmount("9100", netCash(cashierA));
       completeCashDeposit("second", "200", "MXN-200");
       assertAmount("9300", netCash(cashierA));
 
@@ -700,14 +726,6 @@ class MultiDepositSessionsApiHttpIntegrationTest extends MultiDepositNativeTestS
       assertAmount("4500", dec(completed, "balancesByCurrency[0].settledCash"));
       assertAmount("4800", netCash(cashierA));
 
-      String priorContext =
-          CLOSINGS
-              + "/context?cashierId="
-              + cashierA
-              + "&currencyCode="
-              + MXN
-              + "&businessDate="
-              + firstDay;
       var priorPosition = ok("mifos", "GET", priorContext, null);
       assertEquals("OPEN", priorPosition.getString("registerStatus"));
       assertAmount("4800", dec(priorPosition, "expectedAmount"));
@@ -1129,7 +1147,7 @@ class MultiDepositSessionsApiHttpIntegrationTest extends MultiDepositNativeTestS
     final long firstOfficeClient = client;
     final long firstOfficeAccount = account;
     // A teller of a sibling office can neither see the session nor serve its customer.
-    drawers();
+    drawers(true);
     refused("not.found", tellerA, "GET", ROOT + "/" + id, null);
     refused(
         "customer.not.found",

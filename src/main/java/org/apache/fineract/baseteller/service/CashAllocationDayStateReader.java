@@ -99,6 +99,38 @@ public class CashAllocationDayStateReader {
     return Map.copyOf(result);
   }
 
+  /** Earliest opened session lacking a completed closing, per drawer in the office and currency. */
+  public Map<Long, LocalDate> previousUnclosedBusinessDates(
+      final Long officeId, final LocalDate date, final String currency) {
+    final Map<Long, LocalDate> result = new HashMap<>();
+    jdbcTemplate.query(
+        """
+        SELECT a.destination_cashier_id, MIN(a.business_date) business_date
+        FROM m_cash_allocation a
+        JOIN m_cashiers c ON c.id=a.destination_cashier_id
+        JOIN m_tellers t ON t.id=c.teller_id AND t.office_id=a.office_id
+        JOIN m_cashier_transactions ct ON ct.id=a.destination_cashier_transaction_id
+          AND ct.cashier_id=c.id AND ct.txn_type=101 AND ct.txn_date=a.business_date
+          AND LOWER(ct.currency_code)=LOWER(a.currency_code)
+        WHERE a.office_id=? AND a.business_date<? AND LOWER(a.currency_code)=LOWER(?)
+          AND a.status='COMPLETED'
+          AND a.operation_type IN ('HEAD_CASHIER_ALLOCATION','OPERATIONAL_TELLER_ALLOCATION')
+          AND NOT EXISTS (
+            SELECT 1 FROM m_cashier_reconciliation r WHERE r.cashier_id=c.id
+              AND r.business_date=a.business_date AND LOWER(r.currency_code)=LOWER(a.currency_code)
+              AND r.status='COMPLETED'
+          )
+        GROUP BY a.destination_cashier_id
+        """,
+        rs -> {
+          result.put(rs.getLong(1), rs.getObject(2, LocalDate.class));
+        },
+        officeId,
+        date,
+        currency);
+    return Map.copyOf(result);
+  }
+
   /** IDs of the office's cashiers whose drawer is reconciled for the date and currency. */
   public Set<Long> closedCashiers(final Long officeId, final LocalDate date, final String currency) {
     return Set.copyOf(

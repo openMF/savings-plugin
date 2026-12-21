@@ -321,18 +321,68 @@ class CashAllocationsApiHttpIntegrationTest extends SavingsIntegrationTestBase {
   }
 
   @Test
+  void previousOpeningBlocksOnlyItsDrawerUntilTheDatedClosingCompletes() {
+    var admin = SavingsTestUtils.requestSpecWithAuth(getFineractPort(), "mifos", "password");
+    String firstDay = businessDate(admin);
+    String secondDay = LocalDate.parse(firstDay).plusDays(1).toString();
+    var drawer = createDrawer(admin, firstDay);
+    var other = createDrawer(admin, firstDay);
+    provisionDrawer(admin, drawer, firstDay);
+    withBusinessDateEnabled(
+        admin,
+        () -> {
+          setBusinessDate(admin, secondDay);
+          provisionDrawer(admin, other, secondDay);
+          given(admin)
+              .body(drawerAllocation("SAFE_VAULT_OPENING", drawer, secondDay))
+              .post(PATH)
+              .then()
+              .statusCode(200);
+          var opening = drawerAllocation("HEAD_CASHIER_ALLOCATION", drawer, secondDay);
+          for (String endpoint : List.of(PATH + "/preview", PATH)) {
+            given(admin)
+                .body(opening)
+                .post(endpoint)
+                .then()
+                .statusCode(403)
+                .body(
+                    "errors[0].userMessageGlobalisationCode",
+                    equalTo(
+                        "error.msg.base.teller.cash.allocation.drawer.previous.closing.required"));
+          }
+          given(admin)
+              .queryParam("officeId", drawer.officeId())
+              .queryParam("currencyCode", currency)
+              .get(PATH + "/context")
+              .then()
+              .statusCode(200)
+              .body("cashiers[0].previousUnclosedBusinessDate", equalTo(firstDay));
+          given(admin)
+              .body(closingRequest(drawer, firstDay, 10))
+              .post(CLOSINGS)
+              .then()
+              .statusCode(200)
+              .body("differenceType", equalTo("BALANCED"));
+          given(admin)
+              .body(opening)
+              .post(PATH)
+              .then()
+              .statusCode(200)
+              .body("opening", equalTo(true));
+        });
+  }
+
+  @Test
   void backdatedNativeReturnLeavesOnlyUnreturnedCashForOverdueClosing() {
     var admin = SavingsTestUtils.requestSpecWithAuth(getFineractPort(), "mifos", "password");
     String firstDay = businessDate(admin);
     String secondDay = LocalDate.parse(firstDay).plusDays(1).toString();
     String thirdDay = LocalDate.parse(secondDay).plusDays(1).toString();
     var drawer = createDrawer(admin, firstDay);
-    provisionDrawer(admin, drawer, firstDay);
     withBusinessDateEnabled(
         admin,
         () -> {
-          setBusinessDate(admin, secondDay);
-          provisionDrawer(admin, drawer, secondDay);
+          provisionLegacyOpenDrawers(admin, drawer, firstDay, secondDay);
           // This $15 return uses $10 from day one and $5 from day two.
           moveNativeCash(admin, drawer, firstDay, "settle", 15);
           setBusinessDate(admin, thirdDay);
@@ -364,12 +414,10 @@ class CashAllocationsApiHttpIntegrationTest extends SavingsIntegrationTestBase {
     String firstDay = businessDate(admin);
     String secondDay = LocalDate.parse(firstDay).plusDays(1).toString();
     var drawer = createDrawer(admin, firstDay);
-    provisionDrawer(admin, drawer, firstDay);
     withBusinessDateEnabled(
         admin,
         () -> {
-          setBusinessDate(admin, secondDay);
-          provisionDrawer(admin, drawer, secondDay);
+          provisionLegacyOpenDrawers(admin, drawer, firstDay, secondDay);
           moveNativeCash(admin, drawer, secondDay, "settle", 10);
 
           assertClosingPosition(admin, drawer, firstDay, 0, 10);
@@ -393,12 +441,10 @@ class CashAllocationsApiHttpIntegrationTest extends SavingsIntegrationTestBase {
     String firstDay = businessDate(admin);
     String secondDay = LocalDate.parse(firstDay).plusDays(1).toString();
     var drawer = createDrawer(admin, firstDay);
-    provisionDrawer(admin, drawer, firstDay);
     withBusinessDateEnabled(
         admin,
         () -> {
-          setBusinessDate(admin, secondDay);
-          provisionDrawer(admin, drawer, secondDay);
+          provisionLegacyOpenDrawers(admin, drawer, firstDay, secondDay);
           given(admin)
               .body(closingRequest(drawer, secondDay, 15))
               .post(CLOSINGS)
@@ -581,28 +627,49 @@ class CashAllocationsApiHttpIntegrationTest extends SavingsIntegrationTestBase {
 
   private static void provisionDrawer(RequestSpecification admin, Drawer drawer, String date) {
     for (String operation : List.of("SAFE_VAULT_OPENING", "HEAD_CASHIER_ALLOCATION")) {
-      var body =
-          new java.util.HashMap<String, Object>(
-              Map.of(
-                  "idempotencyKey",
-                  "mx743-" + UUID.randomUUID(),
-                  "operationType",
-                  operation,
-                  "officeId",
-                  drawer.officeId(),
-                  "businessDate",
-                  date,
-                  "currencyCode",
-                  currency,
-                  "amount",
-                  10,
-                  "denominations",
-                  List.of(Map.of("denominationId", denominationIdentifier, "quantity", 10))));
-      if (operation.equals("HEAD_CASHIER_ALLOCATION")) {
-        body.put("destinationCashierId", drawer.cashierId());
-      }
-      given(admin).body(body).post(PATH).then().log().ifValidationFails().statusCode(200);
+      given(admin)
+          .body(drawerAllocation(operation, drawer, date))
+          .post(PATH)
+          .then()
+          .log()
+          .ifValidationFails()
+          .statusCode(200);
     }
+  }
+
+  // Recreate previously permitted overlapping sessions, retaining native postings for both dates.
+  private static void provisionLegacyOpenDrawers(
+      RequestSpecification admin, Drawer drawer, String firstDay, String secondDay) {
+    setBusinessDate(admin, secondDay);
+    provisionDrawer(admin, drawer, secondDay);
+    setBusinessDate(admin, firstDay);
+    provisionDrawer(admin, drawer, firstDay);
+    setBusinessDate(admin, secondDay);
+  }
+
+  private static Map<String, Object> drawerAllocation(
+      String operation, Drawer drawer, String date) {
+    var body =
+        new java.util.HashMap<String, Object>(
+            Map.of(
+                "idempotencyKey",
+                "mx743-" + UUID.randomUUID(),
+                "operationType",
+                operation,
+                "officeId",
+                drawer.officeId(),
+                "businessDate",
+                date,
+                "currencyCode",
+                currency,
+                "amount",
+                10,
+                "denominations",
+                List.of(Map.of("denominationId", denominationIdentifier, "quantity", 10))));
+    if (operation.equals("HEAD_CASHIER_ALLOCATION")) {
+      body.put("destinationCashierId", drawer.cashierId());
+    }
+    return body;
   }
 
   private static String businessDate(RequestSpecification admin) {

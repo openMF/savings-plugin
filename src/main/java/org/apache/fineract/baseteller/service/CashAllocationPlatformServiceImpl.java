@@ -138,6 +138,8 @@ public class CashAllocationPlatformServiceImpl
   @Override
   @Transactional
   public CashAllocationReceiptData allocate(final CashAllocationRequest request) {
+    // After waiting for the custody lock, read the closing committed by its previous holder.
+    jdbcTemplate.execute("SET TRANSACTION ISOLATION LEVEL READ COMMITTED");
     final AppUser user = context.authenticatedUser();
     user.validateHasCreatePermission(RESOURCE);
     validator.validate(request);
@@ -151,14 +153,14 @@ public class CashAllocationPlatformServiceImpl
     // Use the same lock order as closing and EOD so opening cannot race reconciliation.
     jdbcTemplate.queryForObject(
         "SELECT id FROM m_cash_exchange_mutex WHERE id=1 FOR UPDATE", Long.class);
-    OfficeOperationalGuard.requireActive(
-        jdbcTemplate, office(request.officeId(), user, false).id());
-    final PreparedAllocation prepared = prepare(request, user, true, true);
     existing = existing(request.idempotencyKey());
     if (existing != null) {
       validateFingerprint(existing, fingerprint);
       return receipt(existing.id(), user);
     }
+    OfficeOperationalGuard.requireActive(
+        jdbcTemplate, office(request.officeId(), user, false).id());
+    final PreparedAllocation prepared = prepare(request, user, true, true);
     ensureDrawerNotOpened(prepared);
     // WEB-1747: dual control. A signature is verified when required, and recorded when given.
     final CashAllocationSignatureService.Signature signature =
@@ -292,6 +294,21 @@ public class CashAllocationPlatformServiceImpl
     if (destination != null)
       rejectClosed(destination.id(), request.businessDate(), currency.code());
 
+    final boolean opening =
+        !destinationOpened(
+            office.id(), request.businessDate(), currency.code(), destinationKey(request));
+    if (opening && destination != null) {
+      final LocalDate previous =
+          dayState
+              .previousUnclosedBusinessDates(office.id(), request.businessDate(), currency.code())
+              .get(destination.id());
+      if (previous != null) {
+        throw invalid(
+            "drawer.previous.closing.required",
+            "Close the drawer for business date " + previous + " before opening it again.");
+      }
+    }
+
     final BigDecimal vaultBefore =
         vaultBalance(office.id(), request.businessDate(), currency.code());
     final BigDecimal sourceBefore =
@@ -311,9 +328,6 @@ public class CashAllocationPlatformServiceImpl
     }
     final BigDecimal sourceAfter = sourceBefore == null ? null : sourceBefore.subtract(total);
     final BigDecimal destinationAfter = destinationBefore.add(total);
-    final boolean opening =
-        !destinationOpened(
-            office.id(), request.businessDate(), currency.code(), destinationKey(request));
     final BigDecimal vaultLimit =
         request.operationType() == CashAllocationType.SAFE_VAULT_OPENING
             ? vaultLimits.limit(office.id(), currency.code())
@@ -507,11 +521,14 @@ public class CashAllocationPlatformServiceImpl
                       ZERO,
                       null,
                       null,
+                      null,
                       null))
           .toList();
     }
     final Map<Long, BigDecimal> supplied = dayState.suppliedAmounts(officeId, date, currency);
     final Set<Long> closed = dayState.closedCashiers(officeId, date, currency);
+    final Map<Long, LocalDate> previous =
+        dayState.previousUnclosedBusinessDates(officeId, date, currency);
     return cashiers.stream()
         .map(
             cashier -> {
@@ -529,7 +546,10 @@ public class CashAllocationPlatformServiceImpl
                   supplied.get(cashier.id()),
                   headCashierSource
                       ? dayState.cashierHoldings(cashier.id(), currency, date, catalogOrder)
-                      : null);
+                      : null,
+                  supplied.containsKey(cashier.id()) || closed.contains(cashier.id())
+                      ? null
+                      : previous.get(cashier.id()));
             })
         .toList();
   }
