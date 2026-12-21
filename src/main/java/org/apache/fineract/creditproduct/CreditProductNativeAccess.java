@@ -15,7 +15,10 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
@@ -149,11 +152,41 @@ public class CreditProductNativeAccess {
                     + " WHERE id=? AND deposit_type_enum=100",
                 id,
                 "collateral.eligibleCollateralSavingsProductIds"));
+    List<NativeCharge> lateInterest = null;
+    if (policy.lateInterest() != null) {
+      lateInterest = new ArrayList<>();
+      var ids = policy.lateInterest().penaltyChargeIds();
+      for (int i = 0; i < ids.size(); i++)
+        lateInterest.add(
+            penaltyCharge(
+                ids.get(i), policy.currencyCode(), "lateInterest.penaltyChargeIds[" + i + "]"));
+      lateInterest = List.copyOf(lateInterest);
+    }
     return new NativeContext(
-        product, List.copyOf(charges), tax, List.copyOf(renewal), List.copyOf(savings));
+        product,
+        List.copyOf(charges),
+        tax,
+        List.copyOf(renewal),
+        List.copyOf(savings),
+        lateInterest);
   }
 
   public NativeCharge charge(long chargeId, String field) {
+    var charge = loanCharge(chargeId, field);
+    if (charge.penalty()) throw invalid(field, "A native non-penalty loan charge is required.");
+    return charge;
+  }
+
+  /** An active native penalty loan charge in the policy currency. */
+  NativeCharge penaltyCharge(long chargeId, String currencyCode, String field) {
+    var charge = loanCharge(chargeId, field);
+    if (!charge.penalty() || !charge.active() || !charge.currencyCode().equals(currencyCode))
+      throw invalid(
+          field, "An active native penalty loan charge in the policy currency is required.");
+    return charge;
+  }
+
+  private NativeCharge loanCharge(long chargeId, String field) {
     var rows =
         jdbc.query(
             "SELECT id,name,currency_code,amount,charge_applies_to_enum,charge_time_enum,"
@@ -177,7 +210,7 @@ public class CreditProductNativeAccess {
             chargeId);
     if (rows.isEmpty()) throw invalid(field, "Native charge was not found.");
     var charge = rows.getFirst();
-    if (charge.appliesTo() != CHARGE_APPLIES_TO_LOAN || charge.penalty())
+    if (charge.appliesTo() != CHARGE_APPLIES_TO_LOAN)
       throw invalid(field, "A native non-penalty loan charge is required.");
     return charge;
   }
@@ -208,6 +241,90 @@ public class CreditProductNativeAccess {
         names.getFirst(),
         new BigDecimal(totals.get("percentage").toString()).stripTrailingZeros(),
         ((Number) totals.get("components")).intValue());
+  }
+
+  /**
+   * {@link #taxGroup} for many dates with three queries instead of two per date. The rules are the
+   * same: a mapping applies when it starts before the date and has not ended, a component uses its
+   * current percentage when that starts before the date and otherwise the history row covering the
+   * date, and a group with any component lacking a rate has no active components. A missing group
+   * maps every date to null.
+   */
+  Map<LocalDate, NativeTaxGroup> taxGroups(long taxGroupId, Collection<LocalDate> dates) {
+    var names =
+        jdbc.queryForList("SELECT name FROM m_tax_group WHERE id=?", String.class, taxGroupId);
+    Map<LocalDate, NativeTaxGroup> result = new HashMap<>();
+    if (names.isEmpty()) {
+      for (var date : dates) result.put(date, null);
+      return result;
+    }
+    record Mapping(
+        long componentId, LocalDate from, LocalDate to, BigDecimal percentage, LocalDate start) {}
+    record History(
+        long componentId, long id, BigDecimal percentage, LocalDate from, LocalDate to) {}
+    var mappings =
+        jdbc.query(
+            "SELECT m.tax_component_id,m.start_date,m.end_date,c.percentage,c.start_date AS"
+                + " component_start FROM m_tax_group_mappings m JOIN m_tax_component c"
+                + " ON c.id=m.tax_component_id WHERE m.tax_group_id=?",
+            (rs, row) ->
+                new Mapping(
+                    rs.getLong("tax_component_id"),
+                    date(rs, "start_date"),
+                    date(rs, "end_date"),
+                    rs.getBigDecimal("percentage"),
+                    date(rs, "component_start")),
+            taxGroupId);
+    var history =
+        jdbc.query(
+            "SELECT h.tax_component_id,h.id,h.percentage,h.start_date,h.end_date"
+                + " FROM m_tax_component_history h WHERE h.tax_component_id IN"
+                + " (SELECT m.tax_component_id FROM m_tax_group_mappings m WHERE m.tax_group_id=?)",
+            (rs, row) ->
+                new History(
+                    rs.getLong("tax_component_id"),
+                    rs.getLong("id"),
+                    rs.getBigDecimal("percentage"),
+                    date(rs, "start_date"),
+                    date(rs, "end_date")),
+            taxGroupId);
+    for (var asOf : dates) {
+      BigDecimal percentage = BigDecimal.ZERO;
+      int all = 0;
+      int rated = 0;
+      for (var m : mappings) {
+        if ((m.from() != null && !m.from().isBefore(asOf))
+            || (m.to() != null && m.to().isBefore(asOf))) continue;
+        all++;
+        BigDecimal rate =
+            m.start() == null || m.start().isBefore(asOf)
+                ? m.percentage()
+                : history.stream()
+                    .filter(
+                        h ->
+                            h.componentId() == m.componentId()
+                                && h.from() != null
+                                && h.from().isBefore(asOf)
+                                && h.to() != null
+                                && !h.to().isBefore(asOf))
+                    .max(
+                        java.util.Comparator.comparing(History::from)
+                            .thenComparingLong(History::id))
+                    .map(History::percentage)
+                    .orElse(null);
+        if (rate == null) continue;
+        rated++;
+        percentage = percentage.add(rate);
+      }
+      result.put(
+          asOf,
+          new NativeTaxGroup(
+              taxGroupId,
+              names.getFirst(),
+              percentage.stripTrailingZeros(),
+              rated == all ? rated : 0));
+    }
+    return result;
   }
 
   private NativeProductReference reference(String sql, long id, String field) {

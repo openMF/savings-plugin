@@ -289,6 +289,13 @@ public final class CreditProductPolicyData {
   /** References a native tax group (m_tax_group) whose components carry the VAT rate. */
   public record VatPolicy(Long taxGroupId, Boolean applyToInterest, Boolean applyToFees) {}
 
+  /**
+   * Native penalty loan charges (m_charge, applies-to LOAN, is_penalty) the business approved as
+   * moratory (late) interest. No penalty is treated as late interest unless listed here; VAT on it
+   * is whatever native Fineract recorded for the charge's tax group.
+   */
+  public record LateInterestPolicy(List<Long> penaltyChargeIds) {}
+
   /** LTV and liquid (TCG) collateral rules; savings products scope eligible TCG accounts. */
   public record CollateralPolicy(
       BigDecimal maximumLoanToValuePercentage,
@@ -340,7 +347,51 @@ public final class CreditProductPolicyData {
       List<BonusPolicy> bonuses,
       AccountOverrides accountOverrides,
       TirConvention tirConvention,
-      List<CreditLineLimit> creditLineLimits) {
+      List<CreditLineLimit> creditLineLimits,
+      LateInterestPolicy lateInterest) {
+    public Policy(
+        String productCode,
+        String displayName,
+        List<CreditLine> applicability,
+        List<CustomerType> targetCustomerTypes,
+        String currencyCode,
+        List<AmortizationType> supportedAmortizationTypes,
+        AmortizationType defaultAmortizationType,
+        InterestRatePolicy interestRate,
+        TermPolicy term,
+        List<GracePolicy> gracePolicies,
+        DownPaymentPolicy downPayment,
+        RenewalPolicy renewal,
+        List<FeePolicy> fees,
+        VatPolicy vat,
+        CollateralPolicy collateral,
+        List<BonusPolicy> bonuses,
+        AccountOverrides accountOverrides,
+        TirConvention tirConvention,
+        List<CreditLineLimit> creditLineLimits) {
+      this(
+          productCode,
+          displayName,
+          applicability,
+          targetCustomerTypes,
+          currencyCode,
+          supportedAmortizationTypes,
+          defaultAmortizationType,
+          interestRate,
+          term,
+          gracePolicies,
+          downPayment,
+          renewal,
+          fees,
+          vat,
+          collateral,
+          bonuses,
+          accountOverrides,
+          tirConvention,
+          creditLineLimits,
+          null);
+    }
+
     public Policy(
         String productCode,
         String displayName,
@@ -499,7 +550,17 @@ public final class CreditProductPolicyData {
       List<NativeCharge> charges,
       NativeTaxGroup taxGroup,
       List<NativeProductReference> renewalLoanProducts,
-      List<NativeProductReference> collateralSavingsProducts) {}
+      List<NativeProductReference> collateralSavingsProducts,
+      List<NativeCharge> lateInterestCharges) {
+    public NativeContext(
+        NativeLoanProduct product,
+        List<NativeCharge> charges,
+        NativeTaxGroup taxGroup,
+        List<NativeProductReference> renewalLoanProducts,
+        List<NativeProductReference> collateralSavingsProducts) {
+      this(product, charges, taxGroup, renewalLoanProducts, collateralSavingsProducts, null);
+    }
+  }
 
   public record Blocker(String code, BlockerType type, String field, String detail) {}
 

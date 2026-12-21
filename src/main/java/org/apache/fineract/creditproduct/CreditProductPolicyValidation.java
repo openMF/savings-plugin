@@ -75,6 +75,7 @@ public class CreditProductPolicyValidation {
     renewal(p.renewal());
     fees(p);
     vat(p.vat());
+    lateInterest(p);
     collateral(p.collateral());
     bonuses(p.bonuses());
     if (p.creditLineLimits() != null) {
@@ -315,6 +316,19 @@ public class CreditProductPolicyValidation {
     boolean fees = flag(vat.applyToFees(), "vat.applyToFees");
     if (!interest && !fees)
       throw invalid("vat", "A VAT policy must apply to interest, fees or both.");
+  }
+
+  private static void lateInterest(Policy p) {
+    if (p.lateInterest() == null) return;
+    var ids = unique(p.lateInterest().penaltyChargeIds(), "lateInterest.penaltyChargeIds", 1);
+    if (ids.size() > MAXIMUM_FEES || ids.contains(null))
+      throw invalid(
+          "lateInterest.penaltyChargeIds", "At most 30 penalty charge IDs are supported.");
+    positiveIds(ids, "lateInterest.penaltyChargeIds");
+    for (long id : ids)
+      if (p.fees().stream().anyMatch(f -> f.chargeId() != null && f.chargeId() == id))
+        throw invalid(
+            "lateInterest.penaltyChargeIds", "A charge cannot be both a fee and late interest.");
   }
 
   private static void collateral(CollateralPolicy c) {

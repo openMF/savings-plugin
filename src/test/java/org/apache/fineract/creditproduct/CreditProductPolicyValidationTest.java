@@ -314,6 +314,33 @@ class CreditProductPolicyValidationTest {
   }
 
   @Test
+  void lateInterestIsAnOptionalExplicitListOfPenaltyCharges() {
+    assertNull(parse(Map.of()).policy().lateInterest(), "no penalty is late interest by default");
+    var policy =
+        parse(changes("lateInterest", Map.of("penaltyChargeIds", List.of(91, 92)))).policy();
+    assertEquals(List.of(91L, 92L), policy.lateInterest().penaltyChargeIds());
+    assertEquals(
+        "lateInterest.penaltyChargeIds",
+        rejected(changes("lateInterest", Map.of("penaltyChargeIds", List.of()))));
+    assertEquals(
+        "lateInterest.penaltyChargeIds",
+        rejected(changes("lateInterest", Map.of("penaltyChargeIds", List.of(91, 91)))));
+    assertEquals(
+        "lateInterest.penaltyChargeIds",
+        rejected(changes("lateInterest", Map.of("penaltyChargeIds", List.of(0)))));
+    var withNull = new java.util.ArrayList<Object>();
+    withNull.add(null);
+    assertEquals(
+        "policy.lateInterest.penaltyChargeIds[0]",
+        rejected(changes("lateInterest", Map.of("penaltyChargeIds", withNull))));
+    assertEquals(
+        "lateInterest.penaltyChargeIds",
+        rejected(
+            changes(
+                "lateInterest", Map.of("penaltyChargeIds", List.of(UNIT_IDS.commissionCharge())))));
+  }
+
+  @Test
   void collateralPercentagesAndReferencesAreBounded() {
     assertEquals(
         "collateral.maximumLoanToValuePercentage",
