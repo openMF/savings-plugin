@@ -1,6 +1,7 @@
 package org.apache.fineract.baseteller.data;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.util.List;
 
 /**
@@ -8,7 +9,8 @@ import java.util.List;
  *
  * <p>Day fields are null when the context has no selected currency. {@code suppliedAmount} is null
  * when the drawer received no allocation today. {@code holdings} is returned only for head-cashier
- * sources and is null when their denomination composition is unknown; null never means zero.
+ * sources and is null when their denomination composition is unknown; null never means zero. {@code
+ * previousUnclosedBusinessDate} is the oldest closing that blocks a new opening.
  */
 public record CashAllocationCashierData(
     Long cashierId,
@@ -20,4 +22,5 @@ public record CashAllocationCashierData(
     BigDecimal currentBalance,
     CashAllocationDayStatus dayStatus,
     BigDecimal suppliedAmount,
-    List<CashAllocationHoldingData> holdings) {}
+    List<CashAllocationHoldingData> holdings,
+    LocalDate previousUnclosedBusinessDate) {}
