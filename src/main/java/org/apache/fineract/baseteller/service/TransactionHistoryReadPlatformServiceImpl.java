@@ -16,11 +16,13 @@ import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.fineract.baseteller.cashtransfer.CashTransferPlatformService;
+import org.apache.fineract.baseteller.data.TransactionHistoryApplicableDenominationData;
 import org.apache.fineract.baseteller.data.TransactionHistoryCancellationData;
 import org.apache.fineract.baseteller.data.TransactionHistoryClientData;
 import org.apache.fineract.baseteller.data.TransactionHistoryContextData;
 import org.apache.fineract.baseteller.data.TransactionHistoryCurrencyData;
 import org.apache.fineract.baseteller.data.TransactionHistoryDenominationLineData;
+import org.apache.fineract.baseteller.data.TransactionHistoryDenominationStatus;
 import org.apache.fineract.baseteller.data.TransactionHistoryDenominationsData;
 import org.apache.fineract.baseteller.data.TransactionHistoryDetailData;
 import org.apache.fineract.baseteller.data.TransactionHistoryItemData;
@@ -148,7 +150,20 @@ public class TransactionHistoryReadPlatformServiceImpl
   @Override
   public TransactionHistoryDenominationsData denominations(final String historyId) {
     final HistoryKey key = historyKey(historyId);
-    detail(historyId);
+    final TransactionHistoryDetailData detail = detail(historyId);
+    final TransactionHistoryDenominationsData recorded = recordedDenominations(historyId, key);
+    final List<CashAmount> cash = cashAmounts(key);
+    final TransactionHistoryDenominationStatus status = denominationStatus(key, recorded, cash);
+    return recorded.with(
+        status,
+        status == TransactionHistoryDenominationStatus.NOT_APPLICABLE
+            ? List.of()
+            : applicableDenominations(cash, detail));
+  }
+
+  /** Every persisted line, including the denominations a teller counted as zero. */
+  private TransactionHistoryDenominationsData recordedDenominations(
+      final String historyId, final HistoryKey key) {
     if ("CASH_TRANSFER".equals(key.sourceType())) {
       List<TransactionHistoryDenominationLineData> lines = jdbcTemplate.query(
           "SELECT c.currency_code,d.denomination_identifier,d.denomination_value,d.quantity,d.line_total,d.denomination_type"
@@ -160,7 +175,6 @@ public class TransactionHistoryReadPlatformServiceImpl
       return new TransactionHistoryDenominationsData(historyId, true, lines, false, List.of());
     }
     if ("CASH_DRAWER_PICKUP".equals(key.sourceType())) {
-      detail(historyId);
       List<TransactionHistoryDenominationLineData> lines = jdbcTemplate.query(
           "SELECT c.currency_code,d.denomination_identifier,d.denomination_value,d.quantity,d.line_total,d.denomination_type"
               + " FROM m_cash_drawer_pickup_cash d JOIN m_cash_drawer_pickup_currency c ON c.id=d.pickup_currency_id"
@@ -197,7 +211,7 @@ public class TransactionHistoryReadPlatformServiceImpl
                 + source.headerTable()
                 + " h ON h.id=d."
                 + source.foreignKey()
-                + " WHERE h.id=:sourceId AND d.quantity>0"
+                + " WHERE h.id=:sourceId"
                 + " ORDER BY d.denomination_value DESC,d.denomination_identifier",
             params,
             (rs, row) ->
@@ -209,6 +223,106 @@ public class TransactionHistoryReadPlatformServiceImpl
                     rs.getBigDecimal("amount"),
                     rs.getString("denomination_type")));
     return new TransactionHistoryDenominationsData(historyId, true, lines, false, List.of());
+  }
+
+  /** Physical cash each currency of the transaction moved or counted, as its workflow stored it. */
+  private List<CashAmount> cashAmounts(final HistoryKey key) {
+    final String sql =
+        switch (key.sourceType()) {
+          case "CASH_TRANSFER" ->
+              "SELECT currency_code,cash_total,cash_total FROM m_cash_teller_transfer_currency"
+                  + " WHERE transfer_id=:id ORDER BY currency_code";
+          case "CASH_DRAWER_PICKUP" ->
+              "SELECT currency_code,cash_total,cash_total FROM m_cash_drawer_pickup_currency"
+                  + " WHERE pickup_id=:id ORDER BY currency_code";
+          case "CASH_EXCHANGE" ->
+              "SELECT currency_code,received_total,delivered_total FROM m_cash_exchange"
+                  + " WHERE id=:id";
+          default -> {
+            final DenominationSource source = denominationSource(key.sourceType());
+            yield source == null
+                ? null
+                : "SELECT h.currency_code,"
+                    + source.cashExpression()
+                    + ","
+                    + source.cashExpression()
+                    + " FROM "
+                    + source.headerTable()
+                    + " h WHERE h.id=:id";
+          }
+        };
+    if (sql == null) {
+      return List.of();
+    }
+    return jdbcTemplate.query(
+        sql,
+        Map.of("id", key.sourceId()),
+        (rs, row) ->
+            new CashAmount(normalize(rs.getString(1)), rs.getBigDecimal(2), rs.getBigDecimal(3)));
+  }
+
+  private static TransactionHistoryDenominationStatus denominationStatus(
+      final HistoryKey key,
+      final TransactionHistoryDenominationsData recorded,
+      final List<CashAmount> cash) {
+    if ("ACCOUNT_TRANSFER".equals(key.sourceType())) {
+      return TransactionHistoryDenominationStatus.NOT_APPLICABLE;
+    }
+    final boolean exchange = "CASH_EXCHANGE".equals(key.sourceType());
+    final List<TransactionHistoryDenominationLineData> lines =
+        exchange ? recorded.receivedDenominations() : recorded.operationDenominations();
+    if (lines.isEmpty() && (!exchange || recorded.deliveredDenominations().isEmpty())) {
+      return !cash.isEmpty() && cash.stream().allMatch(CashAmount::none)
+          ? TransactionHistoryDenominationStatus.NOT_APPLICABLE
+          : TransactionHistoryDenominationStatus.NOT_RECORDED;
+    }
+    final boolean complete =
+        cash.stream()
+            .allMatch(
+                amount ->
+                    amount.matches(amount.total(), lines)
+                        && (!exchange
+                            || amount.matches(
+                                amount.delivered(), recorded.deliveredDenominations())));
+    return complete
+        ? TransactionHistoryDenominationStatus.COMPLETE
+        : TransactionHistoryDenominationStatus.PARTIAL;
+  }
+
+  /**
+   * Active catalog denominations of the transaction's currencies that were already available when
+   * it took place. A denomination activated later was never an option for that count.
+   */
+  private List<TransactionHistoryApplicableDenominationData> applicableDenominations(
+      final List<CashAmount> cash, final TransactionHistoryDetailData detail) {
+    final List<String> currencies = cash.stream().map(CashAmount::currencyCode).toList();
+    if (currencies.isEmpty()) {
+      return List.of();
+    }
+    final Map<TransactionHistoryApplicableDenominationData, OffsetDateTime> catalog =
+        new LinkedHashMap<>();
+    jdbcTemplate.query(
+        "SELECT currency_code,identifier,value,denomination_type,"
+            + "COALESCE(activated_on_utc,created_on_utc) available_since"
+            + " FROM m_service_payment_denomination"
+            + " WHERE active=true AND UPPER(currency_code) IN (:currencies)"
+            + " ORDER BY currency_code,value DESC,id",
+        Map.of("currencies", currencies),
+        rs -> {
+          catalog.put(
+              new TransactionHistoryApplicableDenominationData(
+                  rs.getString("currency_code"),
+                  rs.getString("identifier"),
+                  rs.getBigDecimal("value"),
+                  rs.getString("denomination_type")),
+              offset(rs.getTimestamp("available_since")));
+        });
+    return catalog.entrySet().stream()
+        .filter(
+            entry ->
+                entry.getValue() == null || !entry.getValue().isAfter(detail.transactionDate()))
+        .map(Map.Entry::getKey)
+        .toList();
   }
 
   @Override
@@ -678,70 +792,79 @@ public class TransactionHistoryReadPlatformServiceImpl
     return switch (sourceType) {
       case "SAVINGS_WITHDRAWAL" ->
           new DenominationSource("m_base_teller_withdrawal_cash_detail", "m_base_teller_withdrawal",
-              "withdrawal_id", "d.line_total", "d.denomination_type");
+              "withdrawal_id", "d.line_total", "d.denomination_type", "h.amount");
       case "SAVINGS_DEPOSIT" ->
           new DenominationSource(
               "m_base_teller_deposit_cash_detail",
               "m_base_teller_deposit",
               "deposit_id",
               "d.denomination_value*d.quantity",
-              "CAST(NULL AS varchar)");
+              "CAST(NULL AS varchar)",
+              "CASE WHEN h.funding_type='CASH' THEN h.amount END");
       case "SAVINGS_OPENING" ->
           new DenominationSource(
               "m_base_teller_savings_opening_cash_detail",
               "m_base_teller_savings_opening",
               "opening_id",
               "d.denomination_value*d.quantity",
-              "CAST(NULL AS varchar)");
+              "CAST(NULL AS varchar)",
+              "CASE WHEN h.funding_type='CASH' THEN h.amount END");
       case "RETURNED_CHECK_PAYMENT" ->
           new DenominationSource(
               "m_base_teller_returned_check_payment_cash_detail",
               "m_base_teller_returned_check_payment",
               "settlement_id",
               "d.denomination_value*d.quantity",
-              "CAST(NULL AS varchar)");
+              "CAST(NULL AS varchar)",
+              "h.cash_received");
       case "SERVICE_PAYMENT" ->
           new DenominationSource(
               "m_service_payment_cash_detail",
               "m_service_payment",
               "service_payment_id",
               "d.line_total",
-              "CAST(NULL AS varchar)");
+              "CAST(NULL AS varchar)",
+              "h.amount_received");
       case "CREDIT_PAYMENT" ->
           new DenominationSource(
               "m_base_teller_credit_payment_cash_detail",
               "m_base_teller_credit_payment",
               "credit_payment_id",
               "d.denomination_value*d.quantity",
-              "CAST(NULL AS varchar)");
+              "CAST(NULL AS varchar)",
+              "CASE WHEN h.payment_method='CASH' THEN h.tender_amount END");
       case "CASH_ALLOCATION" ->
           new DenominationSource(
               "m_cash_allocation_denomination",
               "m_cash_allocation",
               "allocation_id",
               "d.line_total",
-              "d.denomination_type");
+              "d.denomination_type",
+              "h.amount");
       case "CASHIER_CLOSING" ->
           new DenominationSource(
               "m_cashier_reconciliation_denomination",
               "m_cashier_reconciliation",
               "reconciliation_id",
               "d.line_total",
-              "CAST(NULL AS varchar)");
+              "CAST(NULL AS varchar)",
+              "h.cash_total");
       case "CASH_OPERATION" ->
           new DenominationSource(
               "m_cash_operation_denomination",
               "m_cash_operation_transaction",
               "operation_id",
               "d.line_total",
-              "CAST(NULL AS varchar)");
+              "CAST(NULL AS varchar)",
+              "h.cash_total");
       case "TRANSACTION_REVERSAL" ->
           new DenominationSource(
               "m_transaction_reversal_denomination",
               "m_transaction_reversal",
               "reversal_id",
               "d.denomination_value*d.quantity",
-              "d.direction");
+              "d.direction",
+              "h.cash_effect");
       default -> null;
     };
   }
@@ -1053,5 +1176,29 @@ public class TransactionHistoryReadPlatformServiceImpl
       String headerTable,
       String foreignKey,
       String amountExpression,
-      String typeExpression) {}
+      String typeExpression,
+      String cashExpression) {}
+
+  /** {@code delivered} differs from {@code total} only for a cash exchange, which has two sides. */
+  private record CashAmount(String currencyCode, BigDecimal total, BigDecimal delivered) {
+
+    boolean none() {
+      return total == null || total.signum() == 0;
+    }
+
+    boolean matches(
+        final BigDecimal expected, final List<TransactionHistoryDenominationLineData> lines) {
+      final BigDecimal counted =
+          lines.stream()
+              .filter(line -> currencyCode.equals(normalize(line.currencyCode())))
+              .map(CashAmount::signed)
+              .reduce(BigDecimal.ZERO, BigDecimal::add);
+      return counted.compareTo(expected == null ? BigDecimal.ZERO : expected) == 0;
+    }
+
+    /** Reversal lines carry their direction in the type: cash taken OUT reduces the drawer. */
+    private static BigDecimal signed(final TransactionHistoryDenominationLineData line) {
+      return "OUT".equals(line.denominationType()) ? line.amount().negate() : line.amount();
+    }
+  }
 }
