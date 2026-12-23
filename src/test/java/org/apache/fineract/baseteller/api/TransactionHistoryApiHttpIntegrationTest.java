@@ -15,7 +15,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import io.restassured.http.ContentType;
 import io.restassured.response.Response;
+import io.restassured.response.ValidatableResponse;
 import java.math.BigDecimal;
+import java.util.List;
 import org.apache.fineract.testing.support.SavingsIntegrationTestBase;
 import org.apache.fineract.testing.support.SavingsTestUtils;
 import org.junit.jupiter.api.AfterAll;
@@ -279,9 +281,7 @@ class TransactionHistoryApiHttpIntegrationTest extends SavingsIntegrationTestBas
 
   @Test
   void unrelatedOfficeCannotSeeRowsCountsTotalsOrTellers() {
-    given(
-            SavingsTestUtils.requestSpecWithAuth(
-                getFineractPort(), RESTRICTED_USERNAME, "password"))
+    given(SavingsTestUtils.requestSpecWithAuth(getFineractPort(), RESTRICTED_USERNAME, "password"))
         .when()
         .get(PATH)
         .then()
@@ -290,9 +290,7 @@ class TransactionHistoryApiHttpIntegrationTest extends SavingsIntegrationTestBas
         .body("totalFilteredRecords", equalTo(0))
         .body("totalsByCurrency", hasSize(0));
 
-    given(
-            SavingsTestUtils.requestSpecWithAuth(
-                getFineractPort(), RESTRICTED_USERNAME, "password"))
+    given(SavingsTestUtils.requestSpecWithAuth(getFineractPort(), RESTRICTED_USERNAME, "password"))
         .when()
         .get(PATH + "/context")
         .then()
@@ -374,6 +372,102 @@ class TransactionHistoryApiHttpIntegrationTest extends SavingsIntegrationTestBas
         .statusCode(200)
         .body("operationDenominationsSupported", equalTo(false))
         .body("operationDenominations", hasSize(0));
+  }
+
+  @Test
+  void denominationStatusSeparatesCompletePartialMissingAndNonCashBreakdowns() {
+    // A currency no other suite uses: the catalog is tenant-wide and other suites register rows.
+    final String catalogCurrency = "WST";
+    executeSqlInDefaultTenant(
+        """
+        INSERT INTO m_service_payment_denomination
+          (identifier,currency_code,value,denomination_type,active,created_on_utc,activated_on_utc)
+        VALUES
+          ('WST-100',%1$s,100,'BANKNOTE',true,TIMESTAMP '2026-01-01',TIMESTAMP '2026-01-01'),
+          ('WST-50',%1$s,50,'BANKNOTE',true,NULL,NULL),
+          ('WST-2',%1$s,2,'COIN',true,TIMESTAMP '2026-01-01',TIMESTAMP '2026-01-01'),
+          ('WST-20',%1$s,20,'BANKNOTE',false,TIMESTAMP '2026-01-01',NULL),
+          ('WST-10',%1$s,10,'BANKNOTE',true,TIMESTAMP '2026-01-01',TIMESTAMP '2100-01-01');
+
+        INSERT INTO m_cash_allocation
+          (idempotency_key,request_fingerprint,receipt_number,operation_type,status,business_date,
+           office_id,office_name,initiated_by,initiated_by_username,source_name,
+           destination_cashier_id,destination_name,destination_key,currency_code,amount,
+           destination_balance_before,destination_balance_after,completed_on_utc)
+        SELECT v.key,'cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc',v.key,
+          'HEAD_CASHIER_ALLOCATION','COMPLETED',DATE '2026-02-01',1,'Head Office',a.initiated_by,
+          a.initiated_by_username,'Safe/Vault',a.destination_cashier_id,a.destination_name,
+          a.destination_key,%1$s,200,0,200,TIMESTAMP '2026-02-01 10:00:00'
+        FROM m_cash_allocation a,(VALUES ('web1721-complete'),('web1721-partial'),
+          ('web1721-missing')) v(key)
+        WHERE a.idempotency_key='web1256-allocation';
+
+        INSERT INTO m_cash_allocation_denomination
+          (allocation_id,denomination_identifier,denomination_type,denomination_value,quantity,line_total)
+        SELECT a.id,v.id,'BANKNOTE',v.value,v.quantity,v.value*v.quantity
+        FROM m_cash_allocation a JOIN (VALUES
+          ('web1721-complete','WST-100',100,2),('web1721-complete','WST-50',50,0),
+          ('web1721-partial','WST-100',100,1)) v(key,id,value,quantity) ON v.key=a.idempotency_key;
+        """,
+        catalogCurrency);
+    try {
+      denominationsOf("web1721-complete")
+          .body("denominationStatus", equalTo("COMPLETE"))
+          // The persisted zero line is evidence too and is no longer dropped.
+          .body("operationDenominations.denominationId", equalTo(List.of("WST-100", "WST-50")))
+          .body("operationDenominations.quantity", equalTo(List.of(2, 0)))
+          // Neither the inactive row nor the one activated after the transaction applied to it.
+          .body(
+              "applicableDenominations.denominationId",
+              equalTo(List.of("WST-100", "WST-50", "WST-2")))
+          .body("applicableDenominations[2].denominationType", equalTo("COIN"))
+          .body("applicableDenominations[2].currencyCode", equalTo(catalogCurrency));
+      denominationsOf("web1721-partial")
+          .body("denominationStatus", equalTo("PARTIAL"))
+          .body("operationDenominations", hasSize(1));
+      denominationsOf("web1721-missing")
+          .body("denominationStatus", equalTo("NOT_RECORDED"))
+          .body("operationDenominations", hasSize(0));
+      given(SavingsTestUtils.requestSpecWithAuth(getFineractPort(), "mifos", "password"))
+          .when()
+          .get(PATH + "/CASHIER_TRANSACTION:" + nativeTransactionId + "/denominations")
+          .then()
+          .statusCode(200)
+          .body("denominationStatus", equalTo("NOT_RECORDED"))
+          .body("operationDenominationsSupported", equalTo(false))
+          .body("applicableDenominations", hasSize(0));
+      // The restricted office cannot learn anything through the new fields either.
+      given(
+              SavingsTestUtils.requestSpecWithAuth(
+                  getFineractPort(), RESTRICTED_USERNAME, "password"))
+          .when()
+          .get(PATH + "/" + allocationHistoryId("web1721-complete") + "/denominations")
+          .then()
+          .statusCode(403);
+    } finally {
+      executeSqlInDefaultTenant(
+          """
+          DELETE FROM m_cash_allocation_denomination d USING m_cash_allocation a
+          WHERE d.allocation_id=a.id AND a.idempotency_key LIKE 'web1721-%%';
+          DELETE FROM m_cash_allocation WHERE idempotency_key LIKE 'web1721-%%';
+          DELETE FROM m_service_payment_denomination WHERE currency_code=%s;
+          """,
+          catalogCurrency);
+    }
+  }
+
+  private static ValidatableResponse denominationsOf(final String idempotencyKey) {
+    return given(SavingsTestUtils.requestSpecWithAuth(getFineractPort(), "mifos", "password"))
+        .when()
+        .get(PATH + "/" + allocationHistoryId(idempotencyKey) + "/denominations")
+        .then()
+        .statusCode(200);
+  }
+
+  private static String allocationHistoryId(final String idempotencyKey) {
+    return "CASH_ALLOCATION:"
+        + querySingleValueInDefaultTenant(
+            "SELECT id FROM m_cash_allocation WHERE idempotency_key='" + idempotencyKey + "'");
   }
 
   private static void assertAmount(final String expected, final Object actual) {

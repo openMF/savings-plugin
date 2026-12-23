@@ -38,8 +38,16 @@ references and descriptions, not idempotency keys.
 
 Denominations are returned only from persisted denomination tables. An empty list with a false
 support flag means the source did not persist that kind of breakdown; the API does not infer it.
+Every persisted line is returned, including denominations the teller counted as zero.
 The current workflows do not persist change denominations, so `changeDenominationsSupported` is
 false. A denomination type is null when the source did not record one.
+
+`denominationStatus` states what the recorded lines prove. `COMPLETE` means they add up to the cash
+amount the workflow stored, `PARTIAL` that they do not, `NOT_RECORDED` that cash moved without a
+breakdown, and `NOT_APPLICABLE` that no physical cash moved. `applicableDenominations` lists the
+active catalog denominations of the same currencies that were available when the transaction took
+place. They are catalog facts, not recorded lines: only a `COMPLETE` breakdown allows a client to
+show the missing ones with a quantity of zero.
 
 Receipt payloads delegate to the existing workflow receipt/read service. Unsupported native or
 cash-operation records explicitly return `receiptSupported=false`. The report endpoint returns the
