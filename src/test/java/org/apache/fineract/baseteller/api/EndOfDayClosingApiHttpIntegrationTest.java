@@ -25,10 +25,12 @@ class EndOfDayClosingApiHttpIntegrationTest extends SavingsIntegrationTestBase {
       balancedCashier,
       shortageCashier,
       overageCashier,
-      cashOverageCashier;
+      cashOverageCashier,
+      singleCurrencyHead,
+      singleCurrencyCashier;
   private static List<String> currencies;
   private static final Map<String, String> denominationByCurrency = new HashMap<>();
-  private static String primaryUsername, primaryCredential;
+  private static String primaryUsername, singleCurrencyUsername, primaryCredential;
 
   private static RequestSpecification auth() {
     return SavingsTestUtils.requestSpecWithAuth(getFineractPort(), "mifos", "password");
@@ -38,6 +40,7 @@ class EndOfDayClosingApiHttpIntegrationTest extends SavingsIntegrationTestBase {
   static void seed() {
     primaryCredential = UUID.randomUUID().toString() + "aA1!";
     primaryUsername = "web1258-primary-" + UUID.randomUUID().toString().substring(0, 8);
+    singleCurrencyUsername = "web1723-primary-" + UUID.randomUUID().toString().substring(0, 8);
     executeSqlInDefaultTenant(
         """
         INSERT INTO m_organisation_currency(code,decimal_places,currency_multiplesof,name,display_symbol,internationalized_name_code)
@@ -63,6 +66,10 @@ class EndOfDayClosingApiHttpIntegrationTest extends SavingsIntegrationTestBase {
         SELECT false,id,'WEB1258','Overage','WEB-1258 HTTP Overage',true FROM m_office WHERE name='WEB-1258 HTTP Office';
         INSERT INTO m_staff(is_loan_officer,office_id,firstname,lastname,display_name,is_active)
         SELECT false,id,'WEB1258','CashOverage','WEB-1258 HTTP Cash Overage',true FROM m_office WHERE name='WEB-1258 HTTP Office';
+        INSERT INTO m_staff(is_loan_officer,office_id,firstname,lastname,display_name,is_active)
+        SELECT false,id,'WEB1723','Primary','WEB-1723 HTTP Primary',true FROM m_office WHERE name='WEB-1258 HTTP Office';
+        INSERT INTO m_staff(is_loan_officer,office_id,firstname,lastname,display_name,is_active)
+        SELECT false,id,'WEB1723','Teller','WEB-1723 HTTP Teller',true FROM m_office WHERE name='WEB-1258 HTTP Office';
         INSERT INTO m_tellers(office_id,name,description,state)
         SELECT id,'WEB-1258 HTTP Window','End of day acceptance',300 FROM m_office WHERE name='WEB-1258 HTTP Office';
         INSERT INTO m_cashiers(staff_id,teller_id,description,full_day)
@@ -75,6 +82,11 @@ class EndOfDayClosingApiHttpIntegrationTest extends SavingsIntegrationTestBase {
         INSERT INTO m_appuser(office_id,staff_id,username,firstname,lastname,password,email,firsttime_login_remaining,nonexpired,nonlocked,nonexpired_credentials,enabled,last_time_password_updated,password_never_expires)
         SELECT s.office_id,s.id,%s,'WEB1258','Primary',%s,'web1258-primary@example.test',false,true,true,true,true,CURRENT_DATE,true
         FROM m_staff s,m_appuser u WHERE s.display_name='WEB-1258 HTTP Primary' AND u.username='mifos';
+        INSERT INTO m_appuser_role(appuser_id,role_id)
+        SELECT u.id,r.id FROM m_appuser u,m_role r WHERE u.username=%s AND r.name='WEB-1258 HTTP Authorizer';
+        INSERT INTO m_appuser(office_id,staff_id,username,firstname,lastname,password,email,firsttime_login_remaining,nonexpired,nonlocked,nonexpired_credentials,enabled,last_time_password_updated,password_never_expires)
+        SELECT s.office_id,s.id,%s,'WEB1723','Primary',u.password,'web1723-primary@example.test',false,true,true,true,true,CURRENT_DATE,true
+        FROM m_staff s,m_appuser u WHERE s.display_name='WEB-1723 HTTP Primary' AND u.username=%s;
         INSERT INTO m_appuser_role(appuser_id,role_id)
         SELECT u.id,r.id FROM m_appuser u,m_role r WHERE u.username=%s AND r.name='WEB-1258 HTTP Authorizer';
         INSERT INTO acc_gl_account(name,gl_code,disabled,manual_journal_entries_allowed,account_usage,classification_enum)
@@ -90,7 +102,10 @@ class EndOfDayClosingApiHttpIntegrationTest extends SavingsIntegrationTestBase {
         org.springframework.security.crypto.factory.PasswordEncoderFactories
             .createDelegatingPasswordEncoder()
             .encode(primaryCredential),
-        primaryUsername);
+        primaryUsername,
+        singleCurrencyUsername,
+        primaryUsername,
+        singleCurrencyUsername);
     office =
         querySingleValueInDefaultTenant(
             "SELECT id FROM m_office WHERE name='WEB-1258 HTTP Office'");
@@ -99,6 +114,8 @@ class EndOfDayClosingApiHttpIntegrationTest extends SavingsIntegrationTestBase {
     shortageCashier = cashier("WEB-1258 HTTP Shortage");
     overageCashier = cashier("WEB-1258 HTTP Overage");
     cashOverageCashier = cashier("WEB-1258 HTTP Cash Overage");
+    singleCurrencyHead = cashier("WEB-1723 HTTP Primary");
+    singleCurrencyCashier = cashier("WEB-1723 HTTP Teller");
     for (String currency : currencies) {
       executeSqlInDefaultTenant(
           "INSERT INTO"
@@ -111,7 +128,7 @@ class EndOfDayClosingApiHttpIntegrationTest extends SavingsIntegrationTestBase {
               "SELECT identifier FROM m_service_payment_denomination WHERE currency_code="
                   + sqlLiteral(currency)
                   + " AND value=1");
-      allocate("SAFE_VAULT_OPENING", currency, identifier, 5000, null, null);
+      allocate("SAFE_VAULT_OPENING", currency, identifier, 6000, null, null);
       allocate("HEAD_CASHIER_ALLOCATION", currency, identifier, 5000, null, head);
       denominationByCurrency.put(currency, identifier);
       {
@@ -129,6 +146,22 @@ class EndOfDayClosingApiHttpIntegrationTest extends SavingsIntegrationTestBase {
             cashOverageCashier);
       }
     }
+    // This primary cashier and teller work in one of the tenant currencies only.
+    var only = currencies.get(0);
+    allocate(
+        "HEAD_CASHIER_ALLOCATION",
+        only,
+        denominationByCurrency.get(only),
+        1000,
+        null,
+        singleCurrencyHead);
+    allocate(
+        "OPERATIONAL_TELLER_ALLOCATION",
+        only,
+        denominationByCurrency.get(only),
+        1000,
+        singleCurrencyHead,
+        singleCurrencyCashier);
   }
 
   private static String cashier(String name) {
@@ -375,6 +408,65 @@ class EndOfDayClosingApiHttpIntegrationTest extends SavingsIntegrationTestBase {
       assertEquals(
           0, new java.math.BigDecimal(settled).compareTo(item.get("outflow").getAsBigDecimal()));
     }
+  }
+
+  @Test
+  void primaryCashierClosesADrawerThatNeverUsedTheOtherTenantCurrencies() {
+    var body = declaration(singleCurrencyCashier, 0, UUID.randomUUID().toString());
+    var used =
+        body.getAsJsonArray("currencies")
+            .get(0)
+            .getAsJsonObject()
+            .getAsJsonArray("denominations")
+            .get(0)
+            .getAsJsonObject();
+    used.addProperty("quantity", 900);
+    // Cash in a currency this primary cashier was never funded in still needs one who was.
+    var foreign = body.deepCopy();
+    foreign.addProperty("idempotencyKey", UUID.randomUUID().toString());
+    foreign
+        .getAsJsonArray("currencies")
+        .get(1)
+        .getAsJsonObject()
+        .getAsJsonArray("denominations")
+        .get(0)
+        .getAsJsonObject()
+        .addProperty("quantity", 1);
+    authorization(foreign, singleCurrencyUsername, primaryCredential);
+    var denied = given(auth()).body(foreign.toString()).post(PATH);
+    assertEquals(403, denied.statusCode(), denied.asString());
+    assertEquals(
+        "0",
+        querySingleValueInDefaultTenant(
+            "SELECT COUNT(*) FROM m_cashier_reconciliation WHERE cashier_id="
+                + singleCurrencyCashier));
+
+    authorization(body, singleCurrencyUsername, primaryCredential);
+    var completed = given(auth()).body(body.toString()).post(PATH);
+    assertEquals(200, completed.statusCode(), completed.asString());
+    assertEquals(
+        "SHORTAGE", completed.jsonPath().getString("balancesByCurrency[0].reconciliationStatus"));
+    assertEquals(100.0, completed.jsonPath().getDouble("balancesByCurrency[0].shortage"));
+    assertEquals(
+        "BALANCED", completed.jsonPath().getString("balancesByCurrency[1].reconciliationStatus"));
+    long id = completed.jsonPath().getLong("id");
+    assertEquals(id, given(auth()).body(body.toString()).post(PATH).jsonPath().getLong("id"));
+    assertEquals(
+        String.valueOf(currencies.size()),
+        querySingleValueInDefaultTenant(
+            "SELECT COUNT(*) FROM m_cashier_reconciliation WHERE end_of_day_closing_id=" + id));
+    // Only the currency that was used settles cash and posts accounting.
+    assertEquals(
+        "1",
+        querySingleValueInDefaultTenant(
+            "SELECT COUNT(*) FROM m_cashier_transactions WHERE txn_type=102 AND cashier_id="
+                + singleCurrencyCashier));
+    assertEquals(
+        "2",
+        querySingleValueInDefaultTenant(
+            "SELECT COUNT(*) FROM acc_gl_journal_entry j JOIN m_cashier_reconciliation r ON"
+                + " r.accounting_transaction_id=j.transaction_id WHERE r.end_of_day_closing_id="
+                + id));
   }
 
   @Test
