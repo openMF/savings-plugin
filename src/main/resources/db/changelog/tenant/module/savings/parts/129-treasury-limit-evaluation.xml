@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+ Copyright since 2026 Mifos Initiative
+
+ This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy
+ of the MPL was not distributed with this file, You can obtain one at http://mozilla.org/MPL/2.0/.
+-->
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.3.xsd">
+    <!--
+     WEB-1704 BE-03: what the limits said when a batch was submitted, once per authorization and never
+     changed. An authorization without this row was submitted before limits were evaluated and cannot
+     be approved.
+    -->
+    <!-- One DDL statement per changeset, so that an interrupted startup resumes on MySQL too. -->
+    <changeSet author="fineract" id="ss-129-1">
+        <createTable tableName="m_treasury_limit_evaluation">
+            <column name="id" type="BIGINT" autoIncrement="true"><constraints nullable="false" primaryKey="true"/></column>
+            <column name="authorization_id" type="BIGINT"><constraints nullable="false" foreignKeyName="fk_tle_authorization" references="m_treasury_authorization(id)"/></column>
+            <column name="currency_code" type="VARCHAR(3)"><constraints nullable="false"/></column>
+            <column name="business_date" type="DATE"><constraints nullable="false"/></column>
+            <column name="day_position" type="BIGINT"><constraints nullable="false"/></column>
+            <column name="amount" type="DECIMAL(19,6)"><constraints nullable="false"/></column>
+            <column name="evaluation_json" type="CLOB"><constraints nullable="false"/></column>
+            <column name="exception_reason" type="VARCHAR(1000)"/>
+            <column name="evaluated_at" type="DATETIME(6)"><constraints nullable="false"/></column>
+        </createTable>
+    </changeSet>
+    <changeSet author="fineract" id="ss-129-2">
+        <addUniqueConstraint tableName="m_treasury_limit_evaluation" columnNames="authorization_id" constraintName="uq_tle_authorization"/>
+        <!-- MySQL needs this index for the foreign key; it is dropped with the table. -->
+        <rollback/>
+    </changeSet>
+    <changeSet author="fineract" id="ss-129-3">
+        <!-- Two submissions that did not see each other take the same position, so one of them fails instead of
+             both using the same remaining limit. This holds under READ COMMITTED and REPEATABLE READ. -->
+        <addUniqueConstraint tableName="m_treasury_limit_evaluation" columnNames="currency_code,business_date,day_position" constraintName="uq_tle_position"/>
+    </changeSet>
+    <changeSet author="fineract" id="ss-129-4" dbms="postgresql">
+        <sql>CREATE TRIGGER trg_tle_immutable BEFORE UPDATE OR DELETE OR TRUNCATE ON m_treasury_limit_evaluation FOR EACH STATEMENT EXECUTE FUNCTION treasury_append_only();</sql>
+        <rollback><sql>DROP TRIGGER trg_tle_immutable ON m_treasury_limit_evaluation;</sql></rollback>
+    </changeSet>
+    <changeSet author="fineract" id="ss-129-5" dbms="mysql,mariadb">
+        <sql splitStatements="false">CREATE TRIGGER trg_tle_no_update BEFORE UPDATE ON m_treasury_limit_evaluation FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Treasury history is append-only'</sql>
+        <rollback><sql>DROP TRIGGER trg_tle_no_update</sql></rollback>
+    </changeSet>
+    <changeSet author="fineract" id="ss-129-6" dbms="mysql,mariadb">
+        <sql splitStatements="false">CREATE TRIGGER trg_tle_no_delete BEFORE DELETE ON m_treasury_limit_evaluation FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Treasury history is append-only'</sql>
+        <rollback><sql>DROP TRIGGER trg_tle_no_delete</sql></rollback>
+    </changeSet>
+</databaseChangeLog>

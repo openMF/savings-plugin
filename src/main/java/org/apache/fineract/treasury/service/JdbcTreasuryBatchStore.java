@@ -10,14 +10,19 @@ import static org.apache.fineract.treasury.service.TreasuryErrors.invalid;
 import static org.apache.fineract.treasury.service.TreasuryErrors.refused;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.EnumSet;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
+import java.util.function.Function;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
@@ -29,6 +34,7 @@ import org.apache.fineract.treasury.domain.TreasuryBatch;
 import org.apache.fineract.treasury.domain.TreasuryBatchItem;
 import org.apache.fineract.treasury.domain.TreasuryChannel;
 import org.apache.fineract.treasury.domain.TreasuryClassification;
+import org.apache.fineract.treasury.domain.TreasuryConfigurationVersion;
 import org.apache.fineract.treasury.domain.TreasuryExecutionMode;
 import org.apache.fineract.treasury.domain.TreasuryProcessingStatus;
 import org.apache.fineract.treasury.domain.TreasuryTransaction;
@@ -406,27 +412,125 @@ public class JdbcTreasuryBatchStore implements TreasuryBatchStore {
         .orElseThrow(() -> new TreasuryErrors.NotFound("batch", id));
   }
 
+  /** A visible batch by our reference. */
+  Optional<TreasuryBatch> byReference(String reference, boolean lock) {
+    return jdbc
+        .query(
+            SELECT + " AND x.internal_reference = ?" + (lock ? " FOR UPDATE" : ""),
+            MAPPER,
+            access.hierarchy(),
+            reference)
+        .stream()
+        .findFirst();
+  }
+
+  /** Those of the given batches, by id. The caller already checked that they are visible. */
+  Map<Long, TreasuryBatch> byIds(Collection<Long> ids) {
+    if (ids.isEmpty()) return Map.of();
+    return jdbc
+        .query(
+            "SELECT * FROM m_treasury_batch WHERE id IN (" + placeholders(ids.size()) + ")",
+            MAPPER,
+            ids.toArray())
+        .stream()
+        .collect(Collectors.toMap(TreasuryBatch::id, Function.identity()));
+  }
+
   /**
-   * Requires that signatures given now, or earlier today, still mean what they say: same day, same
-   * configuration and same content. Otherwise the batch must be cancelled and built again.
+   * Those of the given batches that a user created, or whose content they recorded, classified or
+   * issued a folio for. They may not sign them.
    */
+  Set<Long> preparedBy(long user, Collection<Long> ids) {
+    if (ids.isEmpty()) return Set.of();
+    String batches = "(" + placeholders(ids.size()) + ")";
+    List<Object> arguments = new ArrayList<>();
+    for (int i = 0; i < 3; i++) {
+      arguments.addAll(ids);
+      arguments.add(user);
+    }
+    return new HashSet<>(
+        jdbc.queryForList(
+            "SELECT id FROM m_treasury_batch WHERE id IN "
+                + batches
+                + " AND created_by = ? UNION SELECT i.batch_id FROM m_treasury_batch_item i JOIN"
+                + " m_treasury_audit_event e ON e.resource_type = 'TRANSACTION' AND e.resource_id"
+                + " = i.transaction_id AND e.event_type IN ('TRANSACTION_RECORDED',"
+                + " 'TRANSACTION_CLASSIFIED') WHERE i.batch_id IN "
+                + batches
+                + " AND e.actor_id = ? UNION SELECT i.batch_id FROM m_treasury_batch_item i JOIN"
+                + " m_treasury_transaction t ON t.id = i.transaction_id JOIN"
+                + " m_treasury_audit_event e ON e.resource_type = 'ACCESSORY' AND e.resource_id ="
+                + " t.accessory_id AND e.event_type = 'ACCESSORY_GENERATED' WHERE i.batch_id IN "
+                + batches
+                + " AND e.actor_id = ?",
+            Long.class,
+            arguments.toArray()));
+  }
+
+  private static String placeholders(int count) {
+    return String.join(", ", Collections.nCopies(count, "?"));
+  }
+
+  /** Why signatures over a batch no longer mean what they say. It must be built again. */
+  enum Staleness {
+    CONFIGURATION_CHANGED("The configuration changed after the batch was created"),
+    AUTHORIZATION_EXPIRED("The batch belongs to another business date"),
+    CONTENT_CHANGED("The batch content no longer matches what was created");
+
+    private final String message;
+
+    Staleness(String message) {
+      this.message = message;
+    }
+  }
+
+  /**
+   * Compares the day and the configuration of a batch with those in force, without reading its
+   * content.
+   *
+   * @param active version in force, or null when treasury is disabled
+   */
+  static Staleness staleness(LocalDate businessDate, long configurationVersion, Long active) {
+    if (active == null || active != configurationVersion) return Staleness.CONFIGURATION_CHANGED;
+    return businessDate.equals(TreasuryAccess.today()) ? null : Staleness.AUTHORIZATION_EXPIRED;
+  }
+
+  /** The complete comparison, or null when the batch is still what was signed. */
+  Staleness staleness(TreasuryBatch batch) {
+    var active =
+        configurations
+            .active()
+            .filter(version -> version.configuration().treasuryEnabled())
+            .map(TreasuryConfigurationVersion::version)
+            .orElse(null);
+    var staleness = staleness(batch.businessDate(), batch.configurationVersion(), active);
+    if (staleness != null) return staleness;
+    return currentContentHash(batch).equals(batch.contentHash()) ? null : Staleness.CONTENT_CHANGED;
+  }
+
+  /** Requires that signatures given now, or earlier today, still mean what they say. */
   void requireCurrent(TreasuryBatch batch) {
-    if (configurations.requireEnabled().version() != batch.configurationVersion())
+    configurations.requireEnabled();
+    var staleness = staleness(batch);
+    if (staleness != null)
       throw refused(
-          "configuration.changed",
-          "The configuration changed after the batch was created; cancel it and create a new one.");
-    if (!batch.businessDate().equals(TreasuryAccess.today()))
-      throw refused(
-          "authorization.expired",
-          "The batch belongs to another business date; cancel it and create a new one.");
-    if (!contentHash(
-            batch.serviceCode(),
-            batch.accountReference(),
-            batch.layoutVersion(),
-            batch.configurationVersion(),
-            transactions(batch.id(), "1 = 1"))
-        .equals(batch.contentHash()))
-      throw refused("content.changed", "The batch content no longer matches what was created.");
+          staleness.name().toLowerCase(Locale.ROOT).replace('_', '.'),
+          staleness.message + "; cancel it and create a new one.");
+  }
+
+  /** Hash of the content as it is now, whatever was recorded for the batch. */
+  String currentContentHash(TreasuryBatch batch) {
+    return contentHash(
+        batch.serviceCode(),
+        batch.accountReference(),
+        batch.layoutVersion(),
+        batch.configurationVersion(),
+        transactions(batch.id()));
+  }
+
+  /** Transactions of a batch in line order. */
+  List<TreasuryTransaction> transactions(long batchId) {
+    return transactions(batchId, "1 = 1");
   }
 
   /**
@@ -596,7 +700,7 @@ public class JdbcTreasuryBatchStore implements TreasuryBatchStore {
             "SELECT x.* FROM m_treasury_transaction x WHERE"
                 + TreasuryAccess.VISIBLE
                 + " AND x.id IN ("
-                + String.join(", ", Collections.nCopies(ids.size(), "?"))
+                + placeholders(ids.size())
                 + ") ORDER BY x.id FOR UPDATE",
             JdbcTreasuryTransactionStore.MAPPER,
             arguments.toArray());
@@ -608,7 +712,6 @@ public class JdbcTreasuryBatchStore implements TreasuryBatchStore {
     return transactions;
   }
 
-  /** Transactions of a batch in line order. */
   private List<TreasuryTransaction> transactions(long batchId, String condition) {
     return jdbc.query(
         "SELECT t.* FROM m_treasury_batch_item i JOIN m_treasury_transaction t ON t.id ="

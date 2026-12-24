@@ -8,6 +8,8 @@ package org.apache.fineract.treasury.domain;
 
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.Objects;
+import org.apache.fineract.treasury.banorte.layout.BankService;
 
 /**
  * Tenant treasury policy, stored as an immutable, dual-approved version. It holds references to
@@ -26,6 +28,7 @@ public record TreasuryConfiguration(
     List<Account> accounts,
     List<Service> services,
     List<ClassificationRule> classificationRules,
+    List<DailyLimit> dailyLimits,
     AuthorizationRules authorization) {
 
   public static final int SCHEMA_VERSION = 1;
@@ -40,6 +43,7 @@ public record TreasuryConfiguration(
     accounts = copy(accounts);
     services = copy(services);
     classificationRules = copy(classificationRules);
+    dailyLimits = copy(dailyLimits);
   }
 
   private static <T> List<T> copy(List<T> values) {
@@ -47,11 +51,20 @@ public record TreasuryConfiguration(
   }
 
   public Service service(String code) {
-    return services.stream().filter(s -> s.code().equals(code)).findFirst().orElse(null);
+    return services.stream().filter(s -> Objects.equals(s.code(), code)).findFirst().orElse(null);
   }
 
   public Account account(String reference) {
-    return accounts.stream().filter(a -> a.reference().equals(reference)).findFirst().orElse(null);
+    return accounts.stream()
+        .filter(a -> Objects.equals(a.reference(), reference))
+        .findFirst()
+        .orElse(null);
+  }
+
+  /** Whether a batch over a maximum may be submitted for exception approval. */
+  public boolean exceptionsAllowed() {
+    return authorization != null
+        && authorization.limitExceeded() == LimitExceeded.EXCEPTION_APPROVAL;
   }
 
   /** Whether files may leave this system at all. */
@@ -96,8 +109,11 @@ public record TreasuryConfiguration(
       String reference, String currencyCode, List<TreasuryClassification> classifications) {}
 
   /**
-   * A contracted bank service: what may travel in its files, from which account and up to how much.
+   * What may travel in one kind of file, from which account and up to how much. Several of these
+   * can use the same service of the bank, each with its own limits.
    *
+   * @param bankService contracted service of the bank that carries the file. Without it, no file
+   *     can be prepared
    * @param entityOperationsContracted must be stated as true for the institution's own movements
    */
   public record Service(
@@ -106,6 +122,7 @@ public record TreasuryConfiguration(
       List<TreasuryTransactionType> transactionTypes,
       String accountReference,
       String layoutVersion,
+      BankService bankService,
       Boolean entityOperationsContracted,
       Limits limits) {
     public Service {
@@ -114,7 +131,8 @@ public record TreasuryConfiguration(
   }
 
   /**
-   * Amounts are in the currency of the service's account.
+   * Limits of one batch, in the currency of the service's account. A maximum may be exceeded with
+   * an exception approval, where the policy allows exceptions; a ceiling never.
    *
    * @param warningBatchAmount from this amount the checker's review is reinforced
    */
@@ -122,7 +140,25 @@ public record TreasuryConfiguration(
       BigDecimal maximumTransactionAmount,
       BigDecimal maximumBatchAmount,
       BigDecimal warningBatchAmount,
-      Integer maximumBatchItems) {}
+      Integer maximumBatchItems,
+      BigDecimal ceilingTransactionAmount,
+      BigDecimal ceilingBatchAmount,
+      Integer ceilingBatchItems) {}
+
+  /**
+   * Limits of everything submitted for one business date in one currency. Currencies are never
+   * added together.
+   *
+   * @param classification group the limit applies to, or null for all groups together
+   */
+  public record DailyLimit(
+      String currencyCode,
+      TreasuryClassification classification,
+      BigDecimal warningAmount,
+      BigDecimal maximumAmount,
+      Integer maximumOperations,
+      BigDecimal ceilingAmount,
+      Integer ceilingOperations) {}
 
   /** Maps exactly one category of one source system to a transaction type. */
   public record ClassificationRule(
@@ -140,7 +176,7 @@ public record TreasuryConfiguration(
     }
   }
 
-  /** What happens to a batch over a limit. */
+  /** What happens to a batch over a maximum. */
   public enum LimitExceeded {
     PROHIBITED,
     EXCEPTION_APPROVAL

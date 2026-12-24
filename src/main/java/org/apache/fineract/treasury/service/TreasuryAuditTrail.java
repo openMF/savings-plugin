@@ -6,6 +6,7 @@
  */
 package org.apache.fineract.treasury.service;
 
+import com.google.gson.JsonParser;
 import java.util.List;
 import java.util.Map;
 import lombok.Builder;
@@ -28,6 +29,11 @@ import org.springframework.transaction.annotation.Transactional;
 @Component
 @RequiredArgsConstructor
 public class TreasuryAuditTrail {
+  /** Details that identify an applied command. */
+  static final String KEY = "idempotencyKey";
+
+  static final String REQUEST_HASH = "requestHash";
+
   private final TreasuryAccess access;
   private final JdbcTemplate jdbc;
 
@@ -60,6 +66,30 @@ public class TreasuryAuditTrail {
   @Transactional(propagation = Propagation.REQUIRES_NEW)
   public void recordBlockedAttempt(Entry entry) {
     insert(List.of(entry));
+  }
+
+  /**
+   * Whether a command on the signatures of a batch was already applied under this key, which its
+   * event then carries. Using the key for a different command is a conflict.
+   *
+   * @param key null when the caller did not state one
+   */
+  boolean wasApplied(long batchId, String key, String requestHash) {
+    if (key == null) return false;
+    TreasuryInput.idempotencyKey(key);
+    var details =
+        jdbc.queryForList(
+            "SELECT details_json FROM m_treasury_audit_event WHERE resource_type = 'BATCH' AND"
+                + " resource_id = ? AND dimension = 'AUTHORIZATION' AND details_json IS NOT NULL",
+            String.class,
+            batchId);
+    for (String json : details) {
+      var applied = JsonParser.parseString(json).getAsJsonObject();
+      if (!applied.has(KEY) || !applied.get(KEY).getAsString().equals(key)) continue;
+      if (applied.get(REQUEST_HASH).getAsString().equals(requestHash)) return true;
+      throw new TreasuryErrors.Conflict("The idempotency key was used for another request.");
+    }
+    return false;
   }
 
   /** History of one resource, oldest first. */

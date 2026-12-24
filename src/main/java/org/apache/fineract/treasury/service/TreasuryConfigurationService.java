@@ -18,6 +18,7 @@ import org.apache.fineract.infrastructure.core.service.ThreadLocalContextUtil;
 import org.apache.fineract.treasury.domain.TreasuryAuditEvent.Resource;
 import org.apache.fineract.treasury.domain.TreasuryAuditEvent.Type;
 import org.apache.fineract.treasury.domain.TreasuryConfiguration;
+import org.apache.fineract.treasury.domain.TreasuryConfiguration.HostToHost;
 import org.apache.fineract.treasury.domain.TreasuryConfigurationVersion;
 import org.apache.fineract.treasury.domain.TreasuryConfigurationVersion.Status;
 import org.apache.fineract.treasury.service.TreasuryAuditTrail.Entry;
@@ -87,6 +88,43 @@ public class TreasuryConfigurationService implements TreasuryConfigurationProvid
     access.authorize(TreasuryAccess.READ);
     return jdbc.query(
         "SELECT * FROM m_treasury_configuration_version ORDER BY version DESC", MAPPER);
+  }
+
+  /** The version without its key and transport references, for users who do not manage them. */
+  public TreasuryConfigurationVersion masked(TreasuryConfigurationVersion version) {
+    if (access.can(TreasuryAccess.UPDATE_CONFIGURATION)
+        || access.can(TreasuryAccess.APPROVE_CONFIGURATION)) return version;
+    var c = version.configuration();
+    var h2h = c.hostToHost();
+    return new TreasuryConfigurationVersion(
+        version.version(),
+        version.status(),
+        new TreasuryConfiguration(
+            c.schemaVersion(),
+            c.treasuryEnabled(),
+            c.businessTimezone(),
+            c.currencies(),
+            new HostToHost(
+                h2h.enabled(),
+                h2h.environment(),
+                h2h.agentIntervalMinutes(),
+                h2h.fileRetentionDays(),
+                null,
+                null,
+                null,
+                null),
+            c.dailyBatch(),
+            c.accounts(),
+            c.services(),
+            c.classificationRules(),
+            c.dailyLimits(),
+            c.authorization()),
+        version.configurationHash(),
+        version.makerId(),
+        version.submittedAt(),
+        version.checkerId(),
+        version.decidedAt(),
+        version.reason());
   }
 
   /**

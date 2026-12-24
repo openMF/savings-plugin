@@ -22,7 +22,7 @@ public final class TreasuryErrors {
     return ApiParameterError.parameterError("validation.msg.treasury.invalid", message, field);
   }
 
-  static PlatformApiDataValidationException invalid(String field, String message) {
+  public static PlatformApiDataValidationException invalid(String field, String message) {
     return invalid(List.of(error(field, message)));
   }
 

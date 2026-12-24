@@ -62,7 +62,11 @@ final class TreasuryInput {
   }
 
   static String reason(String value) {
-    return text("reason", value, 1000);
+    return reason("reason", value);
+  }
+
+  static String reason(String field, String value) {
+    return text(field, value, 1000);
   }
 
   private static String text(String field, String value, int maximum) {

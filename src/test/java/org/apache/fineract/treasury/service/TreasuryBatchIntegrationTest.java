@@ -296,7 +296,9 @@ class TreasuryBatchIntegrationTest extends TreasuryDatabaseSupport {
   @Test
   void exceedingALimitNeedsAThirdPerson() {
     var batch = draft("1000.01");
-    assertEquals(Requirement.EXCEPTION, authorizations.submit(batch.id(), 0).requirement());
+    assertEquals(
+        Requirement.EXCEPTION,
+        authorizations.submit(batch.id(), 0, "Contract already signed", null).requirement());
     as(director);
     assertThrows(
         TreasuryErrors.Conflict.class,

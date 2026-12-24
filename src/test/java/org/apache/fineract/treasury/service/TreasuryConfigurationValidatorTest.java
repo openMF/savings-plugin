@@ -164,6 +164,62 @@ class TreasuryConfigurationValidatorTest {
   }
 
   @Test
+  void exceptionsNeedAFinalLimit() {
+    for (String ceiling :
+        List.of("ceilingTransactionAmount", "ceilingBatchAmount", "ceilingBatchItems")) {
+      assertEquals(
+          List.of("services[0].limits." + ceiling),
+          problems(change("services.0.limits." + ceiling, null)));
+      var changes = change("services.0.limits." + ceiling, null);
+      changes.put("authorization.limitExceeded", "PROHIBITED");
+      assertEquals(List.of(), problems(changes), "without exceptions the maximum is final");
+    }
+    assertEquals(
+        List.of("services[0].limits.ceilingBatchAmount"),
+        problems(change("services.0.limits.ceilingBatchAmount", 1999)).subList(0, 1));
+    assertEquals(
+        List.of("services[0].limits.ceilingBatchItems"),
+        problems(change("services.0.limits.ceilingBatchItems", 2)));
+    assertEquals(
+        List.of("services[0].limits.ceilingTransactionAmount"),
+        problems(change("services.0.limits.ceilingTransactionAmount", 6000.01)));
+  }
+
+  @Test
+  void everyCurrencyInUseNeedsOneDailyLimitForAllGroups() {
+    assertEquals(List.of("dailyLimits"), problems(change("dailyLimits", null)));
+    assertEquals(
+        List.of("dailyLimits"), problems(change("dailyLimits.2.classification", "CUSTOMER")));
+    assertEquals(
+        List.of("dailyLimits"), problems(change("dailyLimits.1.classification", null)), "twice");
+    for (String field : List.of("warningAmount", "maximumAmount", "maximumOperations"))
+      assertEquals(
+          List.of("dailyLimits[0]." + field), problems(change("dailyLimits.0." + field, null)));
+    for (String field : List.of("ceilingAmount", "ceilingOperations"))
+      assertEquals(
+          List.of("dailyLimits[0]." + field), problems(change("dailyLimits.0." + field, null)));
+    assertEquals(
+        List.of("dailyLimits[1].classification"),
+        problems(change("dailyLimits.1.classification", "ADMINISTRATIVE")));
+    assertEquals(
+        List.of("dailyLimits[1].warningAmount"),
+        problems(change("dailyLimits.1.warningAmount", new BigDecimal("3000.01"))));
+    assertTrue(
+        problems(change("dailyLimits.1.currencyCode", "EUR"))
+            .contains("dailyLimits[1].currencyCode"));
+  }
+
+  @Test
+  void hostToHostNeedsTheBankServiceOfEachFile() {
+    assertEquals(
+        List.of("services[0].bankService"), problems(change("services.0.bankService", null)));
+    assertThrows(
+        PlatformApiDataValidationException.class,
+        () -> problemsStrictly(change("services.0.bankService", "NOMINA")),
+        "payroll is not a bank service here");
+  }
+
+  @Test
   void customerFundsAreNeverSharedWithAnotherGroup() {
     assertEquals(
         List.of("accounts[0].classifications"),
