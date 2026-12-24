@@ -149,6 +149,7 @@
   <include file="parts/124-cash-allocation-standard-fund-and-funding-sources.xml" relativeToChangelogFile="true"/>
   <include file="parts/125-cash-allocation-signatures.xml" relativeToChangelogFile="true"/>
   <include file="parts/126-cash-allocation-signature-requests.xml" relativeToChangelogFile="true"/>
+  <include file="parts/128-banorte-h2h-exchange.xml" relativeToChangelogFile="true"/>
 
   <include file="parts/120-m_office_operational_profile.xml" relativeToChangelogFile="true"/>
   <include file="parts/121-office-mobile-stop.xml" relativeToChangelogFile="true"/>
