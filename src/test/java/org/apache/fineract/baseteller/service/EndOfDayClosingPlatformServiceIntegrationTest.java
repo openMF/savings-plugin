@@ -17,6 +17,7 @@ import org.apache.fineract.baseteller.validation.CashManagementValidator;
 import org.apache.fineract.commands.service.PortfolioCommandSourceWritePlatformService;
 import org.apache.fineract.infrastructure.businessdate.domain.BusinessDateType;
 import org.apache.fineract.infrastructure.core.data.CommandProcessingResult;
+import org.apache.fineract.infrastructure.core.exception.GeneralPlatformDomainRuleException;
 import org.apache.fineract.infrastructure.core.service.ThreadLocalContextUtil;
 import org.apache.fineract.infrastructure.security.service.PlatformSecurityContext;
 import org.apache.fineract.organisation.office.domain.Office;
@@ -24,9 +25,13 @@ import org.apache.fineract.organisation.teller.data.CashierData;
 import org.apache.fineract.organisation.teller.service.TellerManagementReadPlatformService;
 import org.apache.fineract.useradministration.domain.AppUser;
 import org.junit.jupiter.api.*;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.jdbc.datasource.*;
+import org.springframework.security.authentication.AuthenticationProvider;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.*;
@@ -588,6 +593,143 @@ class EndOfDayClosingPlatformServiceIntegrationTest {
     assertEquals(
         0, jdbc.queryForObject("SELECT COUNT(*) FROM m_cashier_reconciliation", Integer.class));
     verifyNoInteractions(commands);
+  }
+
+  @Test
+  void primaryCashierNeedsNoAllocationInAnUnusedCurrency() {
+    var provider = usePrimaryCashierFundedIn("AAA");
+    var r = request(0, "unused-currency");
+    var result = complete(r);
+    assertEquals("COMPLETED", result.status());
+    assertEquals(2L, result.authorizedBy());
+    var used = result.balancesByCurrency().get(0);
+    assertEquals("SHORTAGE", used.reconciliationStatus());
+    assertEquals(0, used.shortage().compareTo(new BigDecimal("1000")));
+    assertEquals("BALANCED", result.balancesByCurrency().get(1).reconciliationStatus());
+    assertEquals(
+        2, jdbc.queryForObject("SELECT COUNT(*) FROM m_cashier_reconciliation", Integer.class));
+    // The unused currency settles nothing, and a replay is authorized against the same currency.
+    verify(commands, times(1)).logCommandSource(any());
+    assertEquals(result, complete(r));
+    verify(provider, times(2)).authenticate(any());
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"declared", "vouchers", "moved", "earlier", "check"})
+  void primaryCashierMustBeFundedInEveryCurrencyTheDrawerUses(String use) {
+    usePrimaryCashierFundedIn("AAA");
+    var r = request(10, "in-use");
+    var other = r.currencies().get(1);
+    switch (use) {
+      case "declared" ->
+          other =
+              new CurrencyDeclaration(
+                  "BBB", List.of(new Quantity("coin", BigDecimal.ONE)), BigDecimal.ZERO, List.of());
+      case "vouchers" ->
+          other = new CurrencyDeclaration("BBB", List.of(), BigDecimal.ONE, List.of());
+      case "moved" -> {
+        otherCurrencyMovement(50, 101, date);
+        otherCurrencyMovement(51, 104, date);
+      }
+      case "earlier" -> otherCurrencyMovement(50, 101, date.minusDays(1));
+      default -> {
+        jdbc.update(
+            "INSERT INTO m_base_teller_credit_payment(id,cashier_id,currency_code,amount,status)"
+                + " VALUES(1,1,'BBB',50,'PENDING_COLLECTION')");
+        jdbc.update(
+            "INSERT INTO"
+                + " m_base_teller_credit_payment_check(id,credit_payment_id,status,accepted_on_utc,check_type,bank_name_snapshot,check_number,accepted_by)"
+                + " VALUES(1,1,'PENDING_COLLECTION',?,'PERSONAL','Bank','credit',1)",
+            java.sql.Timestamp.valueOf(date.atStartOfDay()));
+      }
+    }
+    var declaration =
+        new EndOfDayClosingRequest(
+            1L, date.toString(), "in-use", List.of(r.currencies().get(0), other));
+    var denied =
+        assertThrows(GeneralPlatformDomainRuleException.class, () -> complete(declaration));
+    assertEquals(
+        "error.msg.base.teller.end.of.day.authorization.invalid",
+        denied.getGlobalisationMessageCode());
+    assertEquals(
+        0, jdbc.queryForObject("SELECT COUNT(*) FROM m_end_of_day_closing", Integer.class));
+    assertEquals(
+        0, jdbc.queryForObject("SELECT COUNT(*) FROM m_cashier_reconciliation", Integer.class));
+    verifyNoInteractions(commands);
+    fundPrimaryCashier("BBB");
+    assertEquals("COMPLETED", complete(declaration).status());
+  }
+
+  @Test
+  void primaryCashierFundedOnlyInAnUnusedCurrencyCannotAuthorize() {
+    usePrimaryCashierFundedIn("BBB");
+    assertThrows(
+        GeneralPlatformDomainRuleException.class, () -> complete(request(10, "wrong-currency")));
+    assertEquals(
+        0, jdbc.queryForObject("SELECT COUNT(*) FROM m_end_of_day_closing", Integer.class));
+    verifyNoInteractions(commands);
+  }
+
+  @Test
+  void neverOpenedRegisterIsReportedBeforeAuthorization() {
+    var provider = usePrimaryCashierFundedIn("AAA");
+    jdbc.update("DELETE FROM m_cash_allocation WHERE destination_cashier_id=1");
+    jdbc.update("DELETE FROM m_cashier_transactions");
+    var denied =
+        assertThrows(
+            GeneralPlatformDomainRuleException.class, () -> complete(request(0, "never-opened")));
+    assertEquals("error.msg.base.teller.closing.not.opened", denied.getGlobalisationMessageCode());
+    verifyNoInteractions(provider, commands);
+  }
+
+  /** Replaces the stubbed authorizer with the real rules; only the password check stays mocked. */
+  private AuthenticationProvider usePrimaryCashierFundedIn(String currency) {
+    var primary = mock(AppUser.class);
+    when(primary.getId()).thenReturn(2L);
+    when(primary.getStaffId()).thenReturn(20L);
+    when(primary.getUsername()).thenReturn("primary");
+    when(primary.hasAnyPermission("AUTHORIZE_BASE_TELLER_END_OF_DAY_CLOSING")).thenReturn(true);
+    var office = mock(Office.class);
+    when(office.getHierarchy()).thenReturn(".1.");
+    when(primary.getOffice()).thenReturn(office);
+    var provider = mock(AuthenticationProvider.class);
+    when(provider.authenticate(any()))
+        .thenAnswer(
+            call -> UsernamePasswordAuthenticationToken.authenticated(primary, null, List.of()));
+    var rules = new EndOfDayClosingAuthorization(provider, jdbc);
+    when(authorization.authorize(anyString(), anyString(), any(), any(), any(), anyList()))
+        .thenAnswer(
+            call ->
+                rules.authorize(
+                    call.getArgument(0),
+                    call.getArgument(1),
+                    call.getArgument(2),
+                    call.getArgument(3),
+                    call.getArgument(4),
+                    call.getArgument(5)));
+    fundPrimaryCashier(currency);
+    return provider;
+  }
+
+  private void fundPrimaryCashier(String currency) {
+    jdbc.update(
+        "INSERT INTO"
+            + " m_cash_allocation(id,operation_type,status,business_date,office_id,currency_code,amount,destination_cashier_id)"
+            + " SELECT COALESCE(MAX(id),0)+1,'HEAD_CASHIER_ALLOCATION','COMPLETED',?,1,?,5000,2"
+            + " FROM m_cash_allocation",
+        date,
+        currency);
+  }
+
+  private void otherCurrencyMovement(long id, int type, LocalDate on) {
+    jdbc.update(
+        "INSERT INTO"
+            + " m_cashier_transactions(id,cashier_id,txn_type,txn_date,txn_amount,created_date,currency_code)"
+            + " VALUES(?,1,?,?,200,?,'BBB')",
+        id,
+        type,
+        on,
+        java.sql.Timestamp.valueOf(on.atStartOfDay()));
   }
 
   @Test

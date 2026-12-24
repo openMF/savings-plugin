@@ -15,6 +15,7 @@ import org.apache.fineract.baseteller.data.*;
 import org.apache.fineract.baseteller.data.EndOfDayClosingData.*;
 import org.apache.fineract.baseteller.data.EndOfDayClosingData.Currency;
 import org.apache.fineract.baseteller.data.EndOfDayClosingRequest.*;
+import org.apache.fineract.infrastructure.core.exception.GeneralPlatformDomainRuleException;
 import org.apache.fineract.infrastructure.core.service.DateUtils;
 import org.apache.fineract.infrastructure.security.service.PlatformSecurityContext;
 import org.apache.fineract.office.service.OfficeOperationalGuard;
@@ -98,8 +99,13 @@ public class EndOfDayClosingPlatformService {
             + " m_end_of_day_closing_check,m_transaction_reversal,m_transaction_reversal_check,m_transaction_reversal_denomination,m_cash_exchange,m_cash_exchange_detail"
             + " IN SHARE ROW EXCLUSIVE MODE");
     cashier = authorizedCashier(request.cashierId(), user, date);
-    List<String> codes =
-        request.currencies().stream().map(CurrencyDeclaration::currencyCode).toList();
+    List<String> codes = currenciesInUse(request, cashier, date);
+    // A completed opening always posts a native movement, so an unused drawer was never opened.
+    if (codes.isEmpty())
+      throw new GeneralPlatformDomainRuleException(
+          "error.msg.base.teller.closing.not.opened",
+          "The cash register cannot be closed because it has not been opened for the selected"
+              + " business date.");
     AppUser authorizer = authorization.authorize(username, credential, user, cashier, date, codes);
     String authorizedAt = OffsetDateTime.now(ZoneOffset.UTC).toString();
     String fingerprint = fingerprint(request);
@@ -344,6 +350,39 @@ public class EndOfDayClosingPlatformService {
         null,
         null,
         List.copyOf(balances));
+  }
+
+  /**
+   * Currencies the Primary Cashier must be funded in. Every tenant currency is declared, but nobody
+   * is allocated a currency the branch does not use, so only one this drawer declares, moved today
+   * or still holds needs that cashier's authorization.
+   */
+  private List<String> currenciesInUse(
+      EndOfDayClosingRequest request, Cashier cashier, LocalDate date) {
+    Set<String> active =
+        new HashSet<>(
+            jdbc.queryForList(
+                "SELECT DISTINCT UPPER(currency_code) FROM m_cashier_transactions"
+                    + " WHERE cashier_id=? AND txn_date=?",
+                String.class,
+                cashier.cashierId(),
+                date));
+    eligibleChecks(cashier).forEach(check -> active.add(check.currencyCode()));
+    return request.currencies().stream()
+        .filter(
+            c ->
+                declaresValue(c)
+                    || active.contains(c.currencyCode())
+                    || CashierCashLedger.hasUnsettledCash(
+                        named, cashier.cashierId(), c.currencyCode(), date))
+        .map(CurrencyDeclaration::currencyCode)
+        .toList();
+  }
+
+  private static boolean declaresValue(CurrencyDeclaration declaration) {
+    return declaration.vouchers().signum() != 0
+        || !declaration.checks().isEmpty()
+        || declaration.denominations().stream().anyMatch(d -> d.quantity().signum() != 0);
   }
 
   private List<Currency> currencies() {

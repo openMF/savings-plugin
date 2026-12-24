@@ -137,6 +137,19 @@ public final class CashierCashLedger {
       String currency,
       LocalDate date,
       LocalDate today) {
+    return drawer(jdbc, cashierId, currency, today).days.getOrDefault(date, BigDecimal.ZERO);
+  }
+
+  /**
+   * Whether the drawer still holds unsettled cash in the currency from any recorded business date.
+   */
+  static boolean hasUnsettledCash(
+      NamedParameterJdbcTemplate jdbc, long cashierId, String currency, LocalDate today) {
+    return !drawer(jdbc, cashierId, currency, today).days.isEmpty();
+  }
+
+  private static DrawerBalance drawer(
+      NamedParameterJdbcTemplate jdbc, long cashierId, String currency, LocalDate today) {
     String sql =
         """
         WITH drawers AS (SELECT :cashierId AS id), %s
@@ -157,7 +170,7 @@ public final class CashierCashLedger {
               Movement.valueOf(rs.getString("kind")),
               rs.getBigDecimal("amount"));
         });
-    return ledger.days.getOrDefault(date, BigDecimal.ZERO);
+    return ledger;
   }
 
   /** Returns cashiers in the office with unsettled cash on any recorded business date. */
