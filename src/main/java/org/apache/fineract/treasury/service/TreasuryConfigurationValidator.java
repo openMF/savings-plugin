@@ -1,0 +1,289 @@
+/**
+ * Copyright since 2026 Mifos Initiative
+ *
+ * <p>This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy
+ * of the MPL was not distributed with this file, You can obtain one at http://mozilla.org/MPL/2.0/.
+ */
+package org.apache.fineract.treasury.service;
+
+import java.math.BigDecimal;
+import java.time.LocalTime;
+import java.time.format.DateTimeParseException;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.regex.Pattern;
+import org.apache.fineract.infrastructure.core.data.ApiParameterError;
+import org.apache.fineract.treasury.domain.TreasuryChannel;
+import org.apache.fineract.treasury.domain.TreasuryClassification;
+import org.apache.fineract.treasury.domain.TreasuryConfiguration;
+import org.apache.fineract.treasury.domain.TreasuryConfiguration.Environment;
+import org.apache.fineract.treasury.domain.TreasuryDirection;
+import org.apache.fineract.treasury.domain.TreasuryTransactionType;
+
+/** Checks a whole configuration and reports every problem at once. */
+final class TreasuryConfigurationValidator {
+  private final TreasuryConfiguration configuration;
+  private final String tenantTimezone;
+  private final Map<String, Integer> currencyDigits;
+  private final List<ApiParameterError> errors = new ArrayList<>();
+
+  private TreasuryConfigurationValidator(
+      TreasuryConfiguration configuration,
+      String tenantTimezone,
+      Map<String, Integer> currencyDigits) {
+    this.configuration = configuration;
+    this.tenantTimezone = tenantTimezone;
+    this.currencyDigits = currencyDigits;
+  }
+
+  /**
+   * @param currencyDigits decimal places of the currencies enabled for the organisation
+   */
+  static void validate(
+      TreasuryConfiguration configuration,
+      String tenantTimezone,
+      Map<String, Integer> currencyDigits) {
+    var validator =
+        new TreasuryConfigurationValidator(configuration, tenantTimezone, currencyDigits);
+    validator.general();
+    validator.hostToHost();
+    validator.dailyBatch();
+    validator.accounts();
+    validator.services();
+    validator.classificationRules();
+    if (!validator.errors.isEmpty()) throw TreasuryErrors.invalid(validator.errors);
+  }
+
+  private void general() {
+    check(
+        Integer.valueOf(TreasuryConfiguration.SCHEMA_VERSION).equals(configuration.schemaVersion()),
+        "schemaVersion",
+        "Supported schema version: " + TreasuryConfiguration.SCHEMA_VERSION + ".");
+    check(
+        tenantTimezone != null && tenantTimezone.equals(configuration.businessTimezone()),
+        "businessTimezone",
+        "It must equal the tenant timezone, which defines the business date.");
+    unique("currencies", configuration.currencies());
+    for (String currency : configuration.currencies())
+      check(
+          currencyDigits.containsKey(currency),
+          "currencies",
+          "A currency is not enabled for the organisation.");
+    if (configuration.treasuryEnabled())
+      check(!configuration.currencies().isEmpty(), "currencies", "Enable at least one currency.");
+    var authorization = configuration.authorization();
+    if (authorization == null)
+      check(
+          configuration.services().isEmpty(),
+          "authorization",
+          "Services need an authorization policy.");
+    else
+      format(
+          "authorization.policyReference", authorization.policyReference(), TreasuryInput.LAYOUT);
+  }
+
+  private void hostToHost() {
+    var h2h = configuration.hostToHost();
+    check(
+        h2h.agentIntervalMinutes() >= 1 && h2h.agentIntervalMinutes() <= 1440,
+        "hostToHost.agentIntervalMinutes",
+        "Use 1-1440 minutes.");
+    check(
+        h2h.fileRetentionDays() == null || h2h.fileRetentionDays() > 0,
+        "hostToHost.fileRetentionDays",
+        "Use a positive number of days.");
+    reference("hostToHost.transportProfileReference", h2h.transportProfileReference());
+    reference("hostToHost.encryptionKeyReference", h2h.encryptionKeyReference());
+    reference("hostToHost.signingKeyReference", h2h.signingKeyReference());
+    reference("hostToHost.certificateReference", h2h.certificateReference());
+    if (!h2h.enabled()) return;
+    check(configuration.treasuryEnabled(), "hostToHost.enabled", "Treasury itself is not enabled.");
+    check(
+        h2h.environment() != Environment.DISABLED,
+        "hostToHost.environment",
+        "State TEST or PRODUCTION to enable host-to-host.");
+    check(
+        h2h.fileRetentionDays() != null,
+        "hostToHost.fileRetentionDays",
+        "State the retention policy to enable host-to-host.");
+    check(
+        h2h.transportProfileReference() != null
+            && h2h.encryptionKeyReference() != null
+            && h2h.signingKeyReference() != null
+            && h2h.certificateReference() != null,
+        "hostToHost",
+        "Transport, key and certificate references are required to enable host-to-host.");
+    check(
+        !configuration.services().isEmpty(),
+        "services",
+        "Configure at least one contracted service to enable host-to-host.");
+  }
+
+  private void dailyBatch() {
+    var daily = configuration.dailyBatch();
+    LocalTime cutoff = time("dailyBatch.cutoffTime", daily.cutoffTime());
+    LocalTime deadline = time("dailyBatch.authorizationDeadline", daily.authorizationDeadline());
+    LocalTime transmission = time("dailyBatch.transmissionTime", daily.transmissionTime());
+    if (cutoff != null && deadline != null && transmission != null)
+      check(
+          cutoff.isBefore(deadline) && !transmission.isBefore(deadline),
+          "dailyBatch",
+          "The order must be cutoff, authorization deadline, transmission.");
+    else check(!daily.enabled(), "dailyBatch", "All three times are required to enable the batch.");
+  }
+
+  private void accounts() {
+    unique(
+        "accounts.reference", configuration.accounts().stream().map(a -> a.reference()).toList());
+    for (int i = 0; i < configuration.accounts().size(); i++) {
+      var account = configuration.accounts().get(i);
+      String path = "accounts[" + i + "].";
+      format(path + "reference", account.reference(), TreasuryInput.ACCOUNT);
+      check(
+          account.currencyCode() != null
+              && configuration.currencies().contains(account.currencyCode()),
+          path + "currencyCode",
+          "Use one of the configured currencies.");
+      var groups = account.classifications();
+      check(
+          groups != null
+              && !groups.isEmpty()
+              && groups.stream().allMatch(TreasuryClassification::isTransmissible),
+          path + "classifications",
+          "State the groups the account may hold: CUSTOMER, CREDIT_ACCESSORY or ENTITY.");
+      check(
+          groups == null
+              || !groups.contains(TreasuryClassification.CUSTOMER)
+              || groups.stream().distinct().count() == 1,
+          path + "classifications",
+          "Customer funds need an account of their own.");
+    }
+  }
+
+  private void services() {
+    unique("services.code", configuration.services().stream().map(s -> s.code()).toList());
+    for (int i = 0; i < configuration.services().size(); i++) {
+      var service = configuration.services().get(i);
+      String path = "services[" + i + "].";
+      format(path + "code", service.code(), TreasuryInput.CODE);
+      format(path + "layoutVersion", service.layoutVersion(), TreasuryInput.LAYOUT);
+      check(
+          service.classification() != null && service.classification().isTransmissible(),
+          path + "classification",
+          "Only CUSTOMER, CREDIT_ACCESSORY and ENTITY can be transmitted.");
+      check(
+          service.transactionTypes() != null
+              && !service.transactionTypes().isEmpty()
+              && service.transactionTypes().stream()
+                  .allMatch(type -> transmissible(type, service.classification())),
+          path + "transactionTypes",
+          "Every type must be an outgoing bank payment of the service's own classification.");
+      var account = configuration.account(service.accountReference());
+      check(
+          account != null
+              && account.classifications() != null
+              && account.classifications().contains(service.classification()),
+          path + "accountReference",
+          "Use a configured account that may hold this classification.");
+      limits(
+          path + "limits",
+          service.limits(),
+          account == null ? null : currencyDigits.get(account.currencyCode()));
+    }
+  }
+
+  private static boolean transmissible(
+      TreasuryTransactionType type, TreasuryClassification classification) {
+    boolean customer = classification != TreasuryClassification.ENTITY;
+    boolean accessory = classification == TreasuryClassification.CREDIT_ACCESSORY;
+    return type.classification() == classification
+        && type.contradiction(
+                TreasuryDirection.OUTGOING, TreasuryChannel.BANORTE, customer, customer, accessory)
+            == null;
+  }
+
+  private void limits(String path, TreasuryConfiguration.Limits limits, Integer digits) {
+    if (limits == null) {
+      check(false, path, "Limits are required; there are no defaults.");
+      return;
+    }
+    boolean valid =
+        money(path + ".maximumTransactionAmount", limits.maximumTransactionAmount(), digits)
+            & money(path + ".maximumBatchAmount", limits.maximumBatchAmount(), digits)
+            & money(path + ".warningBatchAmount", limits.warningBatchAmount(), digits);
+    check(
+        limits.maximumBatchItems() != null && limits.maximumBatchItems() > 0,
+        path + ".maximumBatchItems",
+        "A positive number is required.");
+    if (!valid) return;
+    check(
+        limits.maximumTransactionAmount().compareTo(limits.maximumBatchAmount()) <= 0,
+        path + ".maximumTransactionAmount",
+        "It cannot exceed the batch maximum.");
+    check(
+        limits.warningBatchAmount().compareTo(limits.maximumBatchAmount()) <= 0,
+        path + ".warningBatchAmount",
+        "It cannot exceed the batch maximum.");
+  }
+
+  private boolean money(String field, BigDecimal value, Integer digits) {
+    boolean valid =
+        value != null
+            && value.signum() > 0
+            && value.compareTo(TreasuryInput.MAXIMUM) <= 0
+            && (digits == null || value.stripTrailingZeros().scale() <= digits);
+    check(valid, field, "A positive amount in the currency's precision is required.");
+    return valid;
+  }
+
+  private void classificationRules() {
+    var rules = configuration.classificationRules();
+    unique("classificationRules.id", rules.stream().map(r -> r.id()).toList());
+    unique(
+        "classificationRules",
+        rules.stream().map(r -> r.sourceSystem() + "/" + r.sourceCategory()).toList());
+    for (int i = 0; i < rules.size(); i++) {
+      String path = "classificationRules[" + i + "].";
+      format(path + "id", rules.get(i).id(), TreasuryInput.CODE);
+      format(path + "sourceSystem", rules.get(i).sourceSystem(), TreasuryInput.CODE);
+      format(path + "sourceCategory", rules.get(i).sourceCategory(), TreasuryInput.CATEGORY);
+      check(
+          rules.get(i).transactionType() != null
+              && rules.get(i).transactionType() != TreasuryTransactionType.UNCLASSIFIED,
+          path + "transactionType",
+          "State the transaction type this category means.");
+    }
+  }
+
+  private LocalTime time(String field, String value) {
+    if (value == null) return null;
+    try {
+      if (value.length() == 5) return LocalTime.parse(value);
+    } catch (DateTimeParseException e) {
+      // Reported below.
+    }
+    check(false, field, "Use HH:mm.");
+    return null;
+  }
+
+  private void reference(String field, String value) {
+    if (value != null) format(field, value, TreasuryInput.SECURE_REFERENCE);
+  }
+
+  private void format(String field, String value, Pattern pattern) {
+    check(
+        value != null && pattern.matcher(value).matches(),
+        field,
+        "The value is missing or has an unsupported format.");
+  }
+
+  private void unique(String field, List<String> values) {
+    check(new HashSet<>(values).size() == values.size(), field, "Values must be unique.");
+  }
+
+  private void check(boolean valid, String field, String message) {
+    if (!valid) errors.add(TreasuryErrors.error(field, message));
+  }
+}

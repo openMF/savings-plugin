@@ -1,0 +1,61 @@
+/**
+ * Copyright since 2026 Mifos Initiative
+ *
+ * <p>This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy
+ * of the MPL was not distributed with this file, You can obtain one at http://mozilla.org/MPL/2.0/.
+ */
+package org.apache.fineract.treasury.domain;
+
+import java.time.Instant;
+import java.time.LocalDate;
+
+/** Append-only evidence of a treasury action, including every status transition. */
+public record TreasuryAuditEvent(
+    long id,
+    Type type,
+    Resource resource,
+    long resourceId,
+    String resourceReference,
+    Long officeId,
+    Dimension dimension,
+    String fromStatus,
+    String toStatus,
+    String reason,
+    String contentHash,
+    String detailsJson,
+    long actorId,
+    String clientIp,
+    LocalDate businessDate,
+    Instant recordedAt) {
+
+  public enum Resource {
+    CONFIGURATION,
+    TRANSACTION,
+    ACCESSORY,
+    BATCH,
+    FILE
+  }
+
+  public enum Dimension {
+    CLASSIFICATION,
+    PROCESSING,
+    AUTHORIZATION,
+    RECONCILIATION
+  }
+
+  public enum Type {
+    CONFIGURATION_PROPOSED,
+    CONFIGURATION_APPROVED,
+    CONFIGURATION_REJECTED,
+    TRANSACTION_RECORDED,
+    TRANSACTION_CLASSIFIED,
+    ACCESSORY_GENERATED,
+    ACCESSORY_CANCELLED,
+    BATCH_CREATED,
+    FILE_REGISTERED,
+    ITEM_RESULT_RECORDED,
+    STATUS_CHANGED,
+    /** A refused attempt to break segregation of duties. */
+    ATTEMPT_BLOCKED
+  }
+}

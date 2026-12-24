@@ -1,0 +1,447 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.3.xsd">
+  <!-- WEB-1704 BE-01: treasury domain. Additive only: native clients, loans, users, offices, currencies and
+       accounting records are referenced, never modified. No configuration is seeded, so treasury and
+       host-to-host execution stay disabled until a configuration version is proposed and approved.
+       Every *_at column holds UTC. -->
+  <changeSet author="fineract" id="ss-127-treasury-schema">
+    <!-- One row per issued reference. The identity column allocates without locks, so concurrent writers never
+         block or fail each other under the platform's REPEATABLE READ isolation. Rolled back work leaves gaps. -->
+    <createTable tableName="m_treasury_reference">
+      <column name="id" type="BIGINT" autoIncrement="true"><constraints nullable="false" primaryKey="true"/></column>
+      <column name="scope" type="VARCHAR(20)"><constraints nullable="false"/></column>
+      <column name="business_date" type="DATE"><constraints nullable="false"/></column>
+    </createTable>
+
+    <createTable tableName="m_treasury_configuration_version">
+      <column name="version" type="BIGINT"><constraints nullable="false" primaryKey="true"/></column>
+      <column name="status" type="VARCHAR(20)"><constraints nullable="false"/></column>
+      <column name="configuration_json" type="CLOB"><constraints nullable="false"/></column>
+      <column name="configuration_hash" type="VARCHAR(64)"><constraints nullable="false"/></column>
+      <column name="maker_id" type="BIGINT"><constraints nullable="false" foreignKeyName="fk_tcv_maker" references="m_appuser(id)"/></column>
+      <column name="submitted_at" type="DATETIME(6)"><constraints nullable="false"/></column>
+      <column name="checker_id" type="BIGINT"><constraints foreignKeyName="fk_tcv_checker" references="m_appuser(id)"/></column>
+      <column name="decided_at" type="DATETIME(6)"/>
+      <column name="reason" type="VARCHAR(1000)"/>
+    </createTable>
+
+    <createTable tableName="m_treasury_credit_accessory">
+      <column name="id" type="BIGINT" autoIncrement="true"><constraints nullable="false" primaryKey="true"/></column>
+      <column name="folio" type="VARCHAR(40)"><constraints nullable="false"/></column>
+      <column name="idempotency_key" type="VARCHAR(100)"><constraints nullable="false"/></column>
+      <column name="request_hash" type="VARCHAR(64)"><constraints nullable="false"/></column>
+      <column name="office_id" type="BIGINT"><constraints nullable="false" foreignKeyName="fk_tca_office" references="m_office(id)"/></column>
+      <column name="client_id" type="BIGINT"><constraints nullable="false" foreignKeyName="fk_tca_client" references="m_client(id)"/></column>
+      <column name="loan_id" type="BIGINT"><constraints nullable="false" foreignKeyName="fk_tca_loan" references="m_loan(id)"/></column>
+      <column name="accessory_type" type="VARCHAR(20)"><constraints nullable="false"/></column>
+      <column name="currency_code" type="VARCHAR(3)"><constraints nullable="false" foreignKeyName="fk_tca_currency" references="m_currency(code)"/></column>
+      <column name="amount" type="DECIMAL(19,6)"><constraints nullable="false"/></column>
+      <column name="business_date" type="DATE"><constraints nullable="false"/></column>
+      <column name="status" type="VARCHAR(20)"><constraints nullable="false"/></column>
+      <column name="created_by" type="BIGINT"><constraints nullable="false" foreignKeyName="fk_tca_creator" references="m_appuser(id)"/></column>
+      <column name="created_at" type="DATETIME(6)"><constraints nullable="false"/></column>
+      <column name="updated_at" type="DATETIME(6)"><constraints nullable="false"/></column>
+    </createTable>
+    <addUniqueConstraint tableName="m_treasury_credit_accessory" columnNames="folio" constraintName="uq_tca_folio"/>
+    <addUniqueConstraint tableName="m_treasury_credit_accessory" columnNames="loan_id,idempotency_key" constraintName="uq_tca_idempotency"/>
+    <!-- Referenced by the transaction, which must match its folio on customer, credit, currency and amount. -->
+    <addUniqueConstraint tableName="m_treasury_credit_accessory" columnNames="id,client_id,loan_id,currency_code,amount" constraintName="uq_tca_identity"/>
+    <createIndex tableName="m_treasury_credit_accessory" indexName="idx_tca_client"><column name="client_id"/><column name="business_date"/></createIndex>
+
+    <createTable tableName="m_treasury_transaction">
+      <column name="id" type="BIGINT" autoIncrement="true"><constraints nullable="false" primaryKey="true"/></column>
+      <column name="internal_reference" type="VARCHAR(40)"><constraints nullable="false"/></column>
+      <column name="source_system" type="VARCHAR(40)"><constraints nullable="false"/></column>
+      <column name="source_category" type="VARCHAR(60)"><constraints nullable="false"/></column>
+      <column name="idempotency_key" type="VARCHAR(100)"><constraints nullable="false"/></column>
+      <column name="request_hash" type="VARCHAR(64)"><constraints nullable="false"/></column>
+      <column name="office_id" type="BIGINT"><constraints nullable="false" foreignKeyName="fk_tt_office" references="m_office(id)"/></column>
+      <column name="business_date" type="DATE"><constraints nullable="false"/></column>
+      <column name="transaction_type" type="VARCHAR(40)"><constraints nullable="false"/></column>
+      <column name="classification" type="VARCHAR(20)"><constraints nullable="false"/></column>
+      <column name="direction" type="VARCHAR(10)"><constraints nullable="false"/></column>
+      <column name="channel" type="VARCHAR(20)"><constraints nullable="false"/></column>
+      <column name="execution_mode" type="VARCHAR(20)"><constraints nullable="false"/></column>
+      <column name="currency_code" type="VARCHAR(3)"><constraints nullable="false" foreignKeyName="fk_tt_currency" references="m_currency(code)"/></column>
+      <column name="amount" type="DECIMAL(19,6)"><constraints nullable="false"/></column>
+      <column name="client_id" type="BIGINT"><constraints foreignKeyName="fk_tt_client" references="m_client(id)"/></column>
+      <column name="loan_id" type="BIGINT"><constraints foreignKeyName="fk_tt_loan" references="m_loan(id)"/></column>
+      <column name="accessory_id" type="BIGINT"/>
+      <column name="source_account_reference" type="VARCHAR(100)"/>
+      <column name="destination_account_reference" type="VARCHAR(100)"/>
+      <column name="external_reference" type="VARCHAR(100)"/>
+      <column name="processing_status" type="VARCHAR(30)"><constraints nullable="false"/></column>
+      <column name="authorization_status" type="VARCHAR(20)"><constraints nullable="false"/></column>
+      <column name="reconciliation_status" type="VARCHAR(20)"><constraints nullable="false"/></column>
+      <column name="created_by" type="BIGINT"><constraints nullable="false" foreignKeyName="fk_tt_creator" references="m_appuser(id)"/></column>
+      <column name="updated_by" type="BIGINT"><constraints nullable="false" foreignKeyName="fk_tt_editor" references="m_appuser(id)"/></column>
+      <column name="created_at" type="DATETIME(6)"><constraints nullable="false"/></column>
+      <column name="updated_at" type="DATETIME(6)"><constraints nullable="false"/></column>
+      <column name="version" type="BIGINT" defaultValueNumeric="0"><constraints nullable="false"/></column>
+    </createTable>
+    <addUniqueConstraint tableName="m_treasury_transaction" columnNames="internal_reference" constraintName="uq_tt_reference"/>
+    <addUniqueConstraint tableName="m_treasury_transaction" columnNames="source_system,idempotency_key" constraintName="uq_tt_idempotency"/>
+    <addUniqueConstraint tableName="m_treasury_transaction" columnNames="accessory_id" constraintName="uq_tt_accessory"/>
+    <!-- Referenced by batch items, which freeze these columns once a transaction has been batched. -->
+    <addUniqueConstraint tableName="m_treasury_transaction" columnNames="id,classification,channel,currency_code,amount" constraintName="uq_tt_identity"/>
+    <addForeignKeyConstraint baseTableName="m_treasury_transaction" baseColumnNames="accessory_id,client_id,loan_id,currency_code,amount" referencedTableName="m_treasury_credit_accessory" referencedColumnNames="id,client_id,loan_id,currency_code,amount" constraintName="fk_tt_accessory"/>
+    <createIndex tableName="m_treasury_transaction" indexName="idx_tt_processing"><column name="business_date"/><column name="channel"/><column name="processing_status"/></createIndex>
+    <createIndex tableName="m_treasury_transaction" indexName="idx_tt_classification"><column name="business_date"/><column name="classification"/><column name="processing_status"/></createIndex>
+    <createIndex tableName="m_treasury_transaction" indexName="idx_tt_reconciliation"><column name="reconciliation_status"/><column name="business_date"/></createIndex>
+    <!-- Not unique: Banorte and STP reference scopes are not contractually confirmed yet. -->
+    <createIndex tableName="m_treasury_transaction" indexName="idx_tt_external"><column name="channel"/><column name="external_reference"/></createIndex>
+
+    <createTable tableName="m_treasury_batch">
+      <column name="id" type="BIGINT" autoIncrement="true"><constraints nullable="false" primaryKey="true"/></column>
+      <column name="internal_reference" type="VARCHAR(40)"><constraints nullable="false"/></column>
+      <column name="service_code" type="VARCHAR(40)"><constraints nullable="false"/></column>
+      <column name="idempotency_key" type="VARCHAR(100)"><constraints nullable="false"/></column>
+      <column name="request_hash" type="VARCHAR(64)"><constraints nullable="false"/></column>
+      <column name="office_id" type="BIGINT"><constraints nullable="false" foreignKeyName="fk_tb_office" references="m_office(id)"/></column>
+      <column name="business_date" type="DATE"><constraints nullable="false"/></column>
+      <column name="channel" type="VARCHAR(20)"><constraints nullable="false"/></column>
+      <column name="classification" type="VARCHAR(20)"><constraints nullable="false"/></column>
+      <column name="currency_code" type="VARCHAR(3)"><constraints nullable="false" foreignKeyName="fk_tb_currency" references="m_currency(code)"/></column>
+      <column name="account_reference" type="VARCHAR(100)"><constraints nullable="false"/></column>
+      <column name="transaction_count" type="INT"><constraints nullable="false"/></column>
+      <column name="total_amount" type="DECIMAL(19,6)"><constraints nullable="false"/></column>
+      <column name="content_hash" type="VARCHAR(64)"><constraints nullable="false"/></column>
+      <column name="layout_version" type="VARCHAR(60)"><constraints nullable="false"/></column>
+      <column name="configuration_version" type="BIGINT"><constraints nullable="false" foreignKeyName="fk_tb_configuration" references="m_treasury_configuration_version(version)"/></column>
+      <column name="external_reference" type="VARCHAR(100)"/>
+      <column name="processing_status" type="VARCHAR(30)"><constraints nullable="false"/></column>
+      <column name="authorization_status" type="VARCHAR(20)"><constraints nullable="false"/></column>
+      <column name="created_by" type="BIGINT"><constraints nullable="false" foreignKeyName="fk_tb_creator" references="m_appuser(id)"/></column>
+      <column name="created_at" type="DATETIME(6)"><constraints nullable="false"/></column>
+      <column name="updated_at" type="DATETIME(6)"><constraints nullable="false"/></column>
+      <column name="processed_at" type="DATETIME(6)"/>
+      <column name="version" type="BIGINT" defaultValueNumeric="0"><constraints nullable="false"/></column>
+    </createTable>
+    <addUniqueConstraint tableName="m_treasury_batch" columnNames="internal_reference" constraintName="uq_tb_reference"/>
+    <addUniqueConstraint tableName="m_treasury_batch" columnNames="service_code,idempotency_key" constraintName="uq_tb_idempotency"/>
+    <addUniqueConstraint tableName="m_treasury_batch" columnNames="id,classification,channel,currency_code" constraintName="uq_tb_identity"/>
+    <createIndex tableName="m_treasury_batch" indexName="idx_tb_processing"><column name="business_date"/><column name="processing_status"/></createIndex>
+    <createIndex tableName="m_treasury_batch" indexName="idx_tb_authorization"><column name="authorization_status"/><column name="business_date"/></createIndex>
+    <createIndex tableName="m_treasury_batch" indexName="idx_tb_classification"><column name="business_date"/><column name="classification"/><column name="channel"/></createIndex>
+
+    <createTable tableName="m_treasury_batch_item">
+      <column name="id" type="BIGINT" autoIncrement="true"><constraints nullable="false" primaryKey="true"/></column>
+      <column name="batch_id" type="BIGINT"><constraints nullable="false"/></column>
+      <column name="transaction_id" type="BIGINT"><constraints nullable="false"/></column>
+      <column name="line_number" type="INT"><constraints nullable="false"/></column>
+      <column name="classification" type="VARCHAR(20)"><constraints nullable="false"/></column>
+      <column name="channel" type="VARCHAR(20)"><constraints nullable="false"/></column>
+      <column name="currency_code" type="VARCHAR(3)"><constraints nullable="false"/></column>
+      <column name="amount" type="DECIMAL(19,6)"><constraints nullable="false"/></column>
+      <!-- Equals transaction_id while this membership is live; NULL once definitively rejected, failed or cancelled. -->
+      <column name="active_transaction_id" type="BIGINT"/>
+      <column name="processing_status" type="VARCHAR(30)"><constraints nullable="false"/></column>
+      <column name="external_reference" type="VARCHAR(100)"/>
+      <column name="result_code" type="VARCHAR(20)"/>
+      <column name="acknowledged_at" type="DATETIME(6)"/>
+      <column name="updated_at" type="DATETIME(6)"><constraints nullable="false"/></column>
+    </createTable>
+    <addUniqueConstraint tableName="m_treasury_batch_item" columnNames="batch_id,transaction_id" constraintName="uq_tbi_member"/>
+    <addUniqueConstraint tableName="m_treasury_batch_item" columnNames="batch_id,line_number" constraintName="uq_tbi_line"/>
+    <addUniqueConstraint tableName="m_treasury_batch_item" columnNames="active_transaction_id" constraintName="uq_tbi_active"/>
+    <!-- Both keys carry classification, channel and currency, so the database refuses a mixed batch. -->
+    <addForeignKeyConstraint baseTableName="m_treasury_batch_item" baseColumnNames="batch_id,classification,channel,currency_code" referencedTableName="m_treasury_batch" referencedColumnNames="id,classification,channel,currency_code" constraintName="fk_tbi_batch"/>
+    <addForeignKeyConstraint baseTableName="m_treasury_batch_item" baseColumnNames="transaction_id,classification,channel,currency_code,amount" referencedTableName="m_treasury_transaction" referencedColumnNames="id,classification,channel,currency_code,amount" constraintName="fk_tbi_transaction"/>
+
+    <createTable tableName="m_treasury_file">
+      <column name="id" type="BIGINT" autoIncrement="true"><constraints nullable="false" primaryKey="true"/></column>
+      <column name="batch_id" type="BIGINT"><constraints foreignKeyName="fk_tf_batch" references="m_treasury_batch(id)"/></column>
+      <!-- Equals batch_id while this is the batch's one live payment instruction file. -->
+      <column name="instruction_batch_id" type="BIGINT"/>
+      <column name="office_id" type="BIGINT"><constraints nullable="false" foreignKeyName="fk_tf_office" references="m_office(id)"/></column>
+      <column name="direction" type="VARCHAR(10)"><constraints nullable="false"/></column>
+      <column name="file_type" type="VARCHAR(30)"><constraints nullable="false"/></column>
+      <column name="service_code" type="VARCHAR(40)"/>
+      <column name="file_name" type="VARCHAR(150)"><constraints nullable="false"/></column>
+      <column name="layout_version" type="VARCHAR(60)"/>
+      <column name="content_sha256" type="VARCHAR(64)"><constraints nullable="false"/></column>
+      <column name="processing_status" type="VARCHAR(20)"><constraints nullable="false"/></column>
+      <column name="storage_reference" type="VARCHAR(255)"/>
+      <column name="external_reference" type="VARCHAR(100)"/>
+      <column name="error_class" type="VARCHAR(20)"/>
+      <column name="created_by" type="BIGINT"><constraints nullable="false" foreignKeyName="fk_tf_creator" references="m_appuser(id)"/></column>
+      <column name="created_at" type="DATETIME(6)"><constraints nullable="false"/></column>
+      <column name="processed_at" type="DATETIME(6)"/>
+      <column name="version" type="BIGINT" defaultValueNumeric="0"><constraints nullable="false"/></column>
+    </createTable>
+    <addUniqueConstraint tableName="m_treasury_file" columnNames="direction,file_name,content_sha256" constraintName="uq_tf_content"/>
+    <addUniqueConstraint tableName="m_treasury_file" columnNames="instruction_batch_id" constraintName="uq_tf_instruction"/>
+    <createIndex tableName="m_treasury_file" indexName="idx_tf_batch"><column name="batch_id"/></createIndex>
+    <createIndex tableName="m_treasury_file" indexName="idx_tf_status"><column name="processing_status"/><column name="direction"/></createIndex>
+
+    <createTable tableName="m_treasury_authorization">
+      <column name="id" type="BIGINT" autoIncrement="true"><constraints nullable="false" primaryKey="true"/></column>
+      <column name="batch_id" type="BIGINT"><constraints nullable="false" foreignKeyName="fk_ta_batch" references="m_treasury_batch(id)"/></column>
+      <column name="batch_version" type="BIGINT"><constraints nullable="false"/></column>
+      <column name="content_hash" type="VARCHAR(64)"><constraints nullable="false"/></column>
+      <column name="configuration_version" type="BIGINT"><constraints nullable="false" foreignKeyName="fk_ta_configuration" references="m_treasury_configuration_version(version)"/></column>
+      <column name="policy_reference" type="VARCHAR(100)"><constraints nullable="false"/></column>
+      <column name="requirement" type="VARCHAR(20)"><constraints nullable="false"/></column>
+      <column name="status" type="VARCHAR(20)"><constraints nullable="false"/></column>
+      <column name="maker_id" type="BIGINT"><constraints nullable="false" foreignKeyName="fk_ta_maker" references="m_appuser(id)"/></column>
+      <column name="submitted_at" type="DATETIME(6)"><constraints nullable="false"/></column>
+      <column name="checker_id" type="BIGINT"><constraints foreignKeyName="fk_ta_checker" references="m_appuser(id)"/></column>
+      <column name="checker_decision" type="VARCHAR(10)"/>
+      <column name="checker_reason" type="VARCHAR(1000)"/>
+      <column name="checked_at" type="DATETIME(6)"/>
+      <column name="exception_approver_id" type="BIGINT"><constraints foreignKeyName="fk_ta_exception" references="m_appuser(id)"/></column>
+      <column name="exception_decision" type="VARCHAR(10)"/>
+      <column name="exception_reason" type="VARCHAR(1000)"/>
+      <column name="exception_decided_at" type="DATETIME(6)"/>
+    </createTable>
+    <!-- A batch never changes content after creation: a correction is a new batch with new signatures. -->
+    <addUniqueConstraint tableName="m_treasury_authorization" columnNames="batch_id" constraintName="uq_ta_batch"/>
+    <createIndex tableName="m_treasury_authorization" indexName="idx_ta_status"><column name="status"/></createIndex>
+
+    <createTable tableName="m_treasury_audit_event">
+      <column name="id" type="BIGINT" autoIncrement="true"><constraints nullable="false" primaryKey="true"/></column>
+      <column name="event_type" type="VARCHAR(40)"><constraints nullable="false"/></column>
+      <column name="resource_type" type="VARCHAR(20)"><constraints nullable="false"/></column>
+      <column name="resource_id" type="BIGINT"><constraints nullable="false"/></column>
+      <column name="resource_reference" type="VARCHAR(150)"/>
+      <column name="office_id" type="BIGINT"><constraints foreignKeyName="fk_tae_office" references="m_office(id)"/></column>
+      <column name="dimension" type="VARCHAR(20)"/>
+      <column name="from_status" type="VARCHAR(40)"/>
+      <column name="to_status" type="VARCHAR(40)"/>
+      <column name="reason" type="VARCHAR(1000)"/>
+      <column name="content_hash" type="VARCHAR(64)"/>
+      <column name="details_json" type="CLOB"/>
+      <column name="actor_id" type="BIGINT"><constraints nullable="false" foreignKeyName="fk_tae_actor" references="m_appuser(id)"/></column>
+      <column name="client_ip" type="VARCHAR(45)"/>
+      <column name="business_date" type="DATE"><constraints nullable="false"/></column>
+      <column name="recorded_at" type="DATETIME(6)"><constraints nullable="false"/></column>
+    </createTable>
+    <createIndex tableName="m_treasury_audit_event" indexName="idx_tae_resource"><column name="resource_type"/><column name="resource_id"/><column name="id"/></createIndex>
+    <createIndex tableName="m_treasury_audit_event" indexName="idx_tae_date"><column name="business_date"/><column name="id"/></createIndex>
+    <rollback>
+      <dropTable tableName="m_treasury_audit_event"/>
+      <dropTable tableName="m_treasury_authorization"/>
+      <dropTable tableName="m_treasury_file"/>
+      <dropTable tableName="m_treasury_batch_item"/>
+      <dropTable tableName="m_treasury_batch"/>
+      <dropTable tableName="m_treasury_transaction"/>
+      <dropTable tableName="m_treasury_credit_accessory"/>
+      <dropTable tableName="m_treasury_configuration_version"/>
+      <dropTable tableName="m_treasury_reference"/>
+    </rollback>
+  </changeSet>
+
+  <changeSet author="fineract" id="ss-127-treasury-constraints">
+    <sql>
+      ALTER TABLE m_treasury_reference ADD CONSTRAINT ck_tr_scope CHECK (scope IN ('TRANSACTION', 'BATCH', 'ACCESSORY'));
+
+      ALTER TABLE m_treasury_configuration_version ADD CONSTRAINT ck_tcv_review CHECK (
+        version &gt; 0 AND (
+          (status = 'PENDING_APPROVAL' AND checker_id IS NULL AND decided_at IS NULL)
+          OR (status IN ('APPROVED', 'REJECTED') AND checker_id IS NOT NULL AND decided_at IS NOT NULL AND checker_id &lt;&gt; maker_id)));
+
+      ALTER TABLE m_treasury_credit_accessory ADD CONSTRAINT ck_tca_amount CHECK (amount &gt; 0);
+      ALTER TABLE m_treasury_credit_accessory ADD CONSTRAINT ck_tca_status CHECK (status IN ('GENERATED', 'LINKED', 'CANCELLED'));
+      ALTER TABLE m_treasury_credit_accessory ADD CONSTRAINT ck_tca_type CHECK
+        (accessory_type IN ('APPRAISAL', 'GPS', 'INSURANCE', 'LEGAL', 'COMMISSION', 'OTHER'));
+
+      ALTER TABLE m_treasury_transaction ADD CONSTRAINT ck_tt_amount CHECK (amount &gt; 0);
+      ALTER TABLE m_treasury_transaction ADD CONSTRAINT ck_tt_loan CHECK (loan_id IS NULL OR client_id IS NOT NULL);
+      ALTER TABLE m_treasury_transaction ADD CONSTRAINT ck_tt_vocabulary CHECK
+        (direction IN ('INCOMING', 'OUTGOING') AND channel IN ('BANORTE', 'STP', 'INTERNAL'));
+      ALTER TABLE m_treasury_transaction ADD CONSTRAINT ck_tt_classification CHECK (
+        (classification = 'CUSTOMER' AND client_id IS NOT NULL AND accessory_id IS NULL AND (
+          (transaction_type = 'REFERENCED_DEPOSIT' AND direction = 'INCOMING')
+          OR (transaction_type = 'CUSTOMER_WITHDRAWAL' AND direction = 'OUTGOING')
+          OR (transaction_type = 'CREDIT_DISBURSEMENT' AND direction = 'OUTGOING' AND loan_id IS NOT NULL)
+          OR (transaction_type = 'STP_INCOMING' AND direction = 'INCOMING' AND channel = 'STP')
+          OR (transaction_type = 'STP_OUTGOING' AND direction = 'OUTGOING' AND channel = 'STP')))
+        OR (classification = 'CREDIT_ACCESSORY' AND transaction_type = 'CREDIT_ACCESSORY' AND direction = 'OUTGOING'
+          AND client_id IS NOT NULL AND loan_id IS NOT NULL AND accessory_id IS NOT NULL)
+        OR (classification = 'ENTITY' AND client_id IS NULL AND loan_id IS NULL AND accessory_id IS NULL AND (
+          (transaction_type = 'OPERATIONAL_INCOME' AND direction = 'INCOMING')
+          OR (transaction_type IN ('OPERATIONAL_EXPENSE', 'SUPPLIER_PAYMENT', 'SERVICE_PAYMENT') AND direction = 'OUTGOING')
+          OR transaction_type = 'INTERNAL_TREASURY_MOVEMENT'))
+        OR (classification = 'ADMINISTRATIVE' AND transaction_type IN ('PAYROLL', 'OTHER_ADMINISTRATIVE')
+          AND client_id IS NULL AND loan_id IS NULL AND accessory_id IS NULL)
+        OR (classification = 'UNCLASSIFIED' AND transaction_type = 'UNCLASSIFIED'));
+      ALTER TABLE m_treasury_transaction ADD CONSTRAINT ck_tt_processing CHECK (
+        (execution_mode = 'EXTERNAL' AND authorization_status = 'NOT_REQUIRED'
+          AND processing_status IN ('DRAFT', 'ACCEPTED', 'SETTLED', 'REJECTED', 'CANCELLED'))
+        OR (execution_mode = 'HOST_TO_HOST' AND channel = 'BANORTE' AND direction = 'OUTGOING' AND (
+          (processing_status IN ('DRAFT', 'CANCELLED')
+            AND authorization_status IN ('UNSUBMITTED', 'PENDING_CHECKER', 'PENDING_EXCEPTION', 'AUTHORIZED'))
+          OR (processing_status IN ('READY_FOR_TRANSMISSION', 'TRANSMITTING', 'TRANSMITTED', 'ACKNOWLEDGED', 'UNCERTAIN',
+              'ACCEPTED', 'SETTLED', 'REJECTED', 'FAILED')
+            AND authorization_status = 'AUTHORIZED' AND classification IN ('CUSTOMER', 'CREDIT_ACCESSORY', 'ENTITY')))));
+      ALTER TABLE m_treasury_transaction ADD CONSTRAINT ck_tt_reconciliation CHECK (
+        reconciliation_status IN ('PENDING', 'SUGGESTED', 'DISCREPANCY')
+        OR (reconciliation_status = 'RECONCILED' AND processing_status = 'SETTLED' AND classification &lt;&gt; 'UNCLASSIFIED'));
+
+      ALTER TABLE m_treasury_batch ADD CONSTRAINT ck_tb_content CHECK (
+        transaction_count &gt; 0 AND total_amount &gt; 0 AND channel = 'BANORTE'
+        AND classification IN ('CUSTOMER', 'CREDIT_ACCESSORY', 'ENTITY'));
+      ALTER TABLE m_treasury_batch ADD CONSTRAINT ck_tb_processing CHECK (
+        (processing_status = 'DRAFT' AND authorization_status IN ('UNSUBMITTED', 'PENDING_CHECKER', 'PENDING_EXCEPTION', 'AUTHORIZED'))
+        OR (processing_status = 'CANCELLED' AND authorization_status IN ('REJECTED', 'VOIDED'))
+        OR (processing_status IN ('READY_FOR_TRANSMISSION', 'TRANSMITTING', 'TRANSMITTED', 'ACKNOWLEDGED', 'UNCERTAIN',
+            'ACCEPTED', 'SETTLED', 'REJECTED', 'FAILED') AND authorization_status = 'AUTHORIZED'));
+
+      ALTER TABLE m_treasury_batch_item ADD CONSTRAINT ck_tbi_active CHECK (
+        line_number &gt; 0 AND (
+          (processing_status IN ('REJECTED', 'FAILED', 'CANCELLED') AND active_transaction_id IS NULL)
+          OR (processing_status IN ('DRAFT', 'READY_FOR_TRANSMISSION', 'TRANSMITTING', 'TRANSMITTED', 'ACKNOWLEDGED',
+              'UNCERTAIN', 'ACCEPTED', 'SETTLED')
+            AND active_transaction_id IS NOT NULL AND active_transaction_id = transaction_id)));
+
+      ALTER TABLE m_treasury_file ADD CONSTRAINT ck_tf_type CHECK (
+        (direction = 'OUTBOUND' AND file_type = 'PAYMENT_INSTRUCTION' AND batch_id IS NOT NULL
+          AND service_code IS NOT NULL AND layout_version IS NOT NULL
+          AND processing_status IN ('REGISTERED', 'SECURED', 'TRANSMITTED', 'FAILED')
+          AND ((processing_status = 'FAILED' AND instruction_batch_id IS NULL)
+            OR (processing_status &lt;&gt; 'FAILED' AND instruction_batch_id IS NOT NULL AND instruction_batch_id = batch_id)))
+        OR (direction = 'INBOUND' AND file_type IN ('ACKNOWLEDGEMENT', 'LAYOUT_ERROR', 'RESULT', 'STATEMENT', 'DEPOSIT_NOTICE')
+          AND processing_status IN ('REGISTERED', 'SECURED', 'PROCESSED', 'FAILED') AND instruction_batch_id IS NULL));
+      ALTER TABLE m_treasury_file ADD CONSTRAINT ck_tf_error CHECK (
+        (processing_status = 'FAILED' AND error_class IN ('LAYOUT', 'ENCRYPTION', 'SIGNATURE', 'TRANSPORT', 'CONTENT', 'UNKNOWN') AND error_class IS NOT NULL)
+        OR (processing_status &lt;&gt; 'FAILED' AND error_class IS NULL));
+      ALTER TABLE m_treasury_file ADD CONSTRAINT ck_tf_secured CHECK (
+        processing_status IN ('REGISTERED', 'FAILED') OR storage_reference IS NOT NULL);
+
+      ALTER TABLE m_treasury_authorization ADD CONSTRAINT ck_ta_signers CHECK (
+        (checker_id IS NULL OR checker_id &lt;&gt; maker_id)
+        AND (exception_approver_id IS NULL
+          OR (checker_id IS NOT NULL AND exception_approver_id &lt;&gt; maker_id AND exception_approver_id &lt;&gt; checker_id)));
+      ALTER TABLE m_treasury_authorization ADD CONSTRAINT ck_ta_decisions CHECK (
+        requirement IN ('STANDARD', 'REINFORCED', 'EXCEPTION')
+        AND ((checker_id IS NULL AND checker_decision IS NULL AND checked_at IS NULL)
+          OR (checker_id IS NOT NULL AND checker_decision IS NOT NULL AND checker_decision IN ('APPROVED', 'REJECTED') AND checked_at IS NOT NULL))
+        AND ((exception_approver_id IS NULL AND exception_decision IS NULL AND exception_decided_at IS NULL)
+          OR (exception_approver_id IS NOT NULL AND requirement = 'EXCEPTION' AND exception_decision IS NOT NULL
+            AND exception_decision IN ('APPROVED', 'REJECTED') AND exception_decided_at IS NOT NULL)));
+      ALTER TABLE m_treasury_authorization ADD CONSTRAINT ck_ta_status CHECK (
+        status = 'VOIDED'
+        OR (status = 'PENDING_CHECKER' AND checker_id IS NULL)
+        OR (status = 'PENDING_EXCEPTION' AND requirement = 'EXCEPTION' AND checker_id IS NOT NULL
+          AND checker_decision = 'APPROVED' AND exception_approver_id IS NULL)
+        OR (status = 'AUTHORIZED' AND checker_id IS NOT NULL AND checker_decision = 'APPROVED'
+          AND (requirement = 'STANDARD' OR checker_reason IS NOT NULL)
+          AND (requirement &lt;&gt; 'EXCEPTION' OR (exception_approver_id IS NOT NULL AND exception_decision = 'APPROVED' AND exception_reason IS NOT NULL)))
+        OR (status = 'REJECTED' AND ((checker_id IS NOT NULL AND checker_decision = 'REJECTED' AND checker_reason IS NOT NULL)
+          OR (exception_approver_id IS NOT NULL AND exception_decision = 'REJECTED' AND exception_reason IS NOT NULL))));
+    </sql>
+    <!-- The constraints belong to tables dropped by the schema changeset's rollback. -->
+    <rollback/>
+  </changeSet>
+
+  <!-- Audit history is append-only, a decided configuration version is final and signatures cannot be rewritten,
+       including for direct SQL writers. -->
+  <changeSet author="fineract" id="ss-127-treasury-immutable-pg" dbms="postgresql">
+    <sql splitStatements="false"><![CDATA[
+CREATE FUNCTION treasury_append_only() RETURNS trigger AS $$
+BEGIN
+  RAISE EXCEPTION 'Treasury history is append-only';
+END;
+$$ LANGUAGE plpgsql;
+    ]]></sql>
+    <sql splitStatements="false"><![CDATA[
+CREATE FUNCTION treasury_configuration_final() RETURNS trigger AS $$
+BEGIN
+  IF OLD.status <> 'PENDING_APPROVAL' OR NEW.version <> OLD.version
+     OR NEW.configuration_json <> OLD.configuration_json OR NEW.configuration_hash <> OLD.configuration_hash
+     OR NEW.maker_id <> OLD.maker_id OR NEW.submitted_at <> OLD.submitted_at THEN
+    RAISE EXCEPTION 'Treasury configuration versions are immutable';
+  END IF;
+  RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+    ]]></sql>
+    <sql splitStatements="false"><![CDATA[
+CREATE FUNCTION treasury_authorization_final() RETURNS trigger AS $$
+BEGIN
+  IF OLD.status IN ('REJECTED', 'VOIDED') OR (OLD.status = 'AUTHORIZED' AND NEW.status <> 'VOIDED')
+     OR (OLD.batch_id, OLD.batch_version, OLD.content_hash, OLD.configuration_version, OLD.policy_reference,
+         OLD.requirement, OLD.maker_id, OLD.submitted_at)
+        IS DISTINCT FROM (NEW.batch_id, NEW.batch_version, NEW.content_hash, NEW.configuration_version,
+         NEW.policy_reference, NEW.requirement, NEW.maker_id, NEW.submitted_at)
+     OR (OLD.checker_id IS NOT NULL AND (OLD.checker_id, OLD.checker_decision, OLD.checker_reason, OLD.checked_at)
+        IS DISTINCT FROM (NEW.checker_id, NEW.checker_decision, NEW.checker_reason, NEW.checked_at))
+     OR (OLD.exception_approver_id IS NOT NULL
+         AND (OLD.exception_approver_id, OLD.exception_decision, OLD.exception_reason, OLD.exception_decided_at)
+        IS DISTINCT FROM (NEW.exception_approver_id, NEW.exception_decision, NEW.exception_reason, NEW.exception_decided_at)) THEN
+    RAISE EXCEPTION 'Treasury authorization signatures are immutable';
+  END IF;
+  RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+    ]]></sql>
+    <sql>CREATE TRIGGER trg_tae_immutable BEFORE UPDATE OR DELETE OR TRUNCATE ON m_treasury_audit_event FOR EACH STATEMENT EXECUTE FUNCTION treasury_append_only();</sql>
+    <sql>CREATE TRIGGER trg_tcv_no_delete BEFORE DELETE OR TRUNCATE ON m_treasury_configuration_version FOR EACH STATEMENT EXECUTE FUNCTION treasury_append_only();</sql>
+    <sql>CREATE TRIGGER trg_tcv_final BEFORE UPDATE ON m_treasury_configuration_version FOR EACH ROW EXECUTE FUNCTION treasury_configuration_final();</sql>
+    <sql>CREATE TRIGGER trg_ta_no_delete BEFORE DELETE OR TRUNCATE ON m_treasury_authorization FOR EACH STATEMENT EXECUTE FUNCTION treasury_append_only();</sql>
+    <sql>CREATE TRIGGER trg_ta_final BEFORE UPDATE ON m_treasury_authorization FOR EACH ROW EXECUTE FUNCTION treasury_authorization_final();</sql>
+    <rollback>
+      <sql>DROP TRIGGER trg_ta_final ON m_treasury_authorization;</sql>
+      <sql>DROP TRIGGER trg_ta_no_delete ON m_treasury_authorization;</sql>
+      <sql>DROP TRIGGER trg_tcv_final ON m_treasury_configuration_version;</sql>
+      <sql>DROP TRIGGER trg_tcv_no_delete ON m_treasury_configuration_version;</sql>
+      <sql>DROP TRIGGER trg_tae_immutable ON m_treasury_audit_event;</sql>
+      <sql>DROP FUNCTION treasury_authorization_final();</sql>
+      <sql>DROP FUNCTION treasury_configuration_final();</sql>
+      <sql>DROP FUNCTION treasury_append_only();</sql>
+    </rollback>
+  </changeSet>
+  <changeSet author="fineract" id="ss-127-treasury-immutable-mysql" dbms="mysql,mariadb">
+    <sql splitStatements="false">CREATE TRIGGER trg_tae_no_update BEFORE UPDATE ON m_treasury_audit_event FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Treasury history is append-only'</sql>
+    <sql splitStatements="false">CREATE TRIGGER trg_tae_no_delete BEFORE DELETE ON m_treasury_audit_event FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Treasury history is append-only'</sql>
+    <sql splitStatements="false">CREATE TRIGGER trg_tcv_no_delete BEFORE DELETE ON m_treasury_configuration_version FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Treasury history is append-only'</sql>
+    <sql splitStatements="false">CREATE TRIGGER trg_ta_no_delete BEFORE DELETE ON m_treasury_authorization FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Treasury history is append-only'</sql>
+    <sql splitStatements="false"><![CDATA[
+CREATE TRIGGER trg_tcv_final BEFORE UPDATE ON m_treasury_configuration_version FOR EACH ROW
+BEGIN
+  IF OLD.status <> 'PENDING_APPROVAL' OR NEW.version <> OLD.version
+     OR NEW.configuration_json <> OLD.configuration_json OR NEW.configuration_hash <> OLD.configuration_hash
+     OR NEW.maker_id <> OLD.maker_id OR NEW.submitted_at <> OLD.submitted_at THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Treasury configuration versions are immutable';
+  END IF;
+END
+    ]]></sql>
+    <sql splitStatements="false"><![CDATA[
+CREATE TRIGGER trg_ta_final BEFORE UPDATE ON m_treasury_authorization FOR EACH ROW
+BEGIN
+  IF OLD.status IN ('REJECTED', 'VOIDED') OR (OLD.status = 'AUTHORIZED' AND NEW.status <> 'VOIDED')
+     OR NOT (OLD.batch_id = NEW.batch_id AND OLD.batch_version = NEW.batch_version AND OLD.content_hash = NEW.content_hash
+       AND OLD.configuration_version = NEW.configuration_version AND OLD.policy_reference = NEW.policy_reference
+       AND OLD.requirement = NEW.requirement AND OLD.maker_id = NEW.maker_id AND OLD.submitted_at = NEW.submitted_at)
+     OR (OLD.checker_id IS NOT NULL AND NOT (OLD.checker_id <=> NEW.checker_id AND OLD.checker_decision <=> NEW.checker_decision
+       AND OLD.checker_reason <=> NEW.checker_reason AND OLD.checked_at <=> NEW.checked_at))
+     OR (OLD.exception_approver_id IS NOT NULL AND NOT (OLD.exception_approver_id <=> NEW.exception_approver_id
+       AND OLD.exception_decision <=> NEW.exception_decision AND OLD.exception_reason <=> NEW.exception_reason
+       AND OLD.exception_decided_at <=> NEW.exception_decided_at)) THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Treasury authorization signatures are immutable';
+  END IF;
+END
+    ]]></sql>
+    <!-- MySQL and MariaDB drop triggers together with their tables. -->
+    <rollback/>
+  </changeSet>
+
+  <changeSet author="fineract" id="ss-127-treasury-permissions">
+    <insert tableName="m_permission"><column name="grouping" value="organisation"/><column name="code" value="READ_TREASURY"/><column name="entity_name" value="TREASURY"/><column name="action_name" value="READ"/><column name="can_maker_checker" valueBoolean="false"/></insert>
+    <insert tableName="m_permission"><column name="grouping" value="organisation"/><column name="code" value="CREATE_TREASURY_TRANSACTION"/><column name="entity_name" value="TREASURY_TRANSACTION"/><column name="action_name" value="CREATE"/><column name="can_maker_checker" valueBoolean="false"/></insert>
+    <insert tableName="m_permission"><column name="grouping" value="organisation"/><column name="code" value="CLASSIFY_TREASURY_TRANSACTION"/><column name="entity_name" value="TREASURY_TRANSACTION"/><column name="action_name" value="CLASSIFY"/><column name="can_maker_checker" valueBoolean="false"/></insert>
+    <insert tableName="m_permission"><column name="grouping" value="organisation"/><column name="code" value="RECONCILE_TREASURY_TRANSACTION"/><column name="entity_name" value="TREASURY_TRANSACTION"/><column name="action_name" value="RECONCILE"/><column name="can_maker_checker" valueBoolean="false"/></insert>
+    <insert tableName="m_permission"><column name="grouping" value="organisation"/><column name="code" value="CREATE_TREASURY_BATCH"/><column name="entity_name" value="TREASURY_BATCH"/><column name="action_name" value="CREATE"/><column name="can_maker_checker" valueBoolean="false"/></insert>
+    <insert tableName="m_permission"><column name="grouping" value="organisation"/><column name="code" value="APPROVE_TREASURY_BATCH"/><column name="entity_name" value="TREASURY_BATCH"/><column name="action_name" value="APPROVE"/><column name="can_maker_checker" valueBoolean="false"/></insert>
+    <insert tableName="m_permission"><column name="grouping" value="organisation"/><column name="code" value="APPROVE_TREASURY_EXCEPTION"/><column name="entity_name" value="TREASURY_EXCEPTION"/><column name="action_name" value="APPROVE"/><column name="can_maker_checker" valueBoolean="false"/></insert>
+    <insert tableName="m_permission"><column name="grouping" value="organisation"/><column name="code" value="PROCESS_TREASURY_BATCH"/><column name="entity_name" value="TREASURY_BATCH"/><column name="action_name" value="PROCESS"/><column name="can_maker_checker" valueBoolean="false"/></insert>
+    <insert tableName="m_permission"><column name="grouping" value="organisation"/><column name="code" value="UPDATE_TREASURY_CONFIGURATION"/><column name="entity_name" value="TREASURY_CONFIGURATION"/><column name="action_name" value="UPDATE"/><column name="can_maker_checker" valueBoolean="false"/></insert>
+    <insert tableName="m_permission"><column name="grouping" value="organisation"/><column name="code" value="APPROVE_TREASURY_CONFIGURATION"/><column name="entity_name" value="TREASURY_CONFIGURATION"/><column name="action_name" value="APPROVE"/><column name="can_maker_checker" valueBoolean="false"/></insert>
+    <rollback>
+      <sql>DELETE FROM m_role_permission WHERE permission_id IN (SELECT id FROM m_permission WHERE entity_name IN ('TREASURY', 'TREASURY_TRANSACTION', 'TREASURY_BATCH', 'TREASURY_EXCEPTION', 'TREASURY_CONFIGURATION'));</sql>
+      <sql>DELETE FROM m_permission WHERE entity_name IN ('TREASURY', 'TREASURY_TRANSACTION', 'TREASURY_BATCH', 'TREASURY_EXCEPTION', 'TREASURY_CONFIGURATION');</sql>
+    </rollback>
+  </changeSet>
+</databaseChangeLog>

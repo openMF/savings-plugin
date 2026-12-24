@@ -1,0 +1,229 @@
+/**
+ * Copyright since 2026 Mifos Initiative
+ *
+ * <p>This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy
+ * of the MPL was not distributed with this file, You can obtain one at http://mozilla.org/MPL/2.0/.
+ */
+package org.apache.fineract.treasury.service;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+import java.math.BigDecimal;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import org.apache.fineract.creditproduct.CreditProductJson;
+import org.apache.fineract.infrastructure.core.data.ApiParameterError;
+import org.apache.fineract.infrastructure.core.exception.PlatformApiDataValidationException;
+import org.apache.fineract.treasury.domain.TreasuryConfiguration;
+import org.apache.fineract.treasury.domain.TreasuryConfiguration.Environment;
+import org.apache.fineract.treasury.domain.TreasuryConfiguration.LimitExceeded;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
+
+class TreasuryConfigurationValidatorTest {
+
+  private static TreasuryConfiguration parse(String json) {
+    return CreditProductJson.parse(
+        json, TreasuryConfiguration.class, 65_536, TreasuryErrors::invalid);
+  }
+
+  private static List<String> problems(Map<String, ?> changes) {
+    try {
+      TreasuryConfigurationValidator.validate(
+          parse(TreasuryFixtures.json(changes)),
+          TreasuryFixtures.TIMEZONE,
+          TreasuryFixtures.CURRENCIES);
+      return List.of();
+    } catch (PlatformApiDataValidationException e) {
+      return e.getErrors().stream().map(ApiParameterError::getParameterName).distinct().toList();
+    }
+  }
+
+  private static Map<String, Object> change(String path, Object value) {
+    Map<String, Object> changes = new HashMap<>();
+    changes.put(path, value);
+    return changes;
+  }
+
+  @Test
+  void aCompleteConfigurationIsAccepted() {
+    assertEquals(List.of(), problems(Map.of()));
+  }
+
+  @Test
+  void everythingIsDisabledUnlessStated() {
+    var configuration =
+        parse("{\"schemaVersion\": 1, \"businessTimezone\": \"America/Mexico_City\"}");
+    TreasuryConfigurationValidator.validate(
+        configuration, TreasuryFixtures.TIMEZONE, TreasuryFixtures.CURRENCIES);
+    assertFalse(configuration.treasuryEnabled());
+    assertFalse(configuration.hostToHost().enabled());
+    assertEquals(Environment.DISABLED, configuration.hostToHost().environment());
+    assertEquals(15, configuration.hostToHost().agentIntervalMinutes());
+    assertFalse(configuration.dailyBatch().enabled());
+    assertFalse(configuration.transmissionEnabled());
+    assertEquals(
+        LimitExceeded.PROHIBITED,
+        TreasuryFixtures.configuration(change("authorization.limitExceeded", null))
+            .authorization()
+            .limitExceeded());
+  }
+
+  @Test
+  void transmissionNeedsTreasuryHostToHostAndAnEnvironment() {
+    assertTrue(TreasuryFixtures.configuration(Map.of()).transmissionEnabled());
+    assertFalse(
+        TreasuryFixtures.configuration(change("treasuryEnabled", false)).transmissionEnabled());
+    assertFalse(
+        TreasuryFixtures.configuration(change("hostToHost.enabled", null)).transmissionEnabled());
+    assertFalse(
+        TreasuryFixtures.configuration(change("hostToHost.environment", null))
+            .transmissionEnabled());
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "-----BEGIN PGP PRIVATE KEY BLOCK-----",
+        "https://user:secret@bank.example/path",
+        "sftp://bank.example",
+        "vault:treasury/key?token=abc",
+        "plain-password",
+        "vault:"
+      })
+  void secretsAndUrlsAreNotReferences(String value) {
+    for (String field :
+        List.of(
+            "hostToHost.transportProfileReference",
+            "hostToHost.encryptionKeyReference",
+            "hostToHost.signingKeyReference",
+            "hostToHost.certificateReference"))
+      assertEquals(List.of(field), problems(change(field, value)));
+  }
+
+  @Test
+  void unknownFieldsSuchAsCredentialsAreRefused() {
+    var failure =
+        assertThrows(
+            PlatformApiDataValidationException.class,
+            () -> problemsStrictly(change("hostToHost.password", "secret")));
+    assertEquals("hostToHost.password", failure.getErrors().getFirst().getParameterName());
+    assertFalse(failure.getErrors().getFirst().getDeveloperMessage().contains("secret"));
+  }
+
+  private static void problemsStrictly(Map<String, ?> changes) {
+    parse(TreasuryFixtures.json(changes));
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    "schemaVersion,                             2,                    schemaVersion",
+    "businessTimezone,                          UTC,                  businessTimezone",
+    "hostToHost.agentIntervalMinutes,           0,                    hostToHost.agentIntervalMinutes",
+    "hostToHost.agentIntervalMinutes,           1441,                 hostToHost.agentIntervalMinutes",
+    "hostToHost.fileRetentionDays,              0,                    hostToHost.fileRetentionDays",
+    "dailyBatch.cutoffTime,                     25:00,                dailyBatch.cutoffTime",
+    "dailyBatch.authorizationDeadline,          11:00,                dailyBatch",
+    "dailyBatch.transmissionTime,               13:00,                dailyBatch",
+    "accounts.0.reference,                      012180001234567897,   accounts[0].reference",
+    "accounts.0.reference,                      CLABE:012180001234567897, accounts[0].reference",
+    "accounts.0.currencyCode,                   EUR,                  accounts[0].currencyCode",
+    "services.0.classification,                 ADMINISTRATIVE,       services[0].classification",
+    "services.0.accountReference,               BANORTE-OPERATING,    services[0].accountReference",
+    "services.0.limits.maximumTransactionAmount, 0,                   services[0].limits.maximumTransactionAmount",
+    "services.0.limits.maximumTransactionAmount, 2000.01,             services[0].limits.maximumTransactionAmount",
+    "services.0.limits.maximumBatchAmount,      2000.001,             services[0].limits.maximumBatchAmount",
+    "services.0.limits.warningBatchAmount,      2000.01,              services[0].limits.warningBatchAmount",
+    "services.0.limits.maximumBatchItems,       0,                    services[0].limits.maximumBatchItems",
+    "classificationRules.0.transactionType,     UNCLASSIFIED,         classificationRules[0].transactionType"
+  })
+  void invalidValuesAreReported(String path, String value, String field) {
+    Object typed =
+        value.matches("[0-9]{1,6}(\\.[0-9]+)?")
+            ? value.contains(".") ? new BigDecimal(value) : (Object) Integer.valueOf(value)
+            : value;
+    var problems = problems(change(path, typed));
+    assertTrue(problems.contains(field), problems.toString());
+  }
+
+  @Test
+  void limitsHaveNoDefaults() {
+    assertEquals(List.of("services[0].limits"), problems(change("services.0.limits", null)));
+    for (String limit :
+        List.of(
+            "maximumTransactionAmount",
+            "maximumBatchAmount",
+            "warningBatchAmount",
+            "maximumBatchItems"))
+      assertEquals(
+          List.of("services[0].limits." + limit),
+          problems(change("services.0.limits." + limit, null)));
+  }
+
+  @Test
+  void customerFundsAreNeverSharedWithAnotherGroup() {
+    assertEquals(
+        List.of("accounts[0].classifications"),
+        problems(change("accounts.0.classifications", List.of("CUSTOMER", "ENTITY"))));
+    assertEquals(
+        List.of("accounts[0].classifications"),
+        problems(change("accounts.0.classifications", List.of("CUSTOMER", "CREDIT_ACCESSORY"))));
+  }
+
+  @Test
+  void servicesOnlyCarryOutgoingPaymentsOfTheirOwnGroup() {
+    for (String type :
+        List.of(
+            "PAYROLL",
+            "UNCLASSIFIED",
+            "SUPPLIER_PAYMENT",
+            "REFERENCED_DEPOSIT",
+            "STP_OUTGOING",
+            "CREDIT_ACCESSORY"))
+      assertEquals(
+          List.of("services[0].transactionTypes"),
+          problems(change("services.0.transactionTypes", List.of("CUSTOMER_WITHDRAWAL", type))),
+          type);
+  }
+
+  @Test
+  void enablingHostToHostNeedsAllItsReferences() {
+    assertEquals(List.of("hostToHost"), problems(change("hostToHost.signingKeyReference", null)));
+    assertEquals(
+        List.of("hostToHost.environment"), problems(change("hostToHost.environment", null)));
+    assertEquals(
+        List.of("hostToHost.fileRetentionDays"),
+        problems(change("hostToHost.fileRetentionDays", null)));
+    assertEquals(List.of("hostToHost.enabled"), problems(change("treasuryEnabled", false)));
+  }
+
+  @Test
+  void ambiguousRulesAndDuplicatesAreRefused() {
+    assertEquals(
+        List.of("classificationRules"),
+        problems(change("classificationRules.1.sourceCategory", "DEPOSIT")));
+    assertEquals(
+        List.of("services.code"), problems(change("services.1.code", "CUSTOMER_PAYMENTS")));
+  }
+
+  @Test
+  void amountsAreRefusedRatherThanRounded() {
+    assertThrows(
+        PlatformApiDataValidationException.class,
+        () -> TreasuryInput.amount("amount", new BigDecimal("10.001"), 2));
+    assertThrows(
+        PlatformApiDataValidationException.class,
+        () -> TreasuryInput.amount("amount", new BigDecimal("0"), 2));
+    assertThrows(
+        PlatformApiDataValidationException.class,
+        () -> TreasuryInput.amount("amount", new BigDecimal("10000000000000"), 2));
+    assertThrows(
+        PlatformApiDataValidationException.class,
+        () -> TreasuryInput.amount("amount", BigDecimal.ONE, null));
+    assertEquals(
+        new BigDecimal("10.010"), TreasuryInput.amount("amount", new BigDecimal("10.010"), 2));
+  }
+}
