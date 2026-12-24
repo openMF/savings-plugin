@@ -1,0 +1,111 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+ Copyright since 2026 Mifos Initiative
+
+ This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy
+ of the MPL was not distributed with this file, You can obtain one at http://mozilla.org/MPL/2.0/.
+-->
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.3.xsd">
+    <!--
+     WEB-1704 BE-02: files exchanged with Banorte, their history and the records of bank responses.
+     Only metadata is stored, never content, account numbers or key material. Batches are referenced
+     by their treasury reference, without a foreign key, because the treasury domain (BE-01) is
+     delivered separately. Every *_at column holds UTC.
+    -->
+    <!-- One DDL statement per changeset, so that an interrupted startup resumes on MySQL too. -->
+    <changeSet author="fineract" id="ss-128-1">
+        <createTable tableName="m_banorte_h2h_file">
+            <column name="id" type="BIGINT" autoIncrement="true"><constraints primaryKey="true" nullable="false"/></column>
+            <column name="direction" type="VARCHAR(10)"><constraints nullable="false"/></column>
+            <column name="profile_reference" type="VARCHAR(60)"><constraints nullable="false"/></column>
+            <column name="configuration_version" type="VARCHAR(60)"><constraints nullable="false"/></column>
+            <column name="correlation_id" type="VARCHAR(100)"/>
+            <!-- Outbound: checksum of the name. Inbound: checksum of name and content. -->
+            <column name="identity_key" type="VARCHAR(64)"><constraints nullable="false"/></column>
+            <!-- Outbound only. Unique for ever: a batch is never written to a second file. -->
+            <column name="batch_reference" type="VARCHAR(40)"/>
+            <column name="service_code" type="VARCHAR(40)"/>
+            <column name="family" type="VARCHAR(10)"/>
+            <column name="layout_version" type="VARCHAR(60)"/>
+            <column name="answered_file_id" type="BIGINT"><constraints foreignKeyName="fk_bhf_answered" referencedTableName="m_banorte_h2h_file" referencedColumnNames="id"/></column>
+            <column name="file_name" type="VARCHAR(150)"><constraints nullable="false"/></column>
+            <column name="file_prefix" type="VARCHAR(10)"/>
+            <column name="file_sequence" type="INT"/>
+            <column name="business_date" type="DATE"/>
+            <column name="record_count" type="INT"/>
+            <column name="total_amount" type="DECIMAL(19,6)"/>
+            <column name="currency_code" type="VARCHAR(3)"/>
+            <column name="content_sha256" type="VARCHAR(64)"/>
+            <column name="file_sha256" type="VARCHAR(64)"/>
+            <!-- Public fingerprints of the keys used. -->
+            <column name="encryption_key" type="VARCHAR(64)"/>
+            <column name="signing_key" type="VARCHAR(64)"/>
+            <column name="status" type="VARCHAR(20)"><constraints nullable="false"/></column>
+            <column name="error_code" type="VARCHAR(40)"/>
+            <column name="attempts" type="INT"><constraints nullable="false"/></column>
+            <column name="next_attempt_at" type="DATETIME(6)"/>
+            <column name="created_by" type="BIGINT"><constraints nullable="false" foreignKeyName="fk_bhf_creator" referencedTableName="m_appuser" referencedColumnNames="id"/></column>
+            <column name="created_at" type="DATETIME(6)"><constraints nullable="false"/></column>
+            <column name="updated_at" type="DATETIME(6)"><constraints nullable="false"/></column>
+            <column name="version" type="BIGINT"><constraints nullable="false"/></column>
+        </createTable>
+    </changeSet>
+    <changeSet author="fineract" id="ss-128-2">
+        <addUniqueConstraint tableName="m_banorte_h2h_file" columnNames="batch_reference" constraintName="uq_bhf_batch"/>
+    </changeSet>
+    <changeSet author="fineract" id="ss-128-3">
+        <addUniqueConstraint tableName="m_banorte_h2h_file" columnNames="profile_reference,direction,identity_key" constraintName="uq_bhf_identity"/>
+    </changeSet>
+    <changeSet author="fineract" id="ss-128-4">
+        <addUniqueConstraint tableName="m_banorte_h2h_file" columnNames="profile_reference,file_prefix,business_date,file_sequence" constraintName="uq_bhf_sequence"/>
+    </changeSet>
+    <changeSet author="fineract" id="ss-128-5">
+        <createIndex tableName="m_banorte_h2h_file" indexName="idx_bhf_status"><column name="profile_reference"/><column name="status"/></createIndex>
+    </changeSet>
+    <changeSet author="fineract" id="ss-128-6">
+        <sql>
+            ALTER TABLE m_banorte_h2h_file ADD CONSTRAINT ck_bhf_status CHECK (
+              (direction = 'OUTBOUND' AND batch_reference IS NOT NULL AND content_sha256 IS NOT NULL
+                AND status IN ('GENERATED','ENCRYPTED','PUBLISHING','PUBLISHED','OUTCOME_UNKNOWN','FAILED'))
+              OR (direction = 'INBOUND' AND batch_reference IS NULL
+                AND status IN ('RECEIVED','VERIFIED','PARSED','ARCHIVED','QUARANTINED')));
+        </sql>
+    </changeSet>
+    <changeSet author="fineract" id="ss-128-7">
+        <createTable tableName="m_banorte_h2h_file_event">
+            <column name="id" type="BIGINT" autoIncrement="true"><constraints primaryKey="true" nullable="false"/></column>
+            <column name="file_id" type="BIGINT"><constraints nullable="false" foreignKeyName="fk_bhfe_file" referencedTableName="m_banorte_h2h_file" referencedColumnNames="id"/></column>
+            <column name="event_type" type="VARCHAR(30)"><constraints nullable="false"/></column>
+            <column name="from_status" type="VARCHAR(20)"/>
+            <column name="to_status" type="VARCHAR(20)"><constraints nullable="false"/></column>
+            <column name="error_code" type="VARCHAR(40)"/>
+            <column name="correlation_id" type="VARCHAR(100)"/>
+            <column name="actor_id" type="BIGINT"><constraints nullable="false" foreignKeyName="fk_bhfe_actor" referencedTableName="m_appuser" referencedColumnNames="id"/></column>
+            <column name="recorded_at" type="DATETIME(6)"><constraints nullable="false"/></column>
+        </createTable>
+    </changeSet>
+    <changeSet author="fineract" id="ss-128-8">
+        <createTable tableName="m_banorte_h2h_response_record">
+            <column name="id" type="BIGINT" autoIncrement="true"><constraints primaryKey="true" nullable="false"/></column>
+            <column name="file_id" type="BIGINT"><constraints nullable="false" foreignKeyName="fk_bhr_file" referencedTableName="m_banorte_h2h_file" referencedColumnNames="id"/></column>
+            <column name="line_number" type="INT"><constraints nullable="false"/></column>
+            <column name="answered_file_id" type="BIGINT"><constraints foreignKeyName="fk_bhr_answered" referencedTableName="m_banorte_h2h_file" referencedColumnNames="id"/></column>
+            <column name="batch_reference" type="VARCHAR(40)"/>
+            <column name="internal_reference" type="VARCHAR(100)"/>
+            <column name="external_reference" type="VARCHAR(100)"/>
+            <column name="result_code" type="VARCHAR(20)"/>
+            <column name="meaning" type="VARCHAR(20)"><constraints nullable="false"/></column>
+            <column name="outcome" type="VARCHAR(20)"><constraints nullable="false"/></column>
+            <column name="amount" type="DECIMAL(19,6)"/>
+            <column name="currency_code" type="VARCHAR(3)"/>
+        </createTable>
+    </changeSet>
+    <changeSet author="fineract" id="ss-128-9">
+        <addUniqueConstraint tableName="m_banorte_h2h_response_record" columnNames="file_id,line_number" constraintName="uq_bhr_line"/>
+    </changeSet>
+    <changeSet author="fineract" id="ss-128-10">
+        <createIndex tableName="m_banorte_h2h_response_record" indexName="idx_bhr_reference"><column name="answered_file_id"/><column name="internal_reference"/></createIndex>
+    </changeSet>
+</databaseChangeLog>

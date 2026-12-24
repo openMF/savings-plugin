@@ -34,6 +34,7 @@
       <testcontainers.version>1.21.4</testcontainers.version>
       <mockito.version>5.17.0</mockito.version>
       <mapstruct.version>1.6.3</mapstruct.version>
+      <bouncycastle.version>1.83</bouncycastle.version>
       <testcontainers.version>2.0.5</testcontainers.version>
       <rest-assured.version>6.3.0</rest-assured.version>
         <maven.compiler.release>25</maven.compiler.release>
@@ -169,6 +170,14 @@
         <artifactId>truth</artifactId>
         <version>${truth.version}</version>
         <scope>compile</scope>
+      </dependency>
+      <!-- OpenPGP for the optional Banorte exchange. The Fineract image does not contain it: installations that
+           enable the exchange add bcpg, bcprov and bcutil, all in this version, next to the plugin. -->
+      <dependency>
+        <groupId>org.bouncycastle</groupId>
+        <artifactId>bcpg-jdk18on</artifactId>
+        <version>${bouncycastle.version}</version>
+        <scope>provided</scope>
       </dependency>
       <!-- Testcontainers 2.x (new artifact names) -->
         <dependency>
