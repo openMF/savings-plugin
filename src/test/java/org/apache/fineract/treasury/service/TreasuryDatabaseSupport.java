@@ -76,6 +76,7 @@ abstract class TreasuryDatabaseSupport {
   static final LocalDate TODAY = LocalDate.of(2026, 12, 23);
   private static final String PARTS = "db/changelog/tenant/module/savings/parts/";
   static final String DOMAIN = PARTS + "127-treasury-domain.xml";
+  static final String EXCHANGE = PARTS + "128-banorte-h2h-exchange.xml";
   static final String LIMITS = PARTS + "129-treasury-limit-evaluation.xml";
   static final long HEAD_OFFICE = 1, NORTH = 2, SOUTH = 3;
   static final long NORTH_CLIENT = 10, SOUTH_CLIENT = 11;
@@ -100,6 +101,7 @@ abstract class TreasuryDatabaseSupport {
   JdbcTreasuryTransactionStore transactions;
   JdbcTreasuryBatchStore batches;
   TreasuryAuthorizationService authorizations;
+  AuthorizedTreasuryBatches exchange;
   JdbcTreasuryFileStore files;
 
   @BeforeAll
@@ -298,6 +300,10 @@ abstract class TreasuryDatabaseSupport {
             interceptor);
     files =
         proxy(new JdbcTreasuryFileStore(access, configurations, batches, audit, jdbc), interceptor);
+    exchange =
+        proxy(
+            new AuthorizedTreasuryBatches(access, configurations, batches, files, limits, jdbc),
+            interceptor);
     tenant("one");
     as(maker);
   }
