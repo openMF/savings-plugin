@@ -101,6 +101,7 @@ abstract class TreasuryDatabaseSupport {
   JdbcTreasuryTransactionStore transactions;
   JdbcTreasuryBatchStore batches;
   TreasuryAuthorizationService authorizations;
+  TreasuryAuthorizationInbox inbox;
   AuthorizedTreasuryBatches exchange;
   JdbcTreasuryFileStore files;
 
@@ -297,6 +298,11 @@ abstract class TreasuryDatabaseSupport {
     authorizations =
         proxy(
             new TreasuryAuthorizationService(access, configurations, limits, batches, audit, jdbc),
+            interceptor);
+    inbox =
+        proxy(
+            new TreasuryAuthorizationInbox(
+                access, configurations, authorizations, batches, limits, audit, jdbc),
             interceptor);
     files =
         proxy(new JdbcTreasuryFileStore(access, configurations, batches, audit, jdbc), interceptor);
