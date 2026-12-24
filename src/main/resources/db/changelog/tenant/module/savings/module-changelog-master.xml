@@ -153,4 +153,5 @@
   <include file="parts/120-m_office_operational_profile.xml" relativeToChangelogFile="true"/>
   <include file="parts/121-office-mobile-stop.xml" relativeToChangelogFile="true"/>
   <include file="parts/122-service-catalog.xml" relativeToChangelogFile="true"/>
+  <include file="parts/127-treasury-domain.xml" relativeToChangelogFile="true"/>
 </databaseChangeLog>
