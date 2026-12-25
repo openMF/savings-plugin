@@ -13,6 +13,7 @@ import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.apache.fineract.infrastructure.core.service.DateUtils;
 import org.apache.fineract.infrastructure.core.service.ThreadLocalContextUtil;
+import org.apache.fineract.infrastructure.security.exception.NoAuthorizationException;
 import org.apache.fineract.infrastructure.security.service.PlatformSecurityContext;
 import org.apache.fineract.useradministration.domain.AppUser;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -48,6 +49,16 @@ public class TreasuryAccess {
     var user = user();
     user.validateHasPermissionTo(permission);
     return user.getId();
+  }
+
+  /** Whether the user holds a permission, decided exactly as {@link #authorize} would. */
+  boolean can(String permission) {
+    try {
+      authorize(permission);
+      return true;
+    } catch (NoAuthorizationException e) {
+      return false;
+    }
   }
 
   long actor() {

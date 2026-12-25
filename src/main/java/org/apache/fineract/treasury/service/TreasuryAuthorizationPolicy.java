@@ -7,21 +7,29 @@
 package org.apache.fineract.treasury.service;
 
 import java.math.BigDecimal;
-import java.util.List;
-import org.apache.fineract.treasury.domain.TreasuryAuthorization.Requirement;
+import java.util.Map;
+import org.apache.fineract.treasury.domain.TreasuryClassification;
 import org.apache.fineract.treasury.domain.TreasuryConfiguration;
+import org.apache.fineract.treasury.domain.TreasuryLimitEvaluation;
 
-/** Decides which signatures a batch needs under the approved limits of its service. */
+/** Decides which signatures a batch needs under the approved limits. */
 public interface TreasuryAuthorizationPolicy {
 
-  Evaluation evaluate(TreasuryConfiguration configuration, Figures figures);
+  /**
+   * @param submitted what other batches in the same currency already use of today's limits
+   */
+  TreasuryLimitEvaluation evaluate(
+      TreasuryConfiguration configuration,
+      Figures figures,
+      Map<TreasuryClassification, Usage> submitted);
 
   record Figures(String serviceCode, int items, BigDecimal totalAmount, BigDecimal largestAmount) {}
 
-  /**
-   * @param permitted false when the batch may not be submitted at all
-   * @param requirement signatures needed; null when not permitted
-   * @param reasons codes of the limits that were reached or exceeded
-   */
-  record Evaluation(boolean permitted, Requirement requirement, List<String> reasons) {}
+  record Usage(BigDecimal amount, long operations) {
+    static final Usage NONE = new Usage(BigDecimal.ZERO, 0);
+
+    Usage plus(Usage other) {
+      return new Usage(amount.add(other.amount), operations + other.operations);
+    }
+  }
 }

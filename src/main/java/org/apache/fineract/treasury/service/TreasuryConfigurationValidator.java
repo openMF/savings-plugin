@@ -13,6 +13,7 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.regex.Pattern;
 import org.apache.fineract.infrastructure.core.data.ApiParameterError;
 import org.apache.fineract.treasury.domain.TreasuryChannel;
@@ -53,6 +54,7 @@ final class TreasuryConfigurationValidator {
     validator.accounts();
     validator.services();
     validator.classificationRules();
+    validator.dailyLimits();
     if (!validator.errors.isEmpty()) throw TreasuryErrors.invalid(validator.errors);
   }
 
@@ -119,6 +121,11 @@ final class TreasuryConfigurationValidator {
         !configuration.services().isEmpty(),
         "services",
         "Configure at least one contracted service to enable host-to-host.");
+    for (int i = 0; i < configuration.services().size(); i++)
+      check(
+          configuration.services().get(i).bankService() != null,
+          "services[" + i + "].bankService",
+          "State the bank service that carries these files to enable host-to-host.");
   }
 
   private void dailyBatch() {
@@ -217,6 +224,19 @@ final class TreasuryConfigurationValidator {
         limits.maximumBatchItems() != null && limits.maximumBatchItems() > 0,
         path + ".maximumBatchItems",
         "A positive number is required.");
+    valid &=
+        ceiling(
+            path + ".ceilingTransactionAmount",
+            limits.ceilingTransactionAmount(),
+            limits.maximumTransactionAmount(),
+            digits);
+    valid &=
+        ceiling(
+            path + ".ceilingBatchAmount",
+            limits.ceilingBatchAmount(),
+            limits.maximumBatchAmount(),
+            digits);
+    ceiling(path + ".ceilingBatchItems", limits.ceilingBatchItems(), limits.maximumBatchItems());
     if (!valid) return;
     check(
         limits.maximumTransactionAmount().compareTo(limits.maximumBatchAmount()) <= 0,
@@ -226,6 +246,83 @@ final class TreasuryConfigurationValidator {
         limits.warningBatchAmount().compareTo(limits.maximumBatchAmount()) <= 0,
         path + ".warningBatchAmount",
         "It cannot exceed the batch maximum.");
+    if (limits.ceilingTransactionAmount() != null && limits.ceilingBatchAmount() != null)
+      check(
+          limits.ceilingTransactionAmount().compareTo(limits.ceilingBatchAmount()) <= 0,
+          path + ".ceilingTransactionAmount",
+          "It cannot exceed the batch ceiling.");
+  }
+
+  private void dailyLimits() {
+    var limits = configuration.dailyLimits();
+    unique(
+        "dailyLimits",
+        limits.stream().map(l -> l.currencyCode() + "/" + l.classification()).toList());
+    for (int i = 0; i < limits.size(); i++) {
+      var limit = limits.get(i);
+      String path = "dailyLimits[" + i + "].";
+      check(
+          limit.currencyCode() != null && configuration.currencies().contains(limit.currencyCode()),
+          path + "currencyCode",
+          "Use one of the configured currencies.");
+      check(
+          limit.classification() == null || limit.classification().isTransmissible(),
+          path + "classification",
+          "Use CUSTOMER, CREDIT_ACCESSORY or ENTITY, or omit it for all groups together.");
+      Integer digits =
+          limit.currencyCode() == null ? null : currencyDigits.get(limit.currencyCode());
+      boolean valid =
+          money(path + "warningAmount", limit.warningAmount(), digits)
+              & money(path + "maximumAmount", limit.maximumAmount(), digits);
+      check(
+          limit.maximumOperations() != null && limit.maximumOperations() > 0,
+          path + "maximumOperations",
+          "A positive number is required.");
+      ceiling(path + "ceilingAmount", limit.ceilingAmount(), limit.maximumAmount(), digits);
+      ceiling(path + "ceilingOperations", limit.ceilingOperations(), limit.maximumOperations());
+      if (valid)
+        check(
+            limit.warningAmount().compareTo(limit.maximumAmount()) <= 0,
+            path + "warningAmount",
+            "It cannot exceed the maximum.");
+    }
+    boolean complete =
+        configuration.services().stream()
+            .map(service -> configuration.account(service.accountReference()))
+            .filter(Objects::nonNull)
+            .allMatch(
+                account ->
+                    limits.stream()
+                        .anyMatch(
+                            limit ->
+                                limit.classification() == null
+                                    && limit.currencyCode() != null
+                                    && limit.currencyCode().equals(account.currencyCode())));
+    check(
+        complete,
+        "dailyLimits",
+        "Every currency that services pay in needs a daily limit for all groups together.");
+  }
+
+  /** Where exceptions are allowed, how far they can go must be stated too. */
+  private boolean ceiling(String field, BigDecimal ceiling, BigDecimal maximum, Integer digits) {
+    if (ceiling == null) return ceilingOmitted(field);
+    if (!money(field, ceiling, digits)) return false;
+    check(maximum == null || ceiling.compareTo(maximum) >= 0, field, "It is below the maximum.");
+    return true;
+  }
+
+  private void ceiling(String field, Integer ceiling, Integer maximum) {
+    if (ceiling == null) ceilingOmitted(field);
+    else check(maximum == null || ceiling >= maximum, field, "It is below the maximum.");
+  }
+
+  private boolean ceilingOmitted(String field) {
+    check(
+        !configuration.exceptionsAllowed(),
+        field,
+        "State the limit that no exception approval can override.");
+    return !configuration.exceptionsAllowed();
   }
 
   private boolean money(String field, BigDecimal value, Integer digits) {

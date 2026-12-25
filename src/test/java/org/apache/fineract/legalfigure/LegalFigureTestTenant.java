@@ -42,7 +42,8 @@ public class LegalFigureTestTenant {
     if (tenant == null
         || !(tenant.startsWith("web1571")
             || tenant.startsWith("web1572")
-            || tenant.equals("web1667"))) {
+            || tenant.equals("web1667")
+            || tenant.equals("web1704"))) {
       throw new IllegalArgumentException(
           "Only registered HTTP integration fixture tenants can be initialized.");
     }

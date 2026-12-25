@@ -30,6 +30,7 @@ class TreasuryMigrationIntegrationTest extends TreasuryDatabaseSupport {
           "m_treasury_configuration_version",
           "m_treasury_credit_accessory",
           "m_treasury_file",
+          "m_treasury_limit_evaluation",
           "m_treasury_reference",
           "m_treasury_transaction");
 
@@ -102,7 +103,9 @@ class TreasuryMigrationIntegrationTest extends TreasuryDatabaseSupport {
         "INSERT INTO m_role_permission SELECT 1, id FROM m_permission WHERE code ="
             + " 'READ_TREASURY'");
     withLiquibase(
-        source, liquibase -> liquibase.rollback(4, new Contexts(), new LabelExpression()));
+        source, LIMITS, liquibase -> liquibase.rollback(4, new Contexts(), new LabelExpression()));
+    withLiquibase(
+        source, DOMAIN, liquibase -> liquibase.rollback(4, new Contexts(), new LabelExpression()));
     assertEquals(List.of(), treasuryTables(sql));
     assertEquals(before, nativeRecords(sql));
     assertEquals(
@@ -214,7 +217,10 @@ class TreasuryMigrationIntegrationTest extends TreasuryDatabaseSupport {
         "UPDATE m_treasury_authorization SET checker_reason = 'Changed later'",
         "UPDATE m_treasury_authorization SET content_hash = 'x', status = 'VOIDED'",
         "UPDATE m_treasury_authorization SET status = 'PENDING_CHECKER'",
-        "DELETE FROM m_treasury_authorization"
+        "DELETE FROM m_treasury_authorization",
+        "UPDATE m_treasury_limit_evaluation SET amount = 1",
+        "DELETE FROM m_treasury_limit_evaluation",
+        "TRUNCATE m_treasury_limit_evaluation"
       })
   void evidenceCannotBeRewritten(String statement) {
     configure(Map.of());

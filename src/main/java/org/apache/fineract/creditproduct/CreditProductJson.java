@@ -66,13 +66,24 @@ public final class CreditProductJson {
       Class<T> type,
       int maxLength,
       BiFunction<String, String, ? extends RuntimeException> invalid) {
+    return parse(json, type, maxLength, MAX_ARRAY, MAX_STRING, invalid);
+  }
+
+  /** The same strict parser for contracts with longer lists or texts. */
+  public static <T> T parse(
+      String json,
+      Class<T> type,
+      int maxLength,
+      int maxArray,
+      int maxString,
+      BiFunction<String, String, ? extends RuntimeException> invalid) {
     if (json == null || json.isBlank() || json.length() > maxLength)
       throw invalid.apply(
           "request", "A JSON object of at most " + maxLength + " characters is required.");
     JsonElement root;
     try (var reader = new JsonReader(new StringReader(json))) {
       reader.setStrictness(Strictness.STRICT);
-      scan(reader, 0, invalid);
+      scan(reader, 0, maxArray, invalid);
       if (reader.peek() != JsonToken.END_DOCUMENT)
         throw invalid.apply("request", "Trailing JSON content.");
       root = JsonParser.parseString(json);
@@ -80,7 +91,7 @@ public final class CreditProductJson {
       throw invalid.apply("request", "Malformed JSON object.");
     }
     if (!root.isJsonObject()) throw invalid.apply("request", "A JSON object is required.");
-    check(root, type, "", invalid);
+    check(root, type, "", maxString, invalid);
     try {
       return JSON.fromJson(root, type);
     } catch (JsonParseException | IllegalStateException | NumberFormatException e) {
@@ -89,7 +100,10 @@ public final class CreditProductJson {
   }
 
   private static void scan(
-      JsonReader reader, int depth, BiFunction<String, String, ? extends RuntimeException> invalid)
+      JsonReader reader,
+      int depth,
+      int maxArray,
+      BiFunction<String, String, ? extends RuntimeException> invalid)
       throws IOException {
     if (depth > MAX_DEPTH) throw invalid.apply("request", "Excessive JSON nesting.");
     if (reader.peek() == JsonToken.BEGIN_OBJECT) {
@@ -97,16 +111,16 @@ public final class CreditProductJson {
       var keys = new HashSet<String>();
       while (reader.hasNext()) {
         if (!keys.add(reader.nextName())) throw invalid.apply("request", "Duplicate JSON field.");
-        scan(reader, depth + 1, invalid);
+        scan(reader, depth + 1, maxArray, invalid);
       }
       reader.endObject();
     } else if (reader.peek() == JsonToken.BEGIN_ARRAY) {
       reader.beginArray();
       int count = 0;
       while (reader.hasNext()) {
-        if (++count > MAX_ARRAY)
-          throw invalid.apply("request", "At most " + MAX_ARRAY + " array entries are supported.");
-        scan(reader, depth + 1, invalid);
+        if (++count > maxArray)
+          throw invalid.apply("request", "At most " + maxArray + " array entries are supported.");
+        scan(reader, depth + 1, maxArray, invalid);
       }
       reader.endArray();
     } else reader.skipValue();
@@ -116,6 +130,7 @@ public final class CreditProductJson {
       JsonElement value,
       Type type,
       String path,
+      int maxString,
       BiFunction<String, String, ? extends RuntimeException> invalid) {
     if (value == null || value.isJsonNull()) return;
     Class<?> raw =
@@ -135,6 +150,7 @@ public final class CreditProductJson {
             object.get(component.getName()),
             component.getGenericType(),
             join(path, component.getName()),
+            maxString,
             invalid);
     } else if (List.class.equals(raw)) {
       if (!value.isJsonArray()) throw invalid.apply(field, "A JSON array is required.");
@@ -144,13 +160,13 @@ public final class CreditProductJson {
         String entryPath = field + "[" + index++ + "]";
         if (entry == null || entry.isJsonNull())
           throw invalid.apply(entryPath, "Array entries cannot be null.");
-        check(entry, element, entryPath, invalid);
+        check(entry, element, entryPath, maxString, invalid);
       }
     } else if (String.class.equals(raw)) {
       if (!value.isJsonPrimitive() || !value.getAsJsonPrimitive().isString())
         throw invalid.apply(field, "A JSON string is required.");
-      if (value.getAsString().length() > MAX_STRING)
-        throw invalid.apply(field, "At most " + MAX_STRING + " characters are supported.");
+      if (value.getAsString().length() > maxString)
+        throw invalid.apply(field, "At most " + maxString + " characters are supported.");
     } else if (Boolean.class.equals(raw)) {
       if (!value.isJsonPrimitive() || !value.getAsJsonPrimitive().isBoolean())
         throw invalid.apply(field, "A JSON boolean is required.");

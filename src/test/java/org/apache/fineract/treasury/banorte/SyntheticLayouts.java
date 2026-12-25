@@ -170,6 +170,51 @@ public final class SyntheticLayouts {
     }
   }
 
+  /** One delimited line per movement, wide enough for the references that treasury issues. */
+  public static class LinePayments extends Payments {
+    private final String version;
+
+    public LinePayments(String version) {
+      super(Assurance.SYNTHETIC);
+      this.version = version;
+    }
+
+    @Override
+    public String version() {
+      return version;
+    }
+
+    @Override
+    public Set<String> transactionTypes() {
+      return Set.of("CUSTOMER_WITHDRAWAL", "CREDIT_ACCESSORY");
+    }
+
+    @Override
+    public byte[] serialize(Batch batch, String fileName) {
+      var text = new StringBuilder();
+      for (var line : batch.lines())
+        text.append(line.reference())
+            .append('|')
+            .append(line.amount().toPlainString())
+            .append('|')
+            .append(line.destinationAccountReference())
+            .append('|')
+            .append(line.folio())
+            .append('\n');
+      return text.toString().getBytes(StandardCharsets.UTF_8);
+    }
+
+    @Override
+    public Summary inspect(byte[] content) {
+      var lines =
+          new String(content, StandardCharsets.UTF_8).lines().map(l -> l.split("\\|")).toList();
+      return new Summary(
+          lines.size(),
+          lines.stream().map(l -> new BigDecimal(l[1])).reduce(BigDecimal.ZERO, BigDecimal::add),
+          lines.stream().map(l -> l[0]).toList());
+    }
+  }
+
   public static class Results implements ResponseLayout {
     @Override
     public ResponseFamily family() {

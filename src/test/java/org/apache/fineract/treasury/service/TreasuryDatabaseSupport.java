@@ -74,8 +74,10 @@ import org.testcontainers.containers.PostgreSQLContainer;
  */
 abstract class TreasuryDatabaseSupport {
   static final LocalDate TODAY = LocalDate.of(2026, 12, 23);
-  static final String CHANGELOG =
-      "db/changelog/tenant/module/savings/parts/127-treasury-domain.xml";
+  private static final String PARTS = "db/changelog/tenant/module/savings/parts/";
+  static final String DOMAIN = PARTS + "127-treasury-domain.xml";
+  static final String EXCHANGE = PARTS + "128-banorte-h2h-exchange.xml";
+  static final String LIMITS = PARTS + "129-treasury-limit-evaluation.xml";
   static final long HEAD_OFFICE = 1, NORTH = 2, SOUTH = 3;
   static final long NORTH_CLIENT = 10, SOUTH_CLIENT = 11;
   static final long NORTH_LOAN = 100, SOUTH_LOAN = 101, DOLLAR_LOAN = 102;
@@ -89,6 +91,7 @@ abstract class TreasuryDatabaseSupport {
   Map<String, DataSource> sources;
   JdbcTemplate jdbc;
   TransactionTemplate transaction;
+  PlatformSecurityContext security;
 
   AppUser maker, checker, director, operator, north, south;
 
@@ -98,6 +101,8 @@ abstract class TreasuryDatabaseSupport {
   JdbcTreasuryTransactionStore transactions;
   JdbcTreasuryBatchStore batches;
   TreasuryAuthorizationService authorizations;
+  TreasuryAuthorizationInbox inbox;
+  AuthorizedTreasuryBatches exchange;
   JdbcTreasuryFileStore files;
 
   @BeforeAll
@@ -129,7 +134,9 @@ abstract class TreasuryDatabaseSupport {
   }
 
   static void nativeSchema(JdbcTemplate sql) {
-    sql.execute("CREATE TABLE m_appuser(id bigint PRIMARY KEY)");
+    sql.execute(
+        "CREATE TABLE m_appuser(id bigint PRIMARY KEY, username varchar(100), firstname"
+            + " varchar(100), lastname varchar(100))");
     sql.execute(
         "CREATE TABLE m_office(id bigint PRIMARY KEY, hierarchy varchar(50), name varchar(50))");
     sql.execute(
@@ -153,7 +160,10 @@ abstract class TreasuryDatabaseSupport {
     sql.execute(
         "CREATE TABLE acc_gl_journal_entry(id bigint PRIMARY KEY, amount numeric(19,6),"
             + " transaction_id varchar(50))");
-    sql.execute("INSERT INTO m_appuser SELECT generate_series(1, 6)");
+    sql.execute(
+        "INSERT INTO m_appuser VALUES (1, 'maker', 'Mia', 'Maker'), (2, 'checker', 'Carl',"
+            + " 'Checker'), (3, 'director', 'Dora', 'Director'), (4, 'operator', 'Omar',"
+            + " 'Operator'), (5, 'north', 'Nora', 'North'), (6, 'south', NULL, NULL)");
     sql.execute(
         "INSERT INTO m_office VALUES (1, '.', 'Head'), (2, '.2.', 'North'), (3, '.3.', 'South')");
     sql.execute("INSERT INTO m_client VALUES (10, 2), (11, 3)");
@@ -171,19 +181,22 @@ abstract class TreasuryDatabaseSupport {
   }
 
   static void migrate(DataSource source) throws Exception {
-    withLiquibase(source, liquibase -> liquibase.update(new Contexts(), new LabelExpression()));
+    for (String changelog : List.of(DOMAIN, LIMITS))
+      withLiquibase(
+          source, changelog, liquibase -> liquibase.update(new Contexts(), new LabelExpression()));
   }
 
   interface Migration {
     void run(Liquibase liquibase) throws Exception;
   }
 
-  static void withLiquibase(DataSource source, Migration migration) throws Exception {
+  static void withLiquibase(DataSource source, String changelog, Migration migration)
+      throws Exception {
     try (var connection = source.getConnection()) {
       var database =
           DatabaseFactory.getInstance()
               .findCorrectDatabaseImplementation(new JdbcConnection(connection));
-      try (var liquibase = new Liquibase(CHANGELOG, new ClassLoaderResourceAccessor(), database)) {
+      try (var liquibase = new Liquibase(changelog, new ClassLoaderResourceAccessor(), database)) {
         migration.run(liquibase);
       }
     }
@@ -207,7 +220,7 @@ abstract class TreasuryDatabaseSupport {
     routing.afterPropertiesSet();
     jdbc = new JdbcTemplate(routing);
 
-    var security = mock(PlatformSecurityContext.class);
+    security = mock(PlatformSecurityContext.class);
     when(security.authenticatedUser()).thenAnswer(call -> user.get());
     maker =
         user(
@@ -260,6 +273,7 @@ abstract class TreasuryDatabaseSupport {
         new TransactionInterceptor(manager, new AnnotationTransactionAttributeSource());
     var access = new TreasuryAccess(security, jdbc);
     var references = new TreasuryReferences(jdbc);
+    var limits = new TreasuryLimits(new LimitTreasuryAuthorizationPolicy(), jdbc);
     audit = proxy(new TreasuryAuditTrail(access, jdbc), interceptor);
     configurations = proxy(new TreasuryConfigurationService(access, audit, jdbc), interceptor);
     accessories =
@@ -283,16 +297,19 @@ abstract class TreasuryDatabaseSupport {
             interceptor);
     authorizations =
         proxy(
-            new TreasuryAuthorizationService(
-                access,
-                configurations,
-                new LimitTreasuryAuthorizationPolicy(),
-                batches,
-                audit,
-                jdbc),
+            new TreasuryAuthorizationService(access, configurations, limits, batches, audit, jdbc),
+            interceptor);
+    inbox =
+        proxy(
+            new TreasuryAuthorizationInbox(
+                access, configurations, authorizations, batches, limits, audit, jdbc),
             interceptor);
     files =
         proxy(new JdbcTreasuryFileStore(access, configurations, batches, audit, jdbc), interceptor);
+    exchange =
+        proxy(
+            new AuthorizedTreasuryBatches(access, configurations, batches, files, limits, jdbc),
+            interceptor);
     tenant("one");
     as(maker);
   }
@@ -333,6 +350,14 @@ abstract class TreasuryDatabaseSupport {
   static void businessDate(LocalDate date) {
     ThreadLocalContextUtil.setBusinessDates(
         new HashMap<>(Map.of(BusinessDateType.BUSINESS_DATE, date)));
+  }
+
+  /** Installations differ in their isolation level, so the first tenant can be set to either. */
+  void isolation(String level) {
+    String name = jdbc.queryForObject("SELECT current_database()", String.class);
+    jdbc.execute(
+        "ALTER DATABASE " + name + " SET default_transaction_isolation TO '" + level + "'");
+    assertEquals(level, jdbc.queryForObject("SHOW transaction_isolation", String.class));
   }
 
   /** Puts a configuration in force through the proposal and approval of two users. */

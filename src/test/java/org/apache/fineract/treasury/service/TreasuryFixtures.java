@@ -16,8 +16,8 @@ import org.apache.fineract.creditproduct.CreditProductJson;
 import org.apache.fineract.treasury.domain.TreasuryConfiguration;
 
 /** Synthetic configuration. Amounts are small test values, not suggestions for any institution. */
-final class TreasuryFixtures {
-  static final String TIMEZONE = "America/Mexico_City";
+public final class TreasuryFixtures {
+  public static final String TIMEZONE = "America/Mexico_City";
   static final Map<String, Integer> CURRENCIES = Map.of("MXN", 2, "USD", 2);
 
   private static final String CONFIGURATION =
@@ -48,24 +48,36 @@ final class TreasuryFixtures {
           {"code": "CUSTOMER_PAYMENTS", "classification": "CUSTOMER",
             "transactionTypes": ["CREDIT_DISBURSEMENT", "CUSTOMER_WITHDRAWAL"],
             "accountReference": "BANORTE-CUSTOMERS", "layoutVersion": "TEST-PP-1",
+            "bankService": "PROVEEDORES",
             "limits": {"maximumTransactionAmount": 1000, "maximumBatchAmount": 2000,
-              "warningBatchAmount": 1500.50, "maximumBatchItems": 3}},
+              "warningBatchAmount": 1500.50, "maximumBatchItems": 3,
+              "ceilingTransactionAmount": 5000,
+              "ceilingBatchAmount": 6000, "ceilingBatchItems": 6}},
           {"code": "CUSTOMER_PAYMENTS_USD", "classification": "CUSTOMER",
             "transactionTypes": ["CUSTOMER_WITHDRAWAL"],
             "accountReference": "BANORTE-CUSTOMERS-USD", "layoutVersion": "TEST-PP-1",
+            "bankService": "PROVEEDORES",
             "limits": {"maximumTransactionAmount": 1000, "maximumBatchAmount": 2000,
-              "warningBatchAmount": 1500, "maximumBatchItems": 3}},
+              "warningBatchAmount": 1500, "maximumBatchItems": 3,
+              "ceilingTransactionAmount": 5000,
+              "ceilingBatchAmount": 6000, "ceilingBatchItems": 6}},
           {"code": "ACCESSORY_PAYMENTS", "classification": "CREDIT_ACCESSORY",
             "transactionTypes": ["CREDIT_ACCESSORY"],
             "accountReference": "BANORTE-OPERATING", "layoutVersion": "TEST-PP-1",
+            "bankService": "PROVEEDORES",
             "limits": {"maximumTransactionAmount": 1000, "maximumBatchAmount": 2000,
-              "warningBatchAmount": 1500, "maximumBatchItems": 3}},
+              "warningBatchAmount": 1500, "maximumBatchItems": 3,
+              "ceilingTransactionAmount": 5000,
+              "ceilingBatchAmount": 6000, "ceilingBatchItems": 6}},
           {"code": "SUPPLIER_PAYMENTS", "classification": "ENTITY",
             "transactionTypes": ["SUPPLIER_PAYMENT", "SERVICE_PAYMENT", "OPERATIONAL_EXPENSE"],
             "accountReference": "BANORTE-OPERATING", "layoutVersion": "TEST-PP-1",
+            "bankService": "PROVEEDORES",
             "entityOperationsContracted": true,
             "limits": {"maximumTransactionAmount": 1000, "maximumBatchAmount": 2000,
-              "warningBatchAmount": 1500, "maximumBatchItems": 3}}
+              "warningBatchAmount": 1500, "maximumBatchItems": 3,
+              "ceilingTransactionAmount": 5000,
+              "ceilingBatchAmount": 6000, "ceilingBatchItems": 6}}
         ],
         "classificationRules": [
           {"id": "DEPOSIT", "sourceSystem": "CORE", "sourceCategory": "DEPOSIT", "transactionType": "REFERENCED_DEPOSIT"},
@@ -82,6 +94,15 @@ final class TreasuryFixtures {
           {"id": "PAYROLL", "sourceSystem": "HR", "sourceCategory": "PAYROLL", "transactionType": "PAYROLL"},
           {"id": "ADMIN", "sourceSystem": "HR", "sourceCategory": "OTHER", "transactionType": "OTHER_ADMINISTRATIVE"}
         ],
+        "dailyLimits": [
+          {"currencyCode": "MXN", "warningAmount": 9000, "maximumAmount": 10000,
+            "maximumOperations": 50, "ceilingAmount": 12000, "ceilingOperations": 60},
+          {"currencyCode": "MXN", "classification": "ENTITY", "warningAmount": 2500,
+            "maximumAmount": 3000, "maximumOperations": 20, "ceilingAmount": 4000,
+            "ceilingOperations": 25},
+          {"currencyCode": "USD", "warningAmount": 3000, "maximumAmount": 4000,
+            "maximumOperations": 50, "ceilingAmount": 5000, "ceilingOperations": 60}
+        ],
         "authorization": {"policyReference": "TEST-POLICY-1", "limitExceeded": "EXCEPTION_APPROVAL"}
       }
       """;
@@ -91,7 +112,7 @@ final class TreasuryFixtures {
   /**
    * @param changes values by path, such as {@code services.0.limits}; null removes the field
    */
-  static String json(Map<String, ?> changes) {
+  public static String json(Map<String, ?> changes) {
     JsonObject root = JsonParser.parseString(CONFIGURATION).getAsJsonObject();
     changes.forEach(
         (path, value) -> {
