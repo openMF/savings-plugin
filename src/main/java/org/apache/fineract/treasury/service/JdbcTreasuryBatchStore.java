@@ -49,7 +49,7 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 @RequiredArgsConstructor
 public class JdbcTreasuryBatchStore implements TreasuryBatchStore {
-  private static final int MAXIMUM_ITEMS = 5000;
+  static final int MAXIMUM_ITEMS = 5000;
   private static final Pattern RESULT_CODE = Pattern.compile("[A-Za-z0-9._-]{1,20}");
   private static final String SELECT =
       "SELECT x.* FROM m_treasury_batch x WHERE" + TreasuryAccess.VISIBLE;

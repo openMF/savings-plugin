@@ -37,6 +37,8 @@ public class TreasuryAccess {
   public static final String PROCESS_BATCH = "PROCESS_TREASURY_BATCH";
   public static final String UPDATE_CONFIGURATION = "UPDATE_TREASURY_CONFIGURATION";
   public static final String APPROVE_CONFIGURATION = "APPROVE_TREASURY_CONFIGURATION";
+  public static final String EXECUTE_PROCESSING = "EXECUTE_TREASURY_PROCESSING";
+  public static final String RECOVER_PROCESSING = "RECOVER_TREASURY_PROCESSING";
 
   /** Restricts rows of a table aliased {@code x} to the user's office and those below it. */
   static final String VISIBLE =
@@ -72,6 +74,18 @@ public class TreasuryAccess {
   /** Argument for {@link #VISIBLE}. */
   String hierarchy() {
     return user().getOffice().getHierarchy() + "%";
+  }
+
+  /**
+   * Requires the permission and a user of the head office. The jobs work for the whole institution,
+   * so what they did, and starting or correcting them, does not belong to one branch.
+   */
+  long authorizeInstitution(String permission) {
+    long user = authorize(permission);
+    if (!".".equals(user().getOffice().getHierarchy()))
+      throw TreasuryErrors.refused(
+          "head.office.required", "Treasury processing is available to head office users only.");
+    return user;
   }
 
   void requireOffice(long officeId) {

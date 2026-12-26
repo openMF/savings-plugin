@@ -14,7 +14,7 @@ import org.apache.fineract.infrastructure.core.exception.PlatformApiDataValidati
 
 /** Failures of the treasury services. Messages never contain account or key material. */
 public final class TreasuryErrors {
-  private static final String PREFIX = "error.msg.treasury.";
+  static final String PREFIX = "error.msg.treasury.";
 
   private TreasuryErrors() {}
 

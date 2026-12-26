@@ -255,6 +255,76 @@ public final class SyntheticLayouts {
     }
   }
 
+  /** The payments of the institution itself, which never share a file with customer money. */
+  public static class EntityPayments extends LinePayments {
+    public EntityPayments(String version) {
+      super(version);
+    }
+
+    @Override
+    public String filePrefix() {
+      return "ENT";
+    }
+
+    @Override
+    public String fileName(LocalDate businessDate, int sequence) {
+      return super.fileName(businessDate, sequence).replace("SYN", "ENT");
+    }
+
+    @Override
+    public Set<FundsGroup> groups() {
+      return Set.of(FundsGroup.ENTITY);
+    }
+
+    @Override
+    public Set<String> transactionTypes() {
+      return Set.of("SUPPLIER_PAYMENT");
+    }
+  }
+
+  /**
+   * Answers as delimited lines: the answered file first, or nothing when the file answers none, and
+   * then reference, bank reference, code and amount of each operation.
+   */
+  public record LineResults(ResponseFamily family, String version) implements ResponseLayout {
+    @Override
+    public Assurance assurance() {
+      return Assurance.SYNTHETIC;
+    }
+
+    @Override
+    public ParsedResponse parse(String fileName, byte[] content) {
+      var lines = new String(content, StandardCharsets.UTF_8).lines().toList();
+      return new ParsedResponse(
+          blankToNull(lines.getFirst()),
+          lines.stream()
+              .skip(1)
+              .map(line -> line.split("\\|", -1))
+              .map(
+                  part ->
+                      new BankRecord(
+                          blankToNull(part[0]),
+                          blankToNull(part[1]),
+                          blankToNull(part[2]),
+                          switch (part[2]) {
+                            case "AK" -> Meaning.ACKNOWLEDGED;
+                            case "EP" -> Meaning.IN_PROCESS;
+                            case "YA" -> Meaning.APPLIED;
+                            case "NO" -> Meaning.REJECTED;
+                            case "CA" -> Meaning.CANCELLED;
+                            case "" -> Meaning.APPLIED;
+                            default -> Meaning.UNRECOGNIZED;
+                          },
+                          new BigDecimal(part[3]),
+                          null))
+              .toList());
+    }
+
+    private static String blankToNull(String value) {
+      return value.isBlank() ? null : value;
+    }
+  }
+
   /** One record of a synthetic result file. */
   public static Map<String, Object> result(
       String reference, String external, String code, String amount) {
