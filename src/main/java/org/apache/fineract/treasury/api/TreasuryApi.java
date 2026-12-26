@@ -24,6 +24,8 @@ import org.apache.fineract.treasury.domain.TreasuryChannel;
 import org.apache.fineract.treasury.domain.TreasuryDirection;
 import org.apache.fineract.treasury.domain.TreasuryExecutionMode;
 import org.apache.fineract.treasury.service.TreasuryErrors;
+import org.apache.fineract.treasury.service.TreasuryProcessingData.Job;
+import org.apache.fineract.treasury.service.TreasuryProcessingData.Resolution;
 import org.springframework.dao.ConcurrencyFailureException;
 
 /** Requests and responses shared by the treasury resources. */
@@ -77,6 +79,15 @@ final class TreasuryApi {
   record Decision(String contentHash, String reason, String idempotencyKey) {}
 
   record Reason(String reason) {}
+
+  /**
+   * @param businessDate today when omitted
+   */
+  record NewRun(Job job, LocalDate businessDate, String idempotencyKey) {}
+
+  record IssueRetry(Long version, String reason) {}
+
+  record IssueClosing(Long version, Resolution resolution, String reason) {}
 
   /** Unknown fields are refused, so a caller notices that an actor or a status is not accepted. */
   static <T> T parse(String json, Class<T> type) {

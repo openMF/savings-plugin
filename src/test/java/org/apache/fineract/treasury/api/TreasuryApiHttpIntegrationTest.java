@@ -45,6 +45,8 @@ class TreasuryApiHttpIntegrationTest extends SavingsIntegrationTestBase {
   private static final String BATCHES = "/v2/treasury/batches";
   private static final String REQUESTS = "/v2/treasury/authorizations";
   private static final String EXCEPTIONS = "/v2/treasury/exceptions";
+  private static final String PROCESSING = "/v2/treasury/processing";
+  private static final String RUNS = PROCESSING + "/runs";
   private static final String VERSIONS = "/v2/treasury/configuration/versions";
 
   private final AtomicInteger numbers = new AtomicInteger();
@@ -93,6 +95,23 @@ class TreasuryApiHttpIntegrationTest extends SavingsIntegrationTestBase {
         .then()
         .statusCode(204);
     sql("UPDATE c_configuration SET enabled = true WHERE name = 'enable-business-date'");
+    // Fineract gives each job a key per tenant at startup. This tenant came later with cloned rows,
+    // so its keys are set here; the scheduler records a run under them.
+    String number =
+        command(
+                "psql",
+                "-U",
+                "postgres",
+                "-tA",
+                "-d",
+                "fineract_tenants",
+                "-c",
+                "SELECT id FROM tenants WHERE identifier = '" + TENANT + "'")
+            .trim();
+    sql(
+        "UPDATE job SET job_key = name || 'JobDetail"
+            + number
+            + " _ DEFAULT' WHERE short_name IN ('TR_AGENT', 'TR_EOD')");
 
     var currencies =
         new ArrayList<>(
@@ -137,6 +156,13 @@ class TreasuryApiHttpIntegrationTest extends SavingsIntegrationTestBase {
         "APPROVE_TREASURY_BATCH",
         "APPROVE_TREASURY_EXCEPTION",
         "READ_CLIENT");
+    user(
+        "supervisor",
+        1,
+        "CREATE_TREASURY_BATCH",
+        "PROCESS_TREASURY_BATCH",
+        "EXECUTE_TREASURY_PROCESSING",
+        "RECOVER_TREASURY_PROCESSING");
     user("northern", north, "APPROVE_TREASURY_BATCH", "APPROVE_TREASURY_EXCEPTION");
     role("unauthorized", 1, List.of("READ_CLIENT"));
     accounting = accounting();
@@ -586,6 +612,178 @@ class TreasuryApiHttpIntegrationTest extends SavingsIntegrationTestBase {
         value(
             "SELECT count(*) FROM m_treasury_batch WHERE processing_status NOT IN ('DRAFT',"
                 + " 'CANCELLED')"));
+  }
+
+  /** This server has no exchange installed, so nothing can leave it whatever a tenant enables. */
+  @Test
+  void theDayIsPreparedAndClosedWithoutSendingAnything() {
+    long payment = movement("maker", "10.50", Map.of());
+    // As if it had been recorded in the morning of its business date.
+    sql(
+        "UPDATE m_treasury_transaction SET updated_at = TIMESTAMP '"
+            + today
+            + " 15:00' WHERE id = "
+            + payment);
+    String key = "KEY-" + numbers.incrementAndGet();
+    call("supervisor", "POST", RUNS, run("AGENT_CYCLE", null, key), 403);
+    var run = call("supervisor", "POST", RUNS, run("DAILY_BATCH", null, key), 200);
+    assertEquals("COMPLETED", run.getString("status"));
+    assertEquals(1, run.getInt("batchesProcessed"));
+    assertEquals(1, run.getInt("pendingAuthorization"));
+    assertEquals(
+        run.getLong("id"),
+        call("supervisor", "POST", RUNS, run("DAILY_BATCH", today, key), 200).getLong("id"));
+    call("supervisor", "POST", RUNS, run("END_OF_DAY", today, key), 409);
+    call("supervisor", "POST", RUNS, run("END_OF_DAY", today, null), 400);
+    call("supervisor", "POST", RUNS, run("WHATEVER", today, "other"), 400);
+
+    var batches =
+        call(
+            "supervisor",
+            "GET",
+            PROCESSING
+                + "/batches?daily=true&serviceCode=CUSTOMER_PAYMENTS&channel=BANORTE&currencyCode=MXN"
+                + "&classification=CUSTOMER&orderBy=amount&sortOrder=ASC&limit=1&businessDate="
+                + today,
+            null,
+            200);
+    assertEquals(1, batches.getInt("totalFilteredRecords"));
+    assertEquals(10.5f, batches.getFloat("pageItems[0].totalAmount"));
+    assertEquals(today, batches.getString("pageItems[0].businessDate"));
+    assertEquals("UNSUBMITTED", batches.getString("pageItems[0].authorizationStatus"));
+    long batch = batches.getLong("pageItems[0].id");
+    var detail = call("supervisor", "GET", PROCESSING + "/batches/" + batch, null, 200);
+    assertEquals("PREPARATION", detail.getString("outcomes[0].stage"));
+    assertEquals(
+        run.getLong("id"),
+        call(
+                "supervisor",
+                "GET",
+                RUNS + "?serviceCode=CUSTOMER_PAYMENTS&businessDate=" + today,
+                null,
+                200)
+            .getLong("pageItems[0].id"));
+
+    var closing = call("supervisor", "POST", RUNS, run("END_OF_DAY", null, "CLOSE-" + today), 200);
+    assertEquals("COMPLETED_WITH_EXCEPTIONS", closing.getString("status"));
+    var outcomes =
+        call("supervisor", "GET", RUNS + "/" + closing.getLong("id") + "/outcomes", null, 200);
+    assertEquals(
+        List.of("OUTBOUND", "INBOUND", "DAY_SUMMARY"), outcomes.getList("pageItems.stage"));
+    assertEquals("EXCHANGE_NOT_INSTALLED", outcomes.getString("pageItems[0].errorCode"));
+    var day = call("supervisor", "GET", PROCESSING + "/days/" + today, null, 200);
+    assertEquals("PENDING_AUTHORIZATION", day.getString("[0].status"));
+    assertEquals(
+        1,
+        call("supervisor", "GET", PROCESSING + "/days?businessDate=" + today, null, 200)
+            .getInt("totalFilteredRecords"));
+    call("supervisor", "GET", PROCESSING + "/days/2020-01-01", null, 404);
+    call("supervisor", "GET", PROCESSING + "/days/yesterday", null, 400);
+
+    assertEquals(today, value("SELECT date FROM m_business_date WHERE type = 'BUSINESS_DATE'"));
+    assertEquals("0", value("SELECT count(*) FROM m_banorte_h2h_file"));
+    assertEquals(accounting, accounting());
+  }
+
+  @Test
+  void theNativeSchedulerRunsTheJobsAsTheSystemUser() throws Exception {
+    var jobs = call("mifos", "GET", "/v1/jobs", null, 200);
+    for (String name : List.of("Treasury agent", "Treasury end of day"))
+      assertEquals(
+          false,
+          jobs.get("find { it.displayName == '" + name + "' }.active"),
+          name + " is inactive until an administrator activates it");
+    // Until an administrator grants it, the system user may do nothing in treasury.
+    var refused = nativeRun("TR_EOD");
+    assertEquals("failed", refused.getFirst(), refused::toString);
+    assertEquals(
+        "0", value("SELECT count(*) FROM m_treasury_job_execution WHERE slot IS NOT NULL"));
+
+    long role = create("/v1/roles", Map.of("name", "Treasury jobs", "description", "WEB-1704"));
+    call(
+        "mifos",
+        "PUT",
+        "/v1/roles/" + role + "/permissions",
+        Map.of(
+            "permissions", Map.of("PROCESS_TREASURY_BATCH", true, "CREATE_TREASURY_BATCH", true)),
+        200);
+    long system = Long.parseLong(value("SELECT id FROM m_appuser WHERE username = 'system'"));
+    call("mifos", "PUT", "/v1/users/" + system, Map.of("roles", List.of(role)), 200);
+
+    var closed = nativeRun("TR_EOD");
+    assertEquals("success", closed.getFirst(), closed::toString);
+    assertEquals(
+        "SCHEDULED/" + system + "/" + today,
+        value(
+            "SELECT trigger_type || '/' || started_by || '/' || business_date FROM"
+                + " m_treasury_job_execution WHERE slot = 'END_OF_DAY/"
+                + today
+                + "'"));
+    var agent = nativeRun("TR_AGENT");
+    assertEquals("failed", agent.getFirst(), "an enabled exchange that is missing must be noticed");
+    assertTrue(agent.getLast().contains("EXCHANGE_NOT_INSTALLED"), agent::toString);
+    configure(Map.of("hostToHost.enabled", false));
+    assertEquals("success", nativeRun("TR_AGENT").getFirst(), "nothing to do is no failure");
+
+    var status = call("supervisor", "GET", PROCESSING + "/status", null, 200);
+    assertEquals(List.of("TRANSMISSION_DISABLED"), status.getList("integration.problems"));
+    assertEquals("END_OF_DAY", status.getString("jobs[1].job"));
+    assertEquals("COMPLETED_WITH_EXCEPTIONS", status.getString("jobs[1].lastSuccess.status"));
+    assertNull(status.get("figures.publishedFiles"), "unknown, which is not zero");
+    assertEquals(accounting, accounting());
+  }
+
+  @Test
+  void onlyAuthorizedHeadOfficeUsersReachTheJobs() {
+    for (String path :
+        List.of("/status", "/runs", "/runs/1", "/runs/1/outcomes", "/batches", "/batches/1"))
+      forbidden("GET", path, null);
+    for (String path : List.of("/days", "/days/" + today, "/issues")) forbidden("GET", path, null);
+    forbidden("POST", "/runs", run("END_OF_DAY", null, "denied"));
+    forbidden("POST", "/issues/1/retry", Map.of("version", 0, "reason", "Reason"));
+    forbidden(
+        "POST",
+        "/issues/1/close",
+        Map.of("version", 0, "reason", "Reason", "resolution", "REVIEWED"));
+    call("checker", "GET", PROCESSING + "/issues", null, 200);
+    call("checker", "POST", RUNS, run("END_OF_DAY", null, "denied"), 403);
+    call("supervisor", "POST", PROCESSING + "/issues/999/retry", Map.of("version", 0), 404);
+    call("supervisor", "GET", PROCESSING + "/issues?status=UNKNOWN", null, 400);
+    call("supervisor", "GET", PROCESSING + "/batches?orderBy=password", null, 400);
+    call("supervisor", "GET", PROCESSING + "/runs?limit=1000", null, 400);
+  }
+
+  private void forbidden(String method, String path, Object body) {
+    assertEquals(401, raw(null, method, PROCESSING + path, body).statusCode(), path);
+    call("unauthorized", method, PROCESSING + path, body, 403);
+    call("northern", method, PROCESSING + path, body, 403);
+  }
+
+  private static Map<String, Object> run(String job, String businessDate, String key) {
+    Map<String, Object> body = new HashMap<>();
+    body.put("job", job);
+    body.put("businessDate", businessDate);
+    body.put("idempotencyKey", key);
+    return body;
+  }
+
+  /** Runs a job the way an administrator does, and returns its recorded status and error. */
+  private List<String> nativeRun(String job) throws Exception {
+    long id = Long.parseLong(value("SELECT id FROM job WHERE short_name = '" + job + "'"));
+    String history = " FROM job_run_history WHERE job_id = " + id;
+    int before = Integer.parseInt(value("SELECT count(*)" + history));
+    call("mifos", "POST", "/v1/jobs/" + id + "?command=executeJob", Map.of(), 202);
+    for (int i = 0; i < 60; i++) {
+      if (Integer.parseInt(value("SELECT count(*)" + history)) > before)
+        return List.of(
+            value("SELECT LOWER(status)" + history + " ORDER BY id DESC LIMIT 1"),
+            value(
+                "SELECT COALESCE(error_message, '') || COALESCE(error_log, '')"
+                    + history
+                    + " ORDER BY id DESC LIMIT 1"));
+      Thread.sleep(500);
+    }
+    return fail("The native scheduler did not run " + job);
   }
 
   private record Draft(long id, String hash, List<Long> movements) {}
