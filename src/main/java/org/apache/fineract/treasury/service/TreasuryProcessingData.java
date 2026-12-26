@@ -1,0 +1,329 @@
+/**
+ * Copyright since 2026 Mifos Initiative
+ *
+ * <p>This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy
+ * of the MPL was not distributed with this file, You can obtain one at http://mozilla.org/MPL/2.0/.
+ */
+package org.apache.fineract.treasury.service;
+
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.util.List;
+import org.apache.fineract.treasury.domain.TreasuryAuthorizationStatus;
+import org.apache.fineract.treasury.domain.TreasuryChannel;
+import org.apache.fineract.treasury.domain.TreasuryClassification;
+import org.apache.fineract.treasury.domain.TreasuryProcessingStatus;
+
+/**
+ * What the treasury jobs did and what they left for a person. Failures are codes: file content,
+ * accounts, customers and the text of an exception never appear here.
+ */
+public final class TreasuryProcessingData {
+  private TreasuryProcessingData() {}
+
+  public enum Job {
+    /** Sends what is authorized and collects what the bank answered, every few minutes. */
+    AGENT_CYCLE,
+    /** Builds the batches of the day after its cutoff. The agent and the end of day do it too. */
+    DAILY_BATCH,
+    /** All of the above once more, and the state in which the day is left. */
+    END_OF_DAY
+  }
+
+  public enum Trigger {
+    SCHEDULED,
+    MANUAL
+  }
+
+  public enum RunStatus {
+    RUNNING,
+    COMPLETED,
+    /** The run finished, but something needs another attempt or a person. */
+    COMPLETED_WITH_EXCEPTIONS,
+    /** At least one stage broke off. The others still ran. */
+    FAILED,
+    /** The server stopped during the run. The next one continued its work. */
+    INTERRUPTED
+  }
+
+  public enum Stage {
+    PREPARATION,
+    OUTBOUND,
+    INBOUND,
+    /** Bank answers carried to the movements they belong to. */
+    RESPONSES,
+    DAY_SUMMARY
+  }
+
+  public enum Result {
+    SUCCEEDED,
+    RETRY_SCHEDULED,
+    REVIEW_REQUIRED,
+    FAILED,
+    NOT_RUN
+  }
+
+  /**
+   * @param errorCode why the run failed, or null
+   * @param pendingAuthorization batches of the business date still waiting for signatures when the
+   *     run ended; null while it runs
+   * @param pendingResponse batches of any date without a final bank answer when the run ended
+   */
+  public record Run(
+      long id,
+      Job job,
+      Trigger trigger,
+      LocalDate businessDate,
+      long configurationVersion,
+      RunStatus status,
+      long startedBy,
+      Instant startedAt,
+      Instant completedAt,
+      int batchesDiscovered,
+      int batchesProcessed,
+      int transactionsProcessed,
+      int itemsRejected,
+      int itemsFailed,
+      int retries,
+      Integer pendingAuthorization,
+      Integer pendingResponse,
+      String errorCode) {}
+
+  /**
+   * What a run did with one batch or file, or why it left a stage out.
+   *
+   * @param transactions movements it concerned
+   */
+  public record StageOutcome(
+      long id,
+      Stage stage,
+      Result result,
+      String serviceCode,
+      Long batchId,
+      String batchReference,
+      Long fileId,
+      int transactions,
+      String errorCode,
+      Instant recordedAt) {}
+
+  public enum IssueKind {
+    /** An authorized batch that was refused before it had a file. */
+    BATCH,
+    /** A file that stopped: given up, quarantined, or sent with an unknown outcome. */
+    FILE,
+    /** A bank answer that could not be applied. */
+    RECORD
+  }
+
+  public enum IssueStatus {
+    /** Will be tried again without anybody's help. */
+    WAITING,
+    OPEN,
+    CLOSED
+  }
+
+  public enum Resolution {
+    /** Reviewed; nothing else changes. */
+    REVIEWED,
+    /** The reviewer confirmed the bank's answer, which was then applied. */
+    ANSWER_APPLIED,
+    /** The bank confirmed that it has a file whose outcome was unknown. */
+    BANK_HAS_FILE,
+    /** The bank confirmed that it never received it, which releases the movements. */
+    BANK_NEVER_HAD_FILE,
+    /** The situation ended by itself, for example with an answer from the bank. */
+    SUPERSEDED
+  }
+
+  /** What the bank said about one operation, as its file stated it. */
+  public record BankAnswer(
+      int line,
+      String movementReference,
+      String externalReference,
+      String resultCode,
+      String meaning,
+      String match,
+      BigDecimal amount,
+      String currencyCode) {}
+
+  /**
+   * @param attempts failures so far
+   * @param retryable whether a retry can be requested
+   * @param answer only for {@link IssueKind#RECORD}
+   */
+  public record Issue(
+      long id,
+      IssueKind kind,
+      Long batchId,
+      String batchReference,
+      Long fileId,
+      String serviceCode,
+      LocalDate businessDate,
+      String errorCode,
+      IssueStatus status,
+      int attempts,
+      Instant nextAttemptAt,
+      boolean retryable,
+      BankAnswer answer,
+      long lastRunId,
+      Instant createdAt,
+      Instant updatedAt,
+      Resolution resolution,
+      String reason,
+      Long closedBy,
+      Instant closedAt,
+      long version) {}
+
+  /**
+   * How a business date stands. A day is {@link #COMPLETED} only when nothing is outstanding; the
+   * order is that of urgency, and the first that applies is the status of the day.
+   */
+  public enum DayStatus {
+    /** A stage broke off, or an authorized batch did not reach the bank. */
+    FAILED_PROCESSING,
+    PENDING_AUTHORIZATION,
+    PENDING_BANK_RESPONSE,
+    /** Rejections, open issues, or batches of earlier days that are still open. */
+    COMPLETED_WITH_EXCEPTIONS,
+    /**
+     * Applied by the bank, or recorded from a channel that nobody confirmed yet, and not matched
+     * against its statements.
+     */
+    RECONCILIATION_REQUIRED,
+    COMPLETED
+  }
+
+  /**
+   * @param conditions everything that applies to the day, most urgent first
+   */
+  public record DaySummary(
+      long id,
+      long runId,
+      LocalDate businessDate,
+      DayStatus status,
+      List<DayStatus> conditions,
+      DayFigures figures,
+      Instant createdAt) {}
+
+  /**
+   * @param notBatched payments that were ready at the cutoff and are in no batch
+   * @param nextCycle payments recorded after the cutoff, which the next daily batch takes
+   * @param earlierBatchesOpen batches of earlier dates without an end
+   * @param toReconcile movements of the day that the bank applied and nobody reconciled
+   */
+  public record DayFigures(
+      List<BatchTotal> batches,
+      List<MovementTotal> externalMovements,
+      int notBatched,
+      int nextCycle,
+      int rejectedMovements,
+      int openIssues,
+      int earlierBatchesOpen,
+      int toReconcile) {}
+
+  /** Batches of the day that share a service and a state. Groups of money are never added up. */
+  public record BatchTotal(
+      String serviceCode,
+      TreasuryClassification classification,
+      TreasuryChannel channel,
+      String currencyCode,
+      TreasuryProcessingStatus processingStatus,
+      TreasuryAuthorizationStatus authorizationStatus,
+      int batches,
+      int transactions,
+      BigDecimal amount) {}
+
+  /** Movements executed elsewhere, such as customer deposits and STP, for reconciliation. */
+  public record MovementTotal(
+      TreasuryChannel channel,
+      TreasuryClassification classification,
+      String transactionType,
+      String currencyCode,
+      TreasuryProcessingStatus processingStatus,
+      int transactions,
+      BigDecimal amount) {}
+
+  /** One batch with its way through the jobs. */
+  public record BatchProgress(
+      long id,
+      String reference,
+      LocalDate businessDate,
+      String serviceCode,
+      TreasuryClassification classification,
+      TreasuryChannel channel,
+      String currencyCode,
+      int transactionCount,
+      BigDecimal totalAmount,
+      long configurationVersion,
+      String layoutVersion,
+      TreasuryProcessingStatus processingStatus,
+      TreasuryAuthorizationStatus authorizationStatus,
+      boolean daily,
+      Long fileId,
+      String fileName,
+      String fileStatus,
+      String fileErrorCode,
+      Integer fileAttempts,
+      Instant fileNextAttemptAt,
+      Long issueId,
+      IssueStatus issueStatus,
+      String issueErrorCode,
+      long version) {}
+
+  public record BatchDetail(
+      BatchProgress batch, List<LineTotal> lines, List<StageOutcome> outcomes) {}
+
+  /** Lines of a batch in one state, with the code the bank gave them. */
+  public record LineTotal(
+      TreasuryProcessingStatus processingStatus,
+      String resultCode,
+      int transactions,
+      BigDecimal amount) {}
+
+  /**
+   * @param problems why files cannot be exchanged now; empty when they can
+   */
+  public record Integration(
+      boolean treasuryEnabled,
+      boolean dailyBatchEnabled,
+      String environment,
+      Integer agentIntervalMinutes,
+      String cutoffTime,
+      String authorizationDeadline,
+      String transmissionTime,
+      String businessTimezone,
+      List<String> problems) {}
+
+  /**
+   * @param nextRunAt as planned by the scheduler; null when the job is inactive or not yet planned
+   */
+  public record Schedule(
+      Job job,
+      boolean active,
+      String cronExpression,
+      Instant nextRunAt,
+      Run lastAttempt,
+      Run lastSuccess) {}
+
+  /**
+   * Current numbers of the whole institution. A number is null when it is not known: all of them
+   * before treasury is configured, and those about files while no exchange is installed.
+   */
+  public record Figures(
+      Integer pendingAuthorizationBatches,
+      Integer authorizedAwaitingProcessing,
+      Integer expiredBatches,
+      Integer publishedFiles,
+      Integer pendingBankResponses,
+      Integer unknownOutcomes,
+      Integer rejectedBatches,
+      Integer failedBatches,
+      Integer rejectedMovements,
+      Integer waitingRetries,
+      Integer requiringReview,
+      Integer readyForReconciliation) {}
+
+  public record Status(
+      Integration integration, List<Schedule> jobs, Run running, Figures figures) {}
+}

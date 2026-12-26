@@ -33,7 +33,9 @@ public record TreasuryAuditEvent(
     TRANSACTION,
     ACCESSORY,
     BATCH,
-    FILE
+    FILE,
+    /** Something the treasury jobs could not finish by themselves. */
+    ISSUE
   }
 
   public enum Dimension {
@@ -55,6 +57,8 @@ public record TreasuryAuditEvent(
     FILE_REGISTERED,
     ITEM_RESULT_RECORDED,
     STATUS_CHANGED,
+    RETRY_REQUESTED,
+    ISSUE_CLOSED,
     /** A refused attempt to break segregation of duties or to exceed a final limit. */
     ATTEMPT_BLOCKED
   }

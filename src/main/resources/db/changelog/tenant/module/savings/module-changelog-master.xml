@@ -156,4 +156,5 @@
   <include file="parts/122-service-catalog.xml" relativeToChangelogFile="true"/>
   <include file="parts/127-treasury-domain.xml" relativeToChangelogFile="true"/>
   <include file="parts/129-treasury-limit-evaluation.xml" relativeToChangelogFile="true"/>
+  <include file="parts/130-treasury-processing.xml" relativeToChangelogFile="true"/>
 </databaseChangeLog>

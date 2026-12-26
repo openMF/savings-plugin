@@ -1,0 +1,280 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+ Copyright since 2026 Mifos Initiative
+
+ This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy
+ of the MPL was not distributed with this file, You can obtain one at http://mozilla.org/MPL/2.0/.
+-->
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.3.xsd">
+    <!--
+     WEB-1704 BE-04: runs of the treasury agent, the daily batch and the end of day. Batches, files and
+     their statuses stay in the tables of parts 127 to 129; here is only what the runs did with them.
+     Both jobs are created inactive and no role receives a permission. Every *_at column holds UTC.
+    -->
+    <!-- One DDL statement per changeset, so that an interrupted startup resumes on MySQL too. -->
+    <changeSet author="fineract" id="ss-130-1">
+        <createTable tableName="m_treasury_job_execution">
+            <column name="id" type="BIGINT" autoIncrement="true"><constraints nullable="false" primaryKey="true"/></column>
+            <column name="job_type" type="VARCHAR(20)"><constraints nullable="false"/></column>
+            <column name="trigger_type" type="VARCHAR(10)"><constraints nullable="false"/></column>
+            <!-- Interval or day a scheduled run stands for, so that two servers cannot both run it. Released
+                 when the run fails. -->
+            <column name="slot" type="VARCHAR(60)"/>
+            <!-- Manual runs only. -->
+            <column name="idempotency_key" type="VARCHAR(100)"/>
+            <column name="request_hash" type="VARCHAR(64)"/>
+            <!-- Holds the tenant while the run is in progress; null afterwards. -->
+            <column name="active_scope" type="VARCHAR(10)"/>
+            <column name="business_date" type="DATE"><constraints nullable="false"/></column>
+            <column name="configuration_version" type="BIGINT"><constraints nullable="false"/></column>
+            <column name="status" type="VARCHAR(30)"><constraints nullable="false"/></column>
+            <column name="started_by" type="BIGINT"><constraints nullable="false" foreignKeyName="fk_tje_starter" references="m_appuser(id)"/></column>
+            <column name="started_at" type="DATETIME(6)"><constraints nullable="false"/></column>
+            <column name="heartbeat_at" type="DATETIME(6)"><constraints nullable="false"/></column>
+            <column name="completed_at" type="DATETIME(6)"/>
+            <column name="batches_discovered" type="INT" defaultValueNumeric="0"><constraints nullable="false"/></column>
+            <column name="batches_processed" type="INT" defaultValueNumeric="0"><constraints nullable="false"/></column>
+            <column name="transactions_processed" type="INT" defaultValueNumeric="0"><constraints nullable="false"/></column>
+            <column name="items_rejected" type="INT" defaultValueNumeric="0"><constraints nullable="false"/></column>
+            <column name="items_failed" type="INT" defaultValueNumeric="0"><constraints nullable="false"/></column>
+            <column name="retries" type="INT" defaultValueNumeric="0"><constraints nullable="false"/></column>
+            <!-- Known once the run ends. -->
+            <column name="pending_authorization" type="INT"/>
+            <column name="pending_response" type="INT"/>
+            <!-- A code, never a message of the failure itself. -->
+            <column name="error_code" type="VARCHAR(60)"/>
+        </createTable>
+    </changeSet>
+    <changeSet author="fineract" id="ss-130-2">
+        <!-- One run at a time in a tenant, whatever its type and trigger. -->
+        <addUniqueConstraint tableName="m_treasury_job_execution" columnNames="active_scope" constraintName="uq_tje_active"/>
+    </changeSet>
+    <changeSet author="fineract" id="ss-130-3">
+        <addUniqueConstraint tableName="m_treasury_job_execution" columnNames="slot" constraintName="uq_tje_slot"/>
+    </changeSet>
+    <changeSet author="fineract" id="ss-130-4">
+        <addUniqueConstraint tableName="m_treasury_job_execution" columnNames="idempotency_key" constraintName="uq_tje_idempotency"/>
+    </changeSet>
+    <changeSet author="fineract" id="ss-130-5">
+        <createIndex tableName="m_treasury_job_execution" indexName="idx_tje_date"><column name="business_date"/><column name="job_type"/><column name="status"/></createIndex>
+    </changeSet>
+    <changeSet author="fineract" id="ss-130-6">
+        <sql>
+            ALTER TABLE m_treasury_job_execution ADD CONSTRAINT ck_tje_status CHECK (
+              (status = 'RUNNING' AND active_scope IS NOT NULL AND completed_at IS NULL)
+              OR (status IN ('COMPLETED', 'COMPLETED_WITH_EXCEPTIONS', 'FAILED', 'INTERRUPTED')
+                AND active_scope IS NULL AND completed_at IS NOT NULL));
+        </sql>
+        <!-- The constraint is dropped with its table. -->
+        <rollback/>
+    </changeSet>
+
+    <!-- What a run did with one batch or file, or why it did not run a stage. -->
+    <changeSet author="fineract" id="ss-130-7">
+        <createTable tableName="m_treasury_job_outcome">
+            <column name="id" type="BIGINT" autoIncrement="true"><constraints nullable="false" primaryKey="true"/></column>
+            <column name="execution_id" type="BIGINT"><constraints nullable="false" foreignKeyName="fk_tjo_execution" references="m_treasury_job_execution(id)"/></column>
+            <column name="stage" type="VARCHAR(20)"><constraints nullable="false"/></column>
+            <column name="result" type="VARCHAR(20)"><constraints nullable="false"/></column>
+            <column name="service_code" type="VARCHAR(40)"/>
+            <column name="batch_id" type="BIGINT"><constraints foreignKeyName="fk_tjo_batch" references="m_treasury_batch(id)"/></column>
+            <column name="file_id" type="BIGINT"><constraints foreignKeyName="fk_tjo_file" references="m_banorte_h2h_file(id)"/></column>
+            <column name="transactions" type="INT"><constraints nullable="false"/></column>
+            <column name="error_code" type="VARCHAR(60)"/>
+            <column name="recorded_at" type="DATETIME(6)"><constraints nullable="false"/></column>
+        </createTable>
+    </changeSet>
+    <changeSet author="fineract" id="ss-130-8">
+        <createIndex tableName="m_treasury_job_outcome" indexName="idx_tjo_execution"><column name="execution_id"/><column name="id"/></createIndex>
+        <!-- MySQL needs this index for the foreign key; it is dropped with the table. -->
+        <rollback/>
+    </changeSet>
+    <changeSet author="fineract" id="ss-130-9">
+        <createIndex tableName="m_treasury_job_outcome" indexName="idx_tjo_batch"><column name="batch_id"/><column name="id"/></createIndex>
+        <!-- MySQL needs this index for the foreign key; it is dropped with the table. -->
+        <rollback/>
+    </changeSet>
+
+    <!-- Batches built by the daily preparation, which leave at the daily transmission time. -->
+    <changeSet author="fineract" id="ss-130-10">
+        <createTable tableName="m_treasury_daily_batch">
+            <column name="batch_id" type="BIGINT"><constraints nullable="false" primaryKey="true" foreignKeyName="fk_tdb_batch" references="m_treasury_batch(id)"/></column>
+            <column name="business_date" type="DATE"><constraints nullable="false"/></column>
+            <column name="service_code" type="VARCHAR(40)"><constraints nullable="false"/></column>
+            <column name="day_position" type="INT"><constraints nullable="false"/></column>
+            <column name="cutoff_at" type="DATETIME(6)"><constraints nullable="false"/></column>
+            <column name="execution_id" type="BIGINT"><constraints nullable="false" foreignKeyName="fk_tdb_execution" references="m_treasury_job_execution(id)"/></column>
+        </createTable>
+    </changeSet>
+    <changeSet author="fineract" id="ss-130-11">
+        <addUniqueConstraint tableName="m_treasury_daily_batch" columnNames="business_date,service_code,day_position" constraintName="uq_tdb_position"/>
+    </changeSet>
+
+    <!-- Checkpoint of each bank answer: written once, in the transaction that applied it. -->
+    <changeSet author="fineract" id="ss-130-12">
+        <createTable tableName="m_treasury_response_application">
+            <column name="record_id" type="BIGINT"><constraints nullable="false" primaryKey="true" foreignKeyName="fk_tra_record" references="m_banorte_h2h_response_record(id)"/></column>
+            <column name="file_id" type="BIGINT"><constraints nullable="false" foreignKeyName="fk_tra_file" references="m_banorte_h2h_file(id)"/></column>
+            <column name="line_number" type="INT"><constraints nullable="false"/></column>
+            <column name="batch_id" type="BIGINT"><constraints foreignKeyName="fk_tra_batch" references="m_treasury_batch(id)"/></column>
+            <column name="transaction_id" type="BIGINT"><constraints foreignKeyName="fk_tra_transaction" references="m_treasury_transaction(id)"/></column>
+            <column name="result" type="VARCHAR(20)"><constraints nullable="false"/></column>
+            <column name="reason_code" type="VARCHAR(60)"/>
+            <column name="execution_id" type="BIGINT"><constraints nullable="false" foreignKeyName="fk_tra_execution" references="m_treasury_job_execution(id)"/></column>
+            <column name="applied_at" type="DATETIME(6)"><constraints nullable="false"/></column>
+        </createTable>
+    </changeSet>
+    <changeSet author="fineract" id="ss-130-13">
+        <addUniqueConstraint tableName="m_treasury_response_application" columnNames="file_id,line_number" constraintName="uq_tra_line"/>
+        <!-- MySQL needs this index for the foreign key; it is dropped with the table. -->
+        <rollback/>
+    </changeSet>
+
+    <!-- A batch, file or bank answer that did not go through: tried again by itself, or left to a person. -->
+    <changeSet author="fineract" id="ss-130-14">
+        <createTable tableName="m_treasury_processing_issue">
+            <column name="id" type="BIGINT" autoIncrement="true"><constraints nullable="false" primaryKey="true"/></column>
+            <column name="kind" type="VARCHAR(10)"><constraints nullable="false"/></column>
+            <column name="resource_id" type="BIGINT"><constraints nullable="false"/></column>
+            <column name="batch_id" type="BIGINT"><constraints foreignKeyName="fk_tpi_batch" references="m_treasury_batch(id)"/></column>
+            <column name="file_id" type="BIGINT"><constraints foreignKeyName="fk_tpi_file" references="m_banorte_h2h_file(id)"/></column>
+            <column name="error_code" type="VARCHAR(60)"><constraints nullable="false"/></column>
+            <column name="status" type="VARCHAR(10)"><constraints nullable="false"/></column>
+            <column name="attempts" type="INT"><constraints nullable="false"/></column>
+            <column name="next_attempt_at" type="DATETIME(6)"/>
+            <column name="execution_id" type="BIGINT"><constraints nullable="false" foreignKeyName="fk_tpi_execution" references="m_treasury_job_execution(id)"/></column>
+            <column name="created_at" type="DATETIME(6)"><constraints nullable="false"/></column>
+            <column name="updated_at" type="DATETIME(6)"><constraints nullable="false"/></column>
+            <column name="resolution" type="VARCHAR(20)"/>
+            <column name="reason" type="VARCHAR(1000)"/>
+            <column name="closed_by" type="BIGINT"><constraints foreignKeyName="fk_tpi_closer" references="m_appuser(id)"/></column>
+            <column name="closed_at" type="DATETIME(6)"/>
+            <column name="version" type="BIGINT"><constraints nullable="false"/></column>
+        </createTable>
+    </changeSet>
+    <changeSet author="fineract" id="ss-130-15">
+        <addUniqueConstraint tableName="m_treasury_processing_issue" columnNames="kind,resource_id" constraintName="uq_tpi_resource"/>
+    </changeSet>
+    <changeSet author="fineract" id="ss-130-16">
+        <createIndex tableName="m_treasury_processing_issue" indexName="idx_tpi_status"><column name="status"/><column name="next_attempt_at"/></createIndex>
+    </changeSet>
+    <changeSet author="fineract" id="ss-130-17">
+        <createIndex tableName="m_treasury_processing_issue" indexName="idx_tpi_batch"><column name="batch_id"/><column name="id"/></createIndex>
+        <!-- MySQL needs this index for the foreign key; it is dropped with the table. -->
+        <rollback/>
+    </changeSet>
+    <changeSet author="fineract" id="ss-130-18">
+        <sql>
+            ALTER TABLE m_treasury_processing_issue ADD CONSTRAINT ck_tpi_status CHECK (
+              kind IN ('BATCH', 'FILE', 'RECORD') AND (
+                (status = 'WAITING' AND next_attempt_at IS NOT NULL AND resolution IS NULL)
+                OR (status = 'OPEN' AND next_attempt_at IS NULL AND resolution IS NULL)
+                OR (status = 'CLOSED' AND next_attempt_at IS NULL AND resolution IS NOT NULL AND closed_at IS NOT NULL)));
+        </sql>
+        <rollback/>
+    </changeSet>
+
+    <!-- State of a business date at the end of one run. A later run adds a row; none is changed. -->
+    <changeSet author="fineract" id="ss-130-19">
+        <createTable tableName="m_treasury_day_summary">
+            <column name="id" type="BIGINT" autoIncrement="true"><constraints nullable="false" primaryKey="true"/></column>
+            <column name="execution_id" type="BIGINT"><constraints nullable="false" foreignKeyName="fk_tds_execution" references="m_treasury_job_execution(id)"/></column>
+            <column name="business_date" type="DATE"><constraints nullable="false"/></column>
+            <column name="status" type="VARCHAR(30)"><constraints nullable="false"/></column>
+            <column name="summary_json" type="CLOB"><constraints nullable="false"/></column>
+            <column name="created_at" type="DATETIME(6)"><constraints nullable="false"/></column>
+        </createTable>
+    </changeSet>
+    <changeSet author="fineract" id="ss-130-20">
+        <createIndex tableName="m_treasury_day_summary" indexName="idx_tds_date"><column name="business_date"/><column name="id"/></createIndex>
+    </changeSet>
+
+    <changeSet author="fineract" id="ss-130-21" dbms="postgresql">
+        <sql>
+            CREATE TRIGGER trg_tjo_immutable BEFORE UPDATE OR DELETE OR TRUNCATE ON m_treasury_job_outcome FOR EACH STATEMENT EXECUTE FUNCTION treasury_append_only();
+            CREATE TRIGGER trg_tra_immutable BEFORE UPDATE OR DELETE OR TRUNCATE ON m_treasury_response_application FOR EACH STATEMENT EXECUTE FUNCTION treasury_append_only();
+            CREATE TRIGGER trg_tds_immutable BEFORE UPDATE OR DELETE OR TRUNCATE ON m_treasury_day_summary FOR EACH STATEMENT EXECUTE FUNCTION treasury_append_only();
+        </sql>
+        <!-- The triggers are dropped with their tables. -->
+        <rollback/>
+    </changeSet>
+    <changeSet author="fineract" id="ss-130-22" dbms="mysql,mariadb">
+        <sql splitStatements="false">CREATE TRIGGER trg_tjo_no_update BEFORE UPDATE ON m_treasury_job_outcome FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Treasury history is append-only'</sql>
+        <rollback/>
+    </changeSet>
+    <changeSet author="fineract" id="ss-130-23" dbms="mysql,mariadb">
+        <sql splitStatements="false">CREATE TRIGGER trg_tjo_no_delete BEFORE DELETE ON m_treasury_job_outcome FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Treasury history is append-only'</sql>
+        <rollback/>
+    </changeSet>
+    <changeSet author="fineract" id="ss-130-24" dbms="mysql,mariadb">
+        <sql splitStatements="false">CREATE TRIGGER trg_tra_no_update BEFORE UPDATE ON m_treasury_response_application FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Treasury history is append-only'</sql>
+        <rollback/>
+    </changeSet>
+    <changeSet author="fineract" id="ss-130-25" dbms="mysql,mariadb">
+        <sql splitStatements="false">CREATE TRIGGER trg_tra_no_delete BEFORE DELETE ON m_treasury_response_application FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Treasury history is append-only'</sql>
+        <rollback/>
+    </changeSet>
+    <changeSet author="fineract" id="ss-130-26" dbms="mysql,mariadb">
+        <sql splitStatements="false">CREATE TRIGGER trg_tds_no_update BEFORE UPDATE ON m_treasury_day_summary FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Treasury history is append-only'</sql>
+        <rollback/>
+    </changeSet>
+    <changeSet author="fineract" id="ss-130-27" dbms="mysql,mariadb">
+        <sql splitStatements="false">CREATE TRIGGER trg_tds_no_delete BEFORE DELETE ON m_treasury_day_summary FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Treasury history is append-only'</sql>
+        <rollback/>
+    </changeSet>
+
+    <changeSet author="fineract" id="ss-130-28">
+        <insert tableName="m_permission"><column name="grouping" value="organisation"/><column name="code" value="EXECUTE_TREASURY_PROCESSING"/><column name="entity_name" value="TREASURY_PROCESSING"/><column name="action_name" value="EXECUTE"/><column name="can_maker_checker" valueBoolean="false"/></insert>
+        <insert tableName="m_permission"><column name="grouping" value="organisation"/><column name="code" value="RECOVER_TREASURY_PROCESSING"/><column name="entity_name" value="TREASURY_PROCESSING"/><column name="action_name" value="RECOVER"/><column name="can_maker_checker" valueBoolean="false"/></insert>
+        <rollback>
+            <sql>DELETE FROM m_role_permission WHERE permission_id IN (SELECT id FROM m_permission WHERE entity_name = 'TREASURY_PROCESSING');</sql>
+            <sql>DELETE FROM m_permission WHERE entity_name = 'TREASURY_PROCESSING';</sql>
+        </rollback>
+    </changeSet>
+
+    <!--
+     Inactive until an operator activates them per tenant. The agent also follows the interval of the
+     approved configuration. The hour of the end of day is only a placeholder: each institution sets
+     its own, away from the minutes at which the agent starts.
+    -->
+    <changeSet author="fineract" id="ss-130-29">
+        <preConditions onFail="MARK_RAN">
+            <sqlCheck expectedResult="0">SELECT COUNT(*) FROM job WHERE short_name = 'TR_AGENT'</sqlCheck>
+        </preConditions>
+        <insert tableName="job">
+            <column name="name" value="Treasury agent"/>
+            <column name="display_name" value="Treasury agent"/>
+            <column name="short_name" value="TR_AGENT"/>
+            <column name="cron_expression" value="0 0/15 * * * ?"/>
+            <column name="node_id" valueNumeric="1"/>
+            <column name="create_time" valueComputed="CURRENT_TIMESTAMP"/>
+            <column name="is_active" valueBoolean="false"/>
+            <column name="currently_running" valueBoolean="false"/>
+            <column name="updates_allowed" valueBoolean="true"/>
+            <column name="is_misfired" valueBoolean="false"/>
+            <column name="is_mismatched_job" valueBoolean="true"/>
+        </insert>
+        <rollback><delete tableName="job"><where>short_name = 'TR_AGENT'</where></delete></rollback>
+    </changeSet>
+    <changeSet author="fineract" id="ss-130-30">
+        <preConditions onFail="MARK_RAN">
+            <sqlCheck expectedResult="0">SELECT COUNT(*) FROM job WHERE short_name = 'TR_EOD'</sqlCheck>
+        </preConditions>
+        <insert tableName="job">
+            <column name="name" value="Treasury end of day"/>
+            <column name="display_name" value="Treasury end of day"/>
+            <column name="short_name" value="TR_EOD"/>
+            <column name="cron_expression" value="0 5 23 * * ?"/>
+            <column name="node_id" valueNumeric="1"/>
+            <column name="create_time" valueComputed="CURRENT_TIMESTAMP"/>
+            <column name="is_active" valueBoolean="false"/>
+            <column name="currently_running" valueBoolean="false"/>
+            <column name="updates_allowed" valueBoolean="true"/>
+            <column name="is_misfired" valueBoolean="false"/>
+            <column name="is_mismatched_job" valueBoolean="true"/>
+        </insert>
+        <rollback><delete tableName="job"><where>short_name = 'TR_EOD'</where></delete></rollback>
+    </changeSet>
+</databaseChangeLog>
