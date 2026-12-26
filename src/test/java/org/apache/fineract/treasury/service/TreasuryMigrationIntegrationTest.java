@@ -29,9 +29,15 @@ class TreasuryMigrationIntegrationTest extends TreasuryDatabaseSupport {
           "m_treasury_batch_item",
           "m_treasury_configuration_version",
           "m_treasury_credit_accessory",
+          "m_treasury_daily_batch",
+          "m_treasury_day_summary",
           "m_treasury_file",
+          "m_treasury_job_execution",
+          "m_treasury_job_outcome",
           "m_treasury_limit_evaluation",
+          "m_treasury_processing_issue",
           "m_treasury_reference",
+          "m_treasury_response_application",
           "m_treasury_transaction");
 
   private static List<String> treasuryTables(JdbcTemplate sql) {
@@ -60,7 +66,8 @@ class TreasuryMigrationIntegrationTest extends TreasuryDatabaseSupport {
         sql.queryForList(
             "SELECT table_name::text, column_name::text, data_type::text FROM"
                 + " information_schema.columns WHERE table_schema = 'public' AND table_name NOT"
-                + " LIKE 'm_treasury%' AND table_name NOT LIKE 'databasechangelog%' ORDER BY 1, 2"));
+                + " LIKE 'm_treasury%' AND table_name NOT LIKE 'm_banorte%' AND table_name NOT LIKE"
+                + " 'databasechangelog%' ORDER BY 1, 2"));
     return result.toString();
   }
 
@@ -81,9 +88,13 @@ class TreasuryMigrationIntegrationTest extends TreasuryDatabaseSupport {
     assertEquals(TABLES, treasuryTables(sql));
     assertEquals(before, nativeRecords(sql));
     assertEquals(
-        10,
+        12,
         sql.queryForObject(
             "SELECT count(*) FROM m_permission WHERE code LIKE '%TREASURY%'", Integer.class));
+    assertEquals(
+        List.of("TR_AGENT/false", "TR_EOD/false"),
+        sql.queryForList("SELECT short_name || '/' || is_active FROM job ORDER BY 1", String.class),
+        "no tenant gets an active job by upgrading");
     assertEquals(
         0,
         sql.queryForObject(
@@ -100,8 +111,13 @@ class TreasuryMigrationIntegrationTest extends TreasuryDatabaseSupport {
     String before = nativeRecords(sql);
     migrate(source);
     sql.update(
-        "INSERT INTO m_role_permission SELECT 1, id FROM m_permission WHERE code ="
-            + " 'READ_TREASURY'");
+        "INSERT INTO m_role_permission SELECT 1, id FROM m_permission WHERE code IN"
+            + " ('READ_TREASURY', 'RECOVER_TREASURY_PROCESSING')");
+    withLiquibase(
+        source,
+        PROCESSING,
+        liquibase -> liquibase.rollback(24, new Contexts(), new LabelExpression()));
+    assertEquals(0, sql.queryForObject("SELECT count(*) FROM job", Integer.class));
     withLiquibase(
         source, LIMITS, liquibase -> liquibase.rollback(4, new Contexts(), new LabelExpression()));
     withLiquibase(
@@ -220,7 +236,13 @@ class TreasuryMigrationIntegrationTest extends TreasuryDatabaseSupport {
         "DELETE FROM m_treasury_authorization",
         "UPDATE m_treasury_limit_evaluation SET amount = 1",
         "DELETE FROM m_treasury_limit_evaluation",
-        "TRUNCATE m_treasury_limit_evaluation"
+        "TRUNCATE m_treasury_limit_evaluation",
+        "UPDATE m_treasury_job_outcome SET result = 'SUCCEEDED'",
+        "DELETE FROM m_treasury_job_outcome",
+        "UPDATE m_treasury_response_application SET result = 'APPLIED'",
+        "DELETE FROM m_treasury_response_application",
+        "UPDATE m_treasury_day_summary SET status = 'COMPLETED'",
+        "DELETE FROM m_treasury_day_summary"
       })
   void evidenceCannotBeRewritten(String statement) {
     configure(Map.of());

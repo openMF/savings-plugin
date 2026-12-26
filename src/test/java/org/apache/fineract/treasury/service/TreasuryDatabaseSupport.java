@@ -78,6 +78,7 @@ abstract class TreasuryDatabaseSupport {
   static final String DOMAIN = PARTS + "127-treasury-domain.xml";
   static final String EXCHANGE = PARTS + "128-banorte-h2h-exchange.xml";
   static final String LIMITS = PARTS + "129-treasury-limit-evaluation.xml";
+  static final String PROCESSING = PARTS + "130-treasury-processing.xml";
   static final long HEAD_OFFICE = 1, NORTH = 2, SOUTH = 3;
   static final long NORTH_CLIENT = 10, SOUTH_CLIENT = 11;
   static final long NORTH_LOAN = 100, SOUTH_LOAN = 101, DOLLAR_LOAN = 102;
@@ -104,6 +105,8 @@ abstract class TreasuryDatabaseSupport {
   TreasuryAuthorizationInbox inbox;
   AuthorizedTreasuryBatches exchange;
   JdbcTreasuryFileStore files;
+  TreasuryAccess access;
+  private TransactionInterceptor interceptor;
 
   @BeforeAll
   static void template() throws Exception {
@@ -163,7 +166,15 @@ abstract class TreasuryDatabaseSupport {
     sql.execute(
         "INSERT INTO m_appuser VALUES (1, 'maker', 'Mia', 'Maker'), (2, 'checker', 'Carl',"
             + " 'Checker'), (3, 'director', 'Dora', 'Director'), (4, 'operator', 'Omar',"
-            + " 'Operator'), (5, 'north', 'Nora', 'North'), (6, 'south', NULL, NULL)");
+            + " 'Operator'), (5, 'north', 'Nora', 'North'), (6, 'south', NULL, NULL), (7,"
+            + " 'system', 'system', 'system'), (8, 'supervisor', 'Sue', 'Supervisor')");
+    sql.execute(
+        "CREATE TABLE job(id bigserial PRIMARY KEY, name varchar(100), display_name varchar(100),"
+            + " short_name varchar(8) UNIQUE, cron_expression varchar(20), node_id int, create_time"
+            + " timestamp, next_run_time timestamp, is_active boolean, currently_running boolean,"
+            + " updates_allowed boolean, is_misfired boolean, is_mismatched_job boolean)");
+    sql.execute("CREATE TABLE scheduler_detail(id smallserial PRIMARY KEY, is_suspended boolean)");
+    sql.execute("INSERT INTO scheduler_detail(is_suspended) VALUES (false)");
     sql.execute(
         "INSERT INTO m_office VALUES (1, '.', 'Head'), (2, '.2.', 'North'), (3, '.3.', 'South')");
     sql.execute("INSERT INTO m_client VALUES (10, 2), (11, 3)");
@@ -181,7 +192,7 @@ abstract class TreasuryDatabaseSupport {
   }
 
   static void migrate(DataSource source) throws Exception {
-    for (String changelog : List.of(DOMAIN, LIMITS))
+    for (String changelog : List.of(DOMAIN, EXCHANGE, LIMITS, PROCESSING))
       withLiquibase(
           source, changelog, liquibase -> liquibase.update(new Contexts(), new LabelExpression()));
   }
@@ -269,9 +280,8 @@ abstract class TreasuryDatabaseSupport {
 
     var manager = new DataSourceTransactionManager(routing);
     transaction = new TransactionTemplate(manager);
-    var interceptor =
-        new TransactionInterceptor(manager, new AnnotationTransactionAttributeSource());
-    var access = new TreasuryAccess(security, jdbc);
+    interceptor = new TransactionInterceptor(manager, new AnnotationTransactionAttributeSource());
+    access = new TreasuryAccess(security, jdbc);
     var references = new TreasuryReferences(jdbc);
     var limits = new TreasuryLimits(new LimitTreasuryAuthorizationPolicy(), jdbc);
     audit = proxy(new TreasuryAuditTrail(access, jdbc), interceptor);
@@ -314,6 +324,11 @@ abstract class TreasuryDatabaseSupport {
     as(maker);
   }
 
+  /** Gives a service the transactions that its annotations ask for. */
+  <T> T transactional(T target) {
+    return proxy(target, interceptor);
+  }
+
   @SuppressWarnings("unchecked")
   private static <T> T proxy(T target, TransactionInterceptor interceptor) {
     var factory = new ProxyFactory(target);
@@ -322,7 +337,7 @@ abstract class TreasuryDatabaseSupport {
     return (T) factory.getProxy();
   }
 
-  private static AppUser user(long id, long officeId, String hierarchy, String... permissions) {
+  static AppUser user(long id, long officeId, String hierarchy, String... permissions) {
     var office = mock(Office.class);
     when(office.getId()).thenReturn(officeId);
     when(office.getHierarchy()).thenReturn(hierarchy);
