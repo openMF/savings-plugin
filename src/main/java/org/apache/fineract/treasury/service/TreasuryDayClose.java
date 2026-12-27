@@ -160,7 +160,8 @@ class TreasuryDayClose {
         preparation.waiting(run.configuration(), day, false),
         count(
             "m_treasury_batch_item i JOIN m_treasury_batch b ON b.id = i.batch_id WHERE"
-                + " b.business_date = ? AND i.processing_status = 'REJECTED'",
+                + " b.business_date = ? AND"
+                + TreasuryProcessingMonitor.REFUSED,
             day),
         count("m_treasury_processing_issue WHERE status <> 'CLOSED'"),
         count(

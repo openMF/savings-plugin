@@ -25,7 +25,8 @@ class TreasuryReferences {
   enum Scope {
     TRANSACTION("TRX"),
     BATCH("LOT"),
-    ACCESSORY("ACC");
+    ACCESSORY("ACC"),
+    STP_ORDER("STP");
 
     private final String prefix;
 

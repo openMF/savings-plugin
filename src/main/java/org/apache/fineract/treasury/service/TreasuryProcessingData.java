@@ -14,6 +14,8 @@ import org.apache.fineract.treasury.domain.TreasuryAuthorizationStatus;
 import org.apache.fineract.treasury.domain.TreasuryChannel;
 import org.apache.fineract.treasury.domain.TreasuryClassification;
 import org.apache.fineract.treasury.domain.TreasuryProcessingStatus;
+import org.apache.fineract.treasury.stp.StpProvider.Kind;
+import org.apache.fineract.treasury.stp.StpProvider.Meaning;
 
 /**
  * What the treasury jobs did and what they left for a person. Failures are codes: file content,
@@ -28,7 +30,9 @@ public final class TreasuryProcessingData {
     /** Builds the batches of the day after its cutoff. The agent and the end of day do it too. */
     DAILY_BATCH,
     /** All of the above once more, and the state in which the day is left. */
-    END_OF_DAY
+    END_OF_DAY,
+    /** On request only: asks STP about every order without a final answer, and sends nothing. */
+    STP_STATUS
   }
 
   public enum Trigger {
@@ -113,7 +117,11 @@ public final class TreasuryProcessingData {
     /** A file that stopped: given up, quarantined, or sent with an unknown outcome. */
     FILE,
     /** A bank answer that could not be applied. */
-    RECORD
+    RECORD,
+    /** An order of which nobody knows whether STP has it. */
+    STP_ORDER,
+    /** Something STP said that could not be applied, such as a deposit for an unknown account. */
+    STP_EVENT
   }
 
   public enum IssueStatus {
@@ -132,6 +140,10 @@ public final class TreasuryProcessingData {
     BANK_HAS_FILE,
     /** The bank confirmed that it never received it, which releases the movements. */
     BANK_NEVER_HAD_FILE,
+    /** STP confirmed that it has an order whose outcome was unknown. */
+    STP_HAS_ORDER,
+    /** STP confirmed that it never received it, which releases the movement and the funds. */
+    STP_NEVER_HAD_ORDER,
     /** The situation ended by itself, for example with an answer from the bank. */
     SUPERSEDED
   }
@@ -148,9 +160,28 @@ public final class TreasuryProcessingData {
       String currencyCode) {}
 
   /**
+   * What an issue about STP refers to. Accounts and names are only in the movement itself.
+   *
+   * @param transactionId movement, or null when nothing could be recorded
+   * @param providerStatus exactly as STP sent it
+   * @param kind null for {@link IssueKind#STP_ORDER}, about which STP said nothing certain
+   */
+  public record StpSubject(
+      Long transactionId,
+      String movementReference,
+      String trackingReference,
+      String providerReference,
+      String providerStatus,
+      Kind kind,
+      Meaning meaning,
+      BigDecimal amount,
+      String currencyCode) {}
+
+  /**
    * @param attempts failures so far
    * @param retryable whether a retry can be requested
    * @param answer only for {@link IssueKind#RECORD}
+   * @param stp only for {@link IssueKind#STP_ORDER} and {@link IssueKind#STP_EVENT}
    */
   public record Issue(
       long id,
@@ -166,6 +197,7 @@ public final class TreasuryProcessingData {
       Instant nextAttemptAt,
       boolean retryable,
       BankAnswer answer,
+      StpSubject stp,
       long lastRunId,
       Instant createdAt,
       Instant updatedAt,
@@ -324,6 +356,28 @@ public final class TreasuryProcessingData {
       Integer requiringReview,
       Integer readyForReconciliation) {}
 
+  /**
+   * @param problems why STP cannot be used now; empty when it can
+   * @param ordersToSend authorized orders that did not leave yet
+   * @param ordersAwaitingAnswer orders without a final answer
+   * @param unknownOrders orders of which nobody knows whether STP has them
+   * @param eventsToProcess notices and answers that the next run applies
+   * @param unmatchedDeposits deposits whose customer is not known
+   */
+  public record StpStatus(
+      boolean enabled,
+      String environment,
+      String contractVersion,
+      List<String> problems,
+      int ordersToSend,
+      int ordersAwaitingAnswer,
+      int unknownOrders,
+      int eventsToProcess,
+      int unmatchedDeposits) {}
+
+  /**
+   * @param stp null before treasury is configured
+   */
   public record Status(
-      Integration integration, List<Schedule> jobs, Run running, Figures figures) {}
+      Integration integration, List<Schedule> jobs, Run running, Figures figures, StpStatus stp) {}
 }

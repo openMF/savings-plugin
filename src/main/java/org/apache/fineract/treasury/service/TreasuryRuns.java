@@ -23,6 +23,7 @@ import org.apache.fineract.treasury.service.TreasuryProcessingData.Run;
 import org.apache.fineract.treasury.service.TreasuryProcessingData.RunStatus;
 import org.apache.fineract.treasury.service.TreasuryProcessingData.Stage;
 import org.apache.fineract.treasury.service.TreasuryProcessingData.Trigger;
+import org.apache.fineract.treasury.stp.StpException;
 import org.springframework.dao.ConcurrencyFailureException;
 import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -231,6 +232,7 @@ class TreasuryRuns {
   static String code(RuntimeException e) {
     return switch (e) {
       case H2hException known -> known.error().name();
+      case StpException known -> "STP_" + known.error().name();
       case GeneralPlatformDomainRuleException refused -> code(refused);
       case TreasuryErrors.Conflict conflict -> "CONCURRENT_CHANGE";
       case ConcurrencyFailureException conflict -> "CONCURRENT_CHANGE";

@@ -64,7 +64,8 @@ class TreasuryIssues {
       long version) {
 
     boolean isUnknownOutcome() {
-      return kind == IssueKind.FILE && UNKNOWN_OUTCOME.equals(errorCode);
+      return (kind == IssueKind.FILE || kind == IssueKind.STP_ORDER)
+          && UNKNOWN_OUTCOME.equals(errorCode);
     }
 
     boolean isRetryable() {
@@ -77,8 +78,8 @@ class TreasuryIssues {
   }
 
   /**
-   * Whether the same thing may be tried again once its cause was corrected. A payment file never
-   * is: a batch that lost its file needs a new batch with new signatures.
+   * Whether the same thing may be tried again once its cause was corrected. A payment file or an
+   * STP order never is: a movement that did not leave needs a new batch with new signatures.
    */
   static boolean isRetryable(IssueKind kind, Long batchId, String errorCode) {
     return switch (kind) {
@@ -87,7 +88,8 @@ class TreasuryIssues {
           batchId == null
               && Arrays.stream(H2hError.values())
                   .anyMatch(error -> error.name().equals(errorCode) && error.isRecoverable());
-      case RECORD -> false;
+      case RECORD, STP_ORDER -> false;
+      case STP_EVENT -> StpInboundTransactionService.CORRECTABLE.contains(errorCode);
     };
   }
 
@@ -149,8 +151,8 @@ class TreasuryIssues {
   }
 
   /**
-   * Finds files that stopped, whichever run or interruption left them so, and closes what ended by
-   * itself: a file the bank answered, or a batch that was withdrawn.
+   * Finds files and orders that stopped, whichever run or interruption left them so, and closes
+   * what ended by itself: a file the bank answered, or a batch that was withdrawn.
    */
   void refresh(TreasuryRun run) {
     var stopped =
@@ -173,6 +175,22 @@ class TreasuryIssues {
           error == null ? (String) file.get("status") : error,
           "QUARANTINED".equals(file.get("status")) && isTransient(H2hError.valueOf(error)));
     }
+    raiseStp(
+        run,
+        IssueKind.STP_ORDER,
+        "SELECT o.id, o.batch_id, '"
+            + UNKNOWN_OUTCOME
+            + "' AS code FROM m_treasury_stp_order o WHERE o.status = 'UNKNOWN' AND NOT EXISTS"
+            + " (SELECT 1 FROM m_treasury_processing_issue i WHERE i.kind = 'STP_ORDER' AND"
+            + " i.resource_id = o.id) ORDER BY o.id");
+    // An event that gets another reason after its issue was closed needs a person again.
+    raiseStp(
+        run,
+        IssueKind.STP_EVENT,
+        "SELECT e.id, o.batch_id, e.reason_code AS code FROM m_treasury_stp_event e LEFT JOIN"
+            + " m_treasury_stp_order o ON o.id = e.order_id WHERE e.status = 'REVIEW' AND NOT"
+            + " EXISTS (SELECT 1 FROM m_treasury_processing_issue i WHERE i.kind = 'STP_EVENT' AND"
+            + " i.resource_id = e.id AND i.error_code = e.reason_code) ORDER BY e.id");
     var now = steps.utc();
     jdbc.update(
         "UPDATE m_treasury_processing_issue SET status = 'CLOSED', resolution = 'SUPERSEDED',"
@@ -182,9 +200,26 @@ class TreasuryIssues {
             + " 'ARCHIVED')) OR EXISTS (SELECT 1 FROM m_treasury_batch b WHERE b.id = batch_id AND"
             + " b.processing_status = 'CANCELLED'))) OR (kind = 'BATCH' AND EXISTS (SELECT 1 FROM"
             + " m_treasury_batch b WHERE b.id = batch_id AND b.processing_status NOT IN ('DRAFT',"
-            + " 'READY_FOR_TRANSMISSION'))))",
+            + " 'READY_FOR_TRANSMISSION'))) OR (kind = 'STP_ORDER' AND EXISTS (SELECT 1 FROM"
+            + " m_treasury_stp_order o WHERE o.id = resource_id AND o.status <> 'UNKNOWN')) OR"
+            + " (kind = 'STP_EVENT' AND EXISTS (SELECT 1 FROM m_treasury_stp_event e WHERE e.id ="
+            + " resource_id AND e.status <> 'REVIEW')))",
         now,
         now);
+  }
+
+  private void raiseStp(TreasuryRun run, IssueKind kind, String query) {
+    for (var found : jdbc.queryForList(query)) {
+      var batch = (Number) found.get("batch_id");
+      raise(
+          run,
+          kind,
+          ((Number) found.get("id")).longValue(),
+          batch == null ? null : batch.longValue(),
+          null,
+          (String) found.get("code"),
+          false);
+    }
   }
 
   /** Quarantined files whose next attempt is due. */

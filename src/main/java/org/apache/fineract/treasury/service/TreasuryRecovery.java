@@ -16,6 +16,7 @@ import org.apache.fineract.treasury.banorte.TreasuryBatches.HandOff;
 import org.apache.fineract.treasury.domain.TreasuryAuditEvent.Resource;
 import org.apache.fineract.treasury.domain.TreasuryAuditEvent.Type;
 import org.apache.fineract.treasury.domain.TreasuryAuthorizationStatus;
+import org.apache.fineract.treasury.domain.TreasuryBatch;
 import org.apache.fineract.treasury.domain.TreasuryProcessingStatus;
 import org.apache.fineract.treasury.service.TreasuryAuditTrail.Entry;
 import org.apache.fineract.treasury.service.TreasuryIssues.Row;
@@ -29,9 +30,9 @@ import org.springframework.transaction.annotation.Transactional;
 /**
  * Decisions of a person on what the jobs could not finish.
  *
- * <p>Nobody can send a file again from here. A batch whose file was given up or lost needs a new
- * batch with new signatures, and only after it is certain that the bank does not have the first
- * one.
+ * <p>Nobody can send a file or an STP order again from here. A movement that was given up or lost
+ * needs a new batch with new signatures, and only after it is certain that the bank, or STP, does
+ * not have the first one.
  */
 @Service
 @RequiredArgsConstructor
@@ -41,6 +42,8 @@ public class TreasuryRecovery {
   private final JdbcTreasuryBatchStore batches;
   private final TreasuryBatches handOffs;
   private final TreasuryResponses responses;
+  private final StpDispatch orders;
+  private final StpTransactionStatusService statuses;
   private final TreasuryAuditTrail audit;
   private final JdbcTemplate jdbc;
 
@@ -87,15 +90,34 @@ public class TreasuryRecovery {
       case REVIEWED -> {
         if (issue.isUnknownOutcome())
           throw refused(
-              "outcome.unknown", "State what the bank confirmed about the file of this batch.");
+              "outcome.unknown",
+              issue.kind() == IssueKind.FILE
+                  ? "State what the bank confirmed about the file of this batch."
+                  : "State what STP confirmed about this order.");
       }
       case ANSWER_APPLIED -> {
-        if (issue.kind() != IssueKind.RECORD) throw notApplicable(resolution);
-        responses.applyReviewed(issue.resourceId(), reason);
+        switch (issue.kind()) {
+          case RECORD -> responses.applyReviewed(issue.resourceId(), reason);
+          case STP_EVENT -> statuses.applyReviewed(issue.resourceId(), reason);
+          default -> throw notApplicable(resolution);
+        }
       }
       case BANK_HAS_FILE, BANK_NEVER_HAD_FILE -> {
-        if (!issue.isUnknownOutcome()) throw notApplicable(resolution);
-        settleOutcome(issue, resolution, actor);
+        if (issue.kind() != IssueKind.FILE || !issue.isUnknownOutcome())
+          throw notApplicable(resolution);
+        var batch = batches.get(issue.batchId(), true);
+        if (batch.processingStatus() != TreasuryProcessingStatus.UNCERTAIN)
+          throw new TreasuryErrors.Conflict("The outcome of this batch is already known.");
+        requireIndependent(batch, actor);
+        handOffs.handOffFinished(
+            batch.internalReference(),
+            resolution == Resolution.BANK_HAS_FILE ? HandOff.PUBLISHED : HandOff.NOT_PUBLISHED);
+      }
+      case STP_HAS_ORDER, STP_NEVER_HAD_ORDER -> {
+        if (issue.kind() != IssueKind.STP_ORDER) throw notApplicable(resolution);
+        // Not locked: the agent locks an order before its batch, and who prepared it never changes.
+        requireIndependent(batches.get(issue.batchId(), false), actor);
+        orders.settle(issue.resourceId(), resolution == Resolution.STP_HAS_ORDER, reason);
       }
       case SUPERSEDED -> throw notApplicable(resolution);
     }
@@ -122,10 +144,7 @@ public class TreasuryRecovery {
    * Whoever prepared the payments cannot be the one who declares them unsent, because that lets
    * them be paid again.
    */
-  private void settleOutcome(Row issue, Resolution resolution, long actor) {
-    var batch = batches.get(issue.batchId(), true);
-    if (batch.processingStatus() != TreasuryProcessingStatus.UNCERTAIN)
-      throw new TreasuryErrors.Conflict("The outcome of this batch is already known.");
+  private void requireIndependent(TreasuryBatch batch, long actor) {
     if (!batches.preparedBy(actor, List.of(batch.id())).isEmpty()
         || !jdbc.queryForList(
                 "SELECT id FROM m_treasury_authorization WHERE batch_id = ? AND maker_id = ?",
@@ -140,9 +159,6 @@ public class TreasuryRecovery {
       throw refused(
           "self.approval", "The outcome must be settled by a user who took no part in the batch.");
     }
-    handOffs.handOffFinished(
-        batch.internalReference(),
-        resolution == Resolution.BANK_HAS_FILE ? HandOff.PUBLISHED : HandOff.NOT_PUBLISHED);
   }
 
   private Row lock(long id, long expectedVersion) {
