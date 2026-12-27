@@ -8,6 +8,7 @@ package org.apache.fineract.savings.productpolicy;
 
 import static org.apache.fineract.savings.productpolicy.ProductPolicyValidation.invalid;
 
+import com.google.gson.JsonPrimitive;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -26,12 +27,14 @@ import org.springframework.transaction.annotation.Transactional;
 public class MainAccountService {
   public static final String READ = "READ_SAVINGS_ACCOUNT_RELATIONSHIP";
   public static final String BIND = "BIND_MAIN_SAVINGS_ACCOUNT";
+  private static final String ADOPT = "adoptExistingAccount";
   private final PlatformSecurityContext security;
   private final JdbcTemplate jdbc;
   private final ProductPolicyWorkflow workflow;
   private final ProductTransactionPolicyResolver resolver;
   private final SavingsAccountRepositoryWrapper accounts;
   private final MainAccountAuditService evidence;
+  private final ProductPolicyOpeningEnforcement opening;
 
   @PreAuthorize("hasAnyAuthority('ALL_FUNCTIONS', 'READ_SAVINGS_ACCOUNT_RELATIONSHIP')")
   public MainAccountData.Capabilities template() {
@@ -64,7 +67,10 @@ public class MainAccountService {
     jdbc.execute("SET TRANSACTION ISOLATION LEVEL READ COMMITTED");
     long actor = authorize(BIND);
     var request = ProductPolicyValidation.object(json);
-    ProductPolicyValidation.fields(request, Set.of("savingsAccountId"));
+    ProductPolicyValidation.fields(request, Set.of("savingsAccountId", ADOPT));
+    boolean adopt = request.has(ADOPT);
+    if (adopt && !request.get(ADOPT).equals(new JsonPrimitive(true)))
+      throw invalid(ADOPT, "Only an explicit true confirms the adoption of an existing account.");
     ProductPolicyValidation.integer(request.get("savingsAccountId"), "savingsAccountId");
     long account = request.get("savingsAccountId").getAsLong();
     if (account <= 0) throw invalid("savingsAccountId", "A positive account ID is required.");
@@ -77,6 +83,12 @@ public class MainAccountService {
     var locked = account(client, account, true);
     if (number(locked, "product_id") != product)
       throw invalid("productId", "Account product changed; retry with current metadata.");
+    if (adopt && !bound(account)) {
+      // The account predates the approved policy. It passes the same checks as a new opening and
+      // is bound to the version that is effective today; nothing else about it changes.
+      opening.validate(accounts.findOneWithNotFoundDetection(account), BIND);
+      return relationship(client, account);
+    }
     var result = relationship(client, account);
     long others =
         jdbc.queryForObject(
@@ -218,7 +230,15 @@ public class MainAccountService {
     return rows.getFirst();
   }
 
-  private static boolean open(long status) {
+  private boolean bound(long account) {
+    return jdbc.queryForObject(
+            "SELECT COUNT(*) FROM m_savings_account_policy WHERE savings_account_id=?",
+            Long.class,
+            account)
+        > 0;
+  }
+
+  static boolean open(long status) {
     return status == 100 || status == 200 || status == 300;
   }
 

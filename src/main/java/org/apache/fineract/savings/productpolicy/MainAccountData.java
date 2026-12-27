@@ -6,6 +6,7 @@
  */
 package org.apache.fineract.savings.productpolicy;
 
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
 
@@ -20,6 +21,48 @@ public final class MainAccountData {
       long policyVersion,
       int nativeStatus,
       boolean active) {}
+
+  /** Why an account cannot be linked, or what it still needs before it can fund anything. */
+  public enum Reason {
+    ACCOUNT_CLOSED,
+    ACCOUNT_RETIRED,
+    GROUP_ACCOUNT,
+    PRODUCT_NOT_CONFIGURED,
+    PRODUCT_POLICY_NOT_EFFECTIVE,
+    PRODUCT_NOT_FOR_MAIN_ACCOUNTS,
+    PRODUCT_SETTINGS_CHANGED,
+    ACCOUNT_SETTINGS_DIFFER,
+    INTEREST_MODE_UNSUPPORTED,
+    BALANCE_ABOVE_MAXIMUM,
+    ANOTHER_ACCOUNT_OF_PRODUCT_OPEN,
+    MAIN_ACCOUNT_ALREADY_LINKED,
+    ACCOUNT_NOT_ACTIVE,
+    ACCOUNT_BLOCKED,
+    DEBITS_BLOCKED
+  }
+
+  /** Balances are absent when the user may not read savings accounts. */
+  public record Candidate(
+      long savingsAccountId,
+      String accountNo,
+      long savingsProductId,
+      String productName,
+      String currencyCode,
+      String status,
+      BigDecimal accountBalance,
+      BigDecimal availableBalance,
+      boolean linked,
+      boolean linkable,
+      boolean requiresAdoption,
+      List<Reason> linkBlockers,
+      List<Reason> fundingBlockers) {}
+
+  public record Candidates(
+      long clientId,
+      Long mainAccountId,
+      boolean linkingPermitted,
+      boolean balancesPermitted,
+      List<Candidate> accounts) {}
 
   public record Audit(
       long id,

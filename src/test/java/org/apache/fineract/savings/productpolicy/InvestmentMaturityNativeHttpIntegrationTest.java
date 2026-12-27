@@ -28,6 +28,16 @@ class InvestmentMaturityNativeHttpIntegrationTest extends ProductTransactionNati
     String date = ProductTransactionNativeHttpIntegrationTest.DATE;
     long nativeId = activate(fixture, 90, 200);
     var maturityDate = LocalDate.parse(date).plusDays(90);
+    api.payment =
+        api.post(
+            "/v1/paymenttypes",
+            Map.of("name", "Maturity test payment", "description", "Synthetic", "position", 1));
+    // Only 50 fits under the Main Account maximum of 55,000,000, so it cannot take the proceeds.
+    String room =
+        querySingleValueInDefaultTenant(
+            "SELECT 55000000-50-account_balance_derived FROM m_savings_account WHERE id="
+                + fixture.mainAccount());
+    move(fixture, "deposit", room, date);
     assertEquals(
         "300|100.000000",
         querySingleValueInDefaultTenant(
@@ -169,6 +179,21 @@ class InvestmentMaturityNativeHttpIntegrationTest extends ProductTransactionNati
         querySingleValueInDefaultTenant(
             "SELECT COUNT(*) FROM m_investment_servicing_audit WHERE action='SCHEDULED_RECONCILE'"));
     assertEquals(afterNative, api.financial());
+
+    // With room under the maximum the native job settles once, and repeating it moves nothing.
+    move(fixture, "withdrawal", "1000", maturityDate.toString());
+    assertEquals("success", runJob(api, job));
+    String settled = api.financial();
+    assertEquals(
+        "1",
+        querySingleValueInDefaultTenant(
+            "SELECT COUNT(*) FROM m_account_transfer_transaction t JOIN m_account_transfer_details d"
+                + " ON d.id=t.account_transfer_details_id WHERE d.from_savings_account_id="
+                + nativeId
+                + " AND d.to_savings_account_id="
+                + fixture.mainAccount()));
+    assertEquals("success", runJob(api, job));
+    assertEquals(settled, api.financial());
   }
 
   private static long activate(Fixture fixture, int term, int instruction) {
@@ -197,6 +222,26 @@ class InvestmentMaturityNativeHttpIntegrationTest extends ProductTransactionNati
         Map.of("activatedOnDate", date, "dateFormat", "yyyy-MM-dd", "locale", "en"),
         200);
     return id;
+  }
+
+  private static void move(Fixture fixture, String command, String amount, String date) {
+    fixture
+        .api()
+        .call(
+            "POST",
+            "/v1/savingsaccounts/" + fixture.mainAccount() + "/transactions?command=" + command,
+            Map.of(
+                "transactionDate",
+                date,
+                "transactionAmount",
+                new BigDecimal(amount),
+                "paymentTypeId",
+                fixture.api().payment,
+                "dateFormat",
+                "yyyy-MM-dd",
+                "locale",
+                "en"),
+            200);
   }
 
   private static void link(Fixture fixture, String id, long nativeId, LocalDate maturity) {

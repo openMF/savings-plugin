@@ -143,16 +143,63 @@ class ProductTransactionPolicyEvaluatorTest {
   }
 
   @Test
-  void capabilityAndActivationRemainFailClosed() {
-    assertThrows(
-        org.apache.fineract.infrastructure.core.exception.PlatformApiDataValidationException.class,
-        ProductTransactionPolicyEvaluator::requireActivationSupported);
+  void depositsAreAllowedOnlyUpToTheApprovedMaximumOnAKnownBalance() {
+    var policy = policy("maximumBalance", new BigDecimal("100.00"));
+    assertEquals(Outcome.ALLOW, deposit(policy, "100.00").outcome());
+    assertEquals("maximum.balance.exceeded", deposit(policy, "100.01").code());
+    assertEquals(
+        "maximum.balance.exceeded",
+        deposit(policy("maximumBalance", BigDecimal.ZERO), "10.00").code());
+    assertEquals("maximum.balance.enforcement.unsupported", deposit(policy, null).code());
+    assertEquals("amount.invalid", deposit(policy, "99.999").code());
+    assertEquals("deposits.disabled", deposit(policy("depositsAllowed", false), "10.00").code());
+  }
+
+  private ProductTransactionPolicyData.Decision deposit(
+      ProductPolicyData.Policy policy, String resultingBalance) {
+    return new ProductTransactionPolicyEvaluator()
+        .evaluate(
+            policy,
+            Operation.DEPOSIT,
+            BigDecimal.TEN,
+            resultingBalance == null ? null : new BigDecimal(resultingBalance),
+            2,
+            DAY,
+            DAY);
+  }
+
+  @Test
+  void onlyMainAccountsWithinTheirMaximumBecomeActive() {
+    var policy = policy("maximumBalance", new BigDecimal("100.00"));
+    assertTrue(ProductTransactionPolicyEvaluator.activation(policy, null, 2).allowed());
+    assertTrue(
+        ProductTransactionPolicyEvaluator.activation(policy, new BigDecimal("100.00"), 2)
+            .allowed());
+    assertEquals(
+        "maximum.balance.exceeded",
+        ProductTransactionPolicyEvaluator.activation(policy, new BigDecimal("100.01"), 2).code());
+    for (var purpose : ProductPolicyData.Purpose.values())
+      if (purpose != ProductPolicyData.Purpose.MAIN)
+        assertEquals(
+            "activation.unsupported",
+            ProductTransactionPolicyEvaluator.activation(
+                    policy("purpose", purpose.name()), BigDecimal.ZERO, 2)
+                .code());
+  }
+
+  @Test
+  void capabilitiesStateWhatIsEnforced() {
     var c = ProductPolicyData.capabilities();
     assertFalse(c.financialEnforcement());
     assertTrue(
         c.pendingFeatures()
             .containsAll(List.of("TRANSACTION_RESTRICTIONS", "BALANCE_LIMITS", "FROZEN_FUNDS")));
-    assertFalse(c.transactionControls().maximumBalanceEnforcement());
-    assertFalse(c.transactionControls().configuredActivation());
+    assertTrue(c.transactionControls().maximumBalanceEnforcement());
+    assertTrue(c.transactionControls().configuredActivation());
+    assertFalse(c.transactionControls().universalNativeCoverage());
+    assertTrue(
+        c.transactionControls()
+            .blockers()
+            .contains("MAXIMUM_BALANCE_NOT_APPLIED_TO_INTEREST_POSTINGS_AND_ADJUSTMENTS"));
   }
 }

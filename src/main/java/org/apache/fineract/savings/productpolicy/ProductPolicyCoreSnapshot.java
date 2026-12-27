@@ -6,12 +6,15 @@
  */
 package org.apache.fineract.savings.productpolicy;
 
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonPrimitive;
 import java.math.BigDecimal;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import org.apache.fineract.portfolio.savings.domain.SavingsAccount;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -24,6 +27,24 @@ public class ProductPolicyCoreSnapshot {
   private final JdbcTemplate jdbc;
   static final String COLUMNS =
       "currency_code,currency_digits,currency_multiplesof,nominal_annual_interest_rate,interest_compounding_period_enum,interest_posting_period_enum,interest_calculation_type_enum,interest_calculation_days_in_year_type_enum,min_required_opening_balance,lockin_period_frequency,lockin_period_frequency_enum,withdrawal_fee_for_transfer,allow_overdraft,overdraft_limit,nominal_annual_interest_rate_overdraft,min_overdraft_for_interest_calculation,enforce_min_required_balance,min_required_balance,is_lien_allowed,max_allowed_lien_limit,min_balance_for_interest_calculation,withhold_tax,tax_group_id,accounting_type";
+
+  /**
+   * Amounts for which "not configured" and zero are the same setting. Native accounts normalize the
+   * overdraft defaults to zero, and the account form sends an empty minimum balance as null.
+   */
+  private static final Set<String> NONE_IS_ZERO =
+      Set.of(
+          "overdraft_limit",
+          "nominal_annual_interest_rate_overdraft",
+          "min_overdraft_for_interest_calculation",
+          "min_required_opening_balance",
+          "min_required_balance");
+
+  private static JsonElement zeroIfNull(JsonElement amount) {
+    return amount.isJsonNull() || amount.getAsBigDecimal().signum() == 0
+        ? new JsonPrimitive(BigDecimal.ZERO)
+        : amount;
+  }
 
   JsonObject capture(long product) {
     var object =
@@ -109,15 +130,11 @@ public class ProductPolicyCoreSnapshot {
     for (var entry : actual.entrySet()) {
       var value = ProductPolicyWorkflow.JSON.toJsonTree(entry.getValue());
       var required = expected.get(entry.getKey());
-      // Native SavingsAccount normalizes these three nullable product defaults to zero.
       // Other nulls remain meaningful, and every nonzero caller override still conflicts.
-      if (required.isJsonNull()
-          && java.util.Set.of(
-                  "overdraft_limit",
-                  "nominal_annual_interest_rate_overdraft",
-                  "min_overdraft_for_interest_calculation")
-              .contains(entry.getKey()))
-        required = ProductPolicyWorkflow.JSON.toJsonTree(BigDecimal.ZERO);
+      if (NONE_IS_ZERO.contains(entry.getKey())) {
+        value = zeroIfNull(value);
+        required = zeroIfNull(required);
+      }
       if (!Objects.equals(required, value))
         throw ProductPolicyValidation.invalid(
             entry.getKey(), "Account setting conflicts with the approved product snapshot.");
