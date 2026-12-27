@@ -158,4 +158,5 @@
   <include file="parts/129-treasury-limit-evaluation.xml" relativeToChangelogFile="true"/>
   <include file="parts/130-treasury-processing.xml" relativeToChangelogFile="true"/>
   <include file="parts/131-investment-opening.xml" relativeToChangelogFile="true"/>
+  <include file="parts/132-treasury-stp.xml" relativeToChangelogFile="true"/>
 </databaseChangeLog>

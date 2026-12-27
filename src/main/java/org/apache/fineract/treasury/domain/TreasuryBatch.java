@@ -11,8 +11,9 @@ import java.time.Instant;
 import java.time.LocalDate;
 
 /**
- * One future bank file: a single service, classification, currency and charge account. Content is
- * fixed at creation and pinned by {@code contentHash}, so a correction is always a new batch.
+ * One future bank file, or a set of STP orders: a single service, classification, currency and
+ * charge account. Content is fixed at creation and pinned by {@code contentHash}, so a correction
+ * is always a new batch.
  *
  * @param configurationVersion approved configuration the batch was built, and must be sent, under
  */

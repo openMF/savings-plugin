@@ -29,7 +29,8 @@ public record TreasuryConfiguration(
     List<Service> services,
     List<ClassificationRule> classificationRules,
     List<DailyLimit> dailyLimits,
-    AuthorizationRules authorization) {
+    AuthorizationRules authorization,
+    Stp stp) {
 
   public static final int SCHEMA_VERSION = 1;
   public static final int DEFAULT_AGENT_INTERVAL_MINUTES = 15;
@@ -44,6 +45,7 @@ public record TreasuryConfiguration(
     services = copy(services);
     classificationRules = copy(classificationRules);
     dailyLimits = copy(dailyLimits);
+    if (stp == null) stp = new Stp(null, null, null, null, null);
   }
 
   private static <T> List<T> copy(List<T> values) {
@@ -74,6 +76,11 @@ public record TreasuryConfiguration(
         && hostToHost.environment() != Environment.DISABLED;
   }
 
+  /** Whether STP may be used at all, for orders as well as for its notices. */
+  public boolean stpEnabled() {
+    return treasuryEnabled && stp.enabled() && stp.environment() != Environment.DISABLED;
+  }
+
   public enum Environment {
     DISABLED,
     TEST,
@@ -96,6 +103,31 @@ public record TreasuryConfiguration(
     }
   }
 
+  /**
+   * STP is a channel of its own, whatever bank the institution works with. Its address, credentials
+   * and timeouts are settings of the server; this approves which of them are used and how.
+   *
+   * @param profileReference profile of the server, as {@code stp:<profile>}
+   * @param contractVersion version of the integration contract that services of this channel use
+   * @param accountIdentifier where the number that others pay to is kept in the native account
+   */
+  public record Stp(
+      Boolean enabled,
+      Environment environment,
+      String profileReference,
+      String contractVersion,
+      AccountIdentifier accountIdentifier) {
+    public Stp {
+      enabled = Boolean.TRUE.equals(enabled);
+      if (environment == null) environment = Environment.DISABLED;
+    }
+  }
+
+  public enum AccountIdentifier {
+    SAVINGS_EXTERNAL_ID,
+    SAVINGS_ACCOUNT_NUMBER
+  }
+
   /** One batch a day, in addition to the agent cycle. Times are HH:mm in the business timezone. */
   public record DailyBatch(
       Boolean enabled, String cutoffTime, String authorizationDeadline, String transmissionTime) {
@@ -109,12 +141,14 @@ public record TreasuryConfiguration(
       String reference, String currencyCode, List<TreasuryClassification> classifications) {}
 
   /**
-   * What may travel in one kind of file, from which account and up to how much. Several of these
+   * What may travel in one kind of batch, from which account and up to how much. Several of these
    * can use the same service of the bank, each with its own limits.
    *
+   * @param layoutVersion version of the file layout, or of the STP contract
    * @param bankService contracted service of the bank that carries the file. Without it, no file
-   *     can be prepared
+   *     can be prepared. STP has none
    * @param entityOperationsContracted must be stated as true for the institution's own movements
+   * @param channel Banorte when omitted
    */
   public record Service(
       String code,
@@ -124,9 +158,11 @@ public record TreasuryConfiguration(
       String layoutVersion,
       BankService bankService,
       Boolean entityOperationsContracted,
-      Limits limits) {
+      Limits limits,
+      TreasuryChannel channel) {
     public Service {
       entityOperationsContracted = Boolean.TRUE.equals(entityOperationsContracted);
+      if (channel == null) channel = TreasuryChannel.BANORTE;
     }
   }
 

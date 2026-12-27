@@ -79,9 +79,11 @@ abstract class TreasuryDatabaseSupport {
   static final String EXCHANGE = PARTS + "128-banorte-h2h-exchange.xml";
   static final String LIMITS = PARTS + "129-treasury-limit-evaluation.xml";
   static final String PROCESSING = PARTS + "130-treasury-processing.xml";
+  static final String STP = PARTS + "132-treasury-stp.xml";
   static final long HEAD_OFFICE = 1, NORTH = 2, SOUTH = 3;
   static final long NORTH_CLIENT = 10, SOUTH_CLIENT = 11;
   static final long NORTH_LOAN = 100, SOUTH_LOAN = 101, DOLLAR_LOAN = 102;
+  static final long NORTH_SAVINGS = 20, SOUTH_SAVINGS = 21;
   private static final AtomicInteger DATABASES = new AtomicInteger();
 
   private static PostgreSQLContainer<?> postgres;
@@ -144,7 +146,12 @@ abstract class TreasuryDatabaseSupport {
         "CREATE TABLE m_office(id bigint PRIMARY KEY, hierarchy varchar(50), name varchar(50))");
     sql.execute(
         "CREATE TABLE m_client(id bigint PRIMARY KEY, office_id bigint NOT NULL REFERENCES"
-            + " m_office(id))");
+            + " m_office(id), status_enum int NOT NULL DEFAULT 300)");
+    sql.execute(
+        "CREATE TABLE m_savings_account(id bigint PRIMARY KEY, account_no varchar(20) NOT NULL,"
+            + " external_id varchar(100), client_id bigint REFERENCES m_client(id), group_id"
+            + " bigint, currency_code varchar(3) NOT NULL, status_enum smallint NOT NULL DEFAULT"
+            + " 300, account_balance_derived numeric(19,6) NOT NULL DEFAULT 0)");
     sql.execute(
         "CREATE TABLE m_loan(id bigint PRIMARY KEY, client_id bigint REFERENCES m_client(id),"
             + " currency_code varchar(3), total_outstanding_derived numeric(19,6))");
@@ -167,7 +174,8 @@ abstract class TreasuryDatabaseSupport {
         "INSERT INTO m_appuser VALUES (1, 'maker', 'Mia', 'Maker'), (2, 'checker', 'Carl',"
             + " 'Checker'), (3, 'director', 'Dora', 'Director'), (4, 'operator', 'Omar',"
             + " 'Operator'), (5, 'north', 'Nora', 'North'), (6, 'south', NULL, NULL), (7,"
-            + " 'system', 'system', 'system'), (8, 'supervisor', 'Sue', 'Supervisor')");
+            + " 'system', 'system', 'system'), (8, 'supervisor', 'Sue', 'Supervisor'), (9,"
+            + " 'gateway', 'Gil', 'Gateway')");
     sql.execute(
         "CREATE TABLE job(id bigserial PRIMARY KEY, name varchar(100), display_name varchar(100),"
             + " short_name varchar(8) UNIQUE, cron_expression varchar(20), node_id int, create_time"
@@ -178,6 +186,10 @@ abstract class TreasuryDatabaseSupport {
     sql.execute(
         "INSERT INTO m_office VALUES (1, '.', 'Head'), (2, '.2.', 'North'), (3, '.3.', 'South')");
     sql.execute("INSERT INTO m_client VALUES (10, 2), (11, 3)");
+    sql.execute(
+        "INSERT INTO m_savings_account VALUES (20, '000000020', '999180000000000206', 10, NULL,"
+            + " 'MXN', 300, 1000), (21, '000000021', '999180000000000219', 11, NULL, 'MXN', 300,"
+            + " 1000)");
     sql.execute(
         "INSERT INTO m_loan VALUES (100, 10, 'MXN', 5000), (101, 11, 'MXN', 6000.123456),"
             + " (102, 10, 'USD', 700)");
@@ -192,7 +204,7 @@ abstract class TreasuryDatabaseSupport {
   }
 
   static void migrate(DataSource source) throws Exception {
-    for (String changelog : List.of(DOMAIN, EXCHANGE, LIMITS, PROCESSING))
+    for (String changelog : List.of(DOMAIN, EXCHANGE, LIMITS, PROCESSING, STP))
       withLiquibase(
           source, changelog, liquibase -> liquibase.update(new Contexts(), new LabelExpression()));
   }

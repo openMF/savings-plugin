@@ -282,4 +282,61 @@ class TreasuryConfigurationValidatorTest {
     assertEquals(
         new BigDecimal("10.010"), TreasuryInput.amount("amount", new BigDecimal("10.010"), 2));
   }
+
+  private static List<String> stpProblems(Map<String, ?> changes) {
+    return problems(TreasuryFixtures.stp("stp:test", "TEST-STP-1", changes));
+  }
+
+  @Test
+  void stpIsAChannelOfItsOwnAndOffUnlessStated() {
+    assertFalse(TreasuryFixtures.configuration(Map.of()).stpEnabled());
+    var both = TreasuryFixtures.stp("stp:test", "TEST-STP-1", Map.of());
+    assertEquals(List.of(), problems(both));
+    assertTrue(TreasuryFixtures.configuration(both).stpEnabled());
+    assertEquals(List.of(), stpProblems(change("hostToHost.enabled", false)));
+    assertFalse(
+        TreasuryFixtures.configuration(
+                TreasuryFixtures.stp("stp:test", "TEST-STP-1", change("treasuryEnabled", false)))
+            .stpEnabled());
+  }
+
+  @Test
+  void stpNeedsEveryDecisionThatHasNoDefault() {
+    for (String field :
+        List.of(
+            "stp.environment",
+            "stp.profileReference",
+            "stp.contractVersion",
+            "stp.accountIdentifier"))
+      assertTrue(stpProblems(change(field, null)).contains(field), field);
+    for (String reference : List.of("https://stp.example/ws", "vault:stp", "stp:"))
+      assertEquals(
+          List.of("stp.profileReference"), stpProblems(change("stp.profileReference", reference)));
+    assertEquals(
+        List.of("classificationRules"),
+        stpProblems(change("classificationRules.4.sourceCategory", "ELSEWHERE")));
+  }
+
+  @Test
+  void aServiceBelongsToOneChannel() {
+    assertEquals(
+        List.of("services[4].bankService"),
+        stpProblems(change("services.4.bankService", "PROVEEDORES")));
+    assertEquals(
+        List.of("services[4].layoutVersion"),
+        stpProblems(change("services.4.layoutVersion", "TEST-PP-1")));
+    assertEquals(
+        List.of("services[4].transactionTypes", "services[4].channel"),
+        stpProblems(change("services.4.channel", "INTERNAL")));
+    assertEquals(
+        List.of("services[0].transactionTypes"),
+        stpProblems(change("services.0.transactionTypes", List.of("STP_OUTGOING"))),
+        "an STP payment cannot travel in a file to the bank");
+    assertEquals(
+        List.of("services[4].transactionTypes"),
+        stpProblems(change("services.4.transactionTypes", List.of("PAYROLL"))));
+    assertTrue(
+        stpProblems(change("services.4.accountReference", "BANORTE-CUSTOMERS"))
+            .contains("services[4].accountReference"));
+  }
 }

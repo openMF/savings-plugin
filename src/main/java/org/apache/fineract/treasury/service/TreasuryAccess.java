@@ -39,6 +39,7 @@ public class TreasuryAccess {
   public static final String APPROVE_CONFIGURATION = "APPROVE_TREASURY_CONFIGURATION";
   public static final String EXECUTE_PROCESSING = "EXECUTE_TREASURY_PROCESSING";
   public static final String RECOVER_PROCESSING = "RECOVER_TREASURY_PROCESSING";
+  public static final String RECEIVE_STP = "RECEIVE_TREASURY_STP";
 
   /** Restricts rows of a table aliased {@code x} to the user's office and those below it. */
   static final String VISIBLE =

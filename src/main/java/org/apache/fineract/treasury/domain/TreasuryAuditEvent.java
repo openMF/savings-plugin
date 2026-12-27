@@ -35,7 +35,9 @@ public record TreasuryAuditEvent(
     BATCH,
     FILE,
     /** Something the treasury jobs could not finish by themselves. */
-    ISSUE
+    ISSUE,
+    /** A notice of STP. */
+    STP_EVENT
   }
 
   public enum Dimension {
@@ -57,6 +59,9 @@ public record TreasuryAuditEvent(
     FILE_REGISTERED,
     ITEM_RESULT_RECORDED,
     STATUS_CHANGED,
+    /** Native hold on the account of the customer who pays, and its end. */
+    FUNDS_HELD,
+    FUNDS_RELEASED,
     RETRY_REQUESTED,
     ISSUE_CLOSED,
     /** A refused attempt to break segregation of duties or to exceed a final limit. */

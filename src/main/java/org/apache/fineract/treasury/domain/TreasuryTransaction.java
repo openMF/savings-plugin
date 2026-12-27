@@ -11,8 +11,8 @@ import java.time.Instant;
 import java.time.LocalDate;
 
 /**
- * One movement of money under treasury control. Account references are names of registered
- * accounts, never account numbers or CLABEs.
+ * One movement of money under treasury control. Account references are names, never account numbers
+ * or CLABEs.
  *
  * @param version optimistic lock; every status change requires and increments it
  */

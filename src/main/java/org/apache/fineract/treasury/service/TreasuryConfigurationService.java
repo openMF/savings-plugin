@@ -19,6 +19,7 @@ import org.apache.fineract.treasury.domain.TreasuryAuditEvent.Resource;
 import org.apache.fineract.treasury.domain.TreasuryAuditEvent.Type;
 import org.apache.fineract.treasury.domain.TreasuryConfiguration;
 import org.apache.fineract.treasury.domain.TreasuryConfiguration.HostToHost;
+import org.apache.fineract.treasury.domain.TreasuryConfiguration.Stp;
 import org.apache.fineract.treasury.domain.TreasuryConfigurationVersion;
 import org.apache.fineract.treasury.domain.TreasuryConfigurationVersion.Status;
 import org.apache.fineract.treasury.service.TreasuryAuditTrail.Entry;
@@ -118,7 +119,13 @@ public class TreasuryConfigurationService implements TreasuryConfigurationProvid
             c.services(),
             c.classificationRules(),
             c.dailyLimits(),
-            c.authorization()),
+            c.authorization(),
+            new Stp(
+                c.stp().enabled(),
+                c.stp().environment(),
+                null,
+                c.stp().contractVersion(),
+                c.stp().accountIdentifier())),
         version.configurationHash(),
         version.makerId(),
         version.submittedAt(),

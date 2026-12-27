@@ -42,10 +42,11 @@ public enum TreasuryProcessingStatus {
   }
 
   public boolean canTransitionTo(TreasuryProcessingStatus next, TreasuryExecutionMode mode) {
-    return (mode == TreasuryExecutionMode.HOST_TO_HOST ? hostToHost() : external()).contains(next);
+    return (mode == TreasuryExecutionMode.EXTERNAL ? external() : instruction()).contains(next);
   }
 
-  private Set<TreasuryProcessingStatus> hostToHost() {
+  /** The same for a file to Banorte and an order to STP. */
+  private Set<TreasuryProcessingStatus> instruction() {
     return switch (this) {
       case DRAFT -> EnumSet.of(READY_FOR_TRANSMISSION, CANCELLED);
       case READY_FOR_TRANSMISSION -> EnumSet.of(TRANSMITTING, CANCELLED);
