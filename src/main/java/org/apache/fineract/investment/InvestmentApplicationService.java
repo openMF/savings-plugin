@@ -42,9 +42,9 @@ public class InvestmentApplicationService {
     return new Template(
         List.of(InvestmentProductData.InvestmentType.values()),
         List.of(InvestmentProductData.InterestPayoutMode.values()),
-        false,
-        false,
-        false);
+        true,
+        true,
+        true);
   }
 
   @PreAuthorize("hasAnyAuthority('ALL_FUNCTIONS','CREATE_INVESTMENT_APPLICATION')")

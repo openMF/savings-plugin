@@ -21,11 +21,12 @@ import org.springframework.stereotype.Component;
 @Produces(MediaType.APPLICATION_JSON)
 @Tag(
     name = "Investment Applications",
-    description = "Preparation and portfolio of fixed-deposit investments")
+    description = "Preparation, authorization and portfolio of fixed-deposit investments")
 @RequiredArgsConstructor
 public class InvestmentApplicationApiResource {
   private final InvestmentApplicationService service;
   private final InvestmentPortfolioService portfolio;
+  private final InvestmentOpeningService opening;
 
   @GET
   public Response list(
@@ -100,6 +101,24 @@ public class InvestmentApplicationApiResource {
     return respond(() -> portfolio.get(id));
   }
 
+  @POST
+  @Path("/{id}/submit")
+  public Response submit(@PathParam("id") String id, String json) {
+    return respond(() -> opening.submit(id, json));
+  }
+
+  @POST
+  @Path("/{id}/approve")
+  public Response approve(@PathParam("id") String id, String json) {
+    return respond(() -> opening.approve(id, json));
+  }
+
+  @POST
+  @Path("/{id}/return")
+  public Response sendBack(@PathParam("id") String id, String json) {
+    return respond(() -> opening.sendBack(id, json));
+  }
+
   @GET
   @Path("/{id}/audit")
   public Response audit(
@@ -114,6 +133,14 @@ public class InvestmentApplicationApiResource {
       return Response.ok(
               InvestmentProductJson.JSON.toJson(action.get()), MediaType.APPLICATION_JSON)
           .header(HttpHeaders.CACHE_CONTROL, "no-store")
+          .build();
+    } catch (InvestmentApplicationData.Blocked e) {
+      return Response.status(409)
+          .type(MediaType.APPLICATION_JSON)
+          .header(HttpHeaders.CACHE_CONTROL, "no-store")
+          .entity(
+              InvestmentProductJson.JSON.toJson(
+                  Map.of("code", e.getMessage(), "blockers", e.blockers)))
           .build();
     } catch (InvestmentApplicationData.Conflict e) {
       return Response.status(409)

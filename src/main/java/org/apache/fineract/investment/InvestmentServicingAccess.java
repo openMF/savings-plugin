@@ -79,8 +79,7 @@ class InvestmentServicingAccess {
     var businessDate = businessDate();
     if (businessDate == null) blockers.add("BUSINESS_DATE_UNAVAILABLE");
 
-    // BE-04/05 provide no binding writer. The servicing registry accepts only the evidence
-    // of a future authorized contracting/activation workflow. A draft still fails eligibility.
+    // InvestmentOpeningService is the only writer of cycle 0. A draft still fails eligibility.
     var cycle = cycle(id, actor.tenant());
     if (cycle != null && cycle.applicationRevision() != a.revision()) {
       blockers.add("SERVICING_APPLICATION_REVISION_MISMATCH");
@@ -112,10 +111,12 @@ class InvestmentServicingAccess {
     }
     if (a.applicationStatus() == InvestmentApplicationData.Status.DRAFT)
       blockers.add("APPLICATION_DRAFT");
+    boolean opened = a.applicationStatus() == InvestmentApplicationData.Status.ACTIVE;
+    if (!opened) blockers.add("CONTRACT_AUTHORIZATION_UNVERIFIED");
+    if (!opened || nativeAccount == null || !nativeAccount.initialFundingObserved())
+      blockers.add("NATIVE_ACTIVATION_FUNDING_UNVERIFIED");
     blockers.addAll(
         List.of(
-            "CONTRACT_AUTHORIZATION_UNVERIFIED",
-            "NATIVE_ACTIVATION_FUNDING_UNVERIFIED",
             "TAX_INTEGRATION_UNVERIFIED",
             "ACCOUNTING_INTEGRATION_UNVERIFIED",
             "NATIVE_EXECUTION_COORDINATION_UNVERIFIED"));
