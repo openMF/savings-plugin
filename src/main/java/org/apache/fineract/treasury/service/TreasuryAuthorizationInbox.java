@@ -59,7 +59,7 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 @Transactional(readOnly = true)
 public class TreasuryAuthorizationInbox {
-  private static final String READ_CLIENT = "READ_CLIENT";
+  static final String READ_CLIENT = "READ_CLIENT";
   private static final Pattern REFERENCE = Pattern.compile("[A-Za-z0-9._:-]{1,100}");
   private static final String FROM =
       " FROM m_treasury_authorization a JOIN m_treasury_batch x ON x.id = a.batch_id JOIN m_office"
@@ -204,7 +204,16 @@ public class TreasuryAuthorizationInbox {
   public List<Event> history(long batchId, long afterId, int limit) {
     access.authorize(TreasuryAccess.READ);
     batches.get(batchId, false);
-    var events = audit.history(Resource.BATCH, batchId, afterId, limit);
+    return events(Resource.BATCH, batchId, afterId, limit);
+  }
+
+  /** Everything that happened to one movement, oldest first. */
+  public List<Event> movementHistory(long transactionId, long afterId, int limit) {
+    return events(Resource.TRANSACTION, transactionId, afterId, limit);
+  }
+
+  private List<Event> events(Resource resource, long id, long afterId, int limit) {
+    var events = audit.history(resource, id, afterId, limit);
     var people = people(events.stream().map(TreasuryAuditEvent::actorId).toList());
     return events.stream()
         .map(

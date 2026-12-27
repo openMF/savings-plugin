@@ -46,7 +46,8 @@ import org.springframework.stereotype.Component;
     description =
         "Runs of the treasury agent, the daily batch and the end of day, for head office users."
             + " Reading needs READ_TREASURY. Failures are codes. The numbers come from this system's"
-            + " own records and the bank's files; there is no connection to the bank's portal")
+            + " own records, the bank's files and the answers of STP; there is no connection to the"
+            + " bank's portal")
 @RequiredArgsConstructor
 public class TreasuryProcessingApiResource {
   private final TreasuryProcessingMonitor monitor;
@@ -95,7 +96,8 @@ public class TreasuryProcessingApiResource {
       description =
           "Needs EXECUTE_TREASURY_PROCESSING and PROCESS_TREASURY_BATCH, and CREATE_TREASURY_BATCH"
               + " to build the daily batch. The rules are those of a scheduled run: it signs"
-              + " nothing and sends only what is authorized. It answers when the run has ended."
+              + " nothing and sends only what is authorized. STP_STATUS only asks STP about orders"
+              + " without a final answer. It answers when the run has ended."
               + " Repeating the request with its idempotencyKey returns the same run.")
   @ApiResponse(
       responseCode = "200",
@@ -265,9 +267,12 @@ public class TreasuryProcessingApiResource {
       summary = "Close an issue with a decision and its reason",
       description =
           "Needs RECOVER_TREASURY_PROCESSING. REVIEWED changes nothing else. ANSWER_APPLIED applies"
-              + " a bank answer that was held back. BANK_HAS_FILE and BANK_NEVER_HAD_FILE settle an"
-              + " unknown hand-off with what the bank confirmed, and need a user who took no part in"
-              + " the batch. The last two and ANSWER_APPLIED also need PROCESS_TREASURY_BATCH.")
+              + " an answer of the bank or of STP, or a deposit, that was held back. BANK_HAS_FILE"
+              + " and BANK_NEVER_HAD_FILE settle an"
+              + " unknown hand-off with what the bank confirmed, and STP_HAS_ORDER and"
+              + " STP_NEVER_HAD_ORDER an unknown order with what STP confirmed. These four need a"
+              + " user who took no part in the batch and, like ANSWER_APPLIED,"
+              + " PROCESS_TREASURY_BATCH. Applying a deposit needs CREATE_TREASURY_TRANSACTION.")
   @ApiResponse(
       responseCode = "200",
       content = @Content(schema = @Schema(implementation = TreasuryProcessingData.Issue.class)))
