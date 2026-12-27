@@ -23,6 +23,7 @@ import org.apache.fineract.creditproduct.CreditProductJson;
 import org.apache.fineract.treasury.domain.TreasuryChannel;
 import org.apache.fineract.treasury.domain.TreasuryDirection;
 import org.apache.fineract.treasury.domain.TreasuryExecutionMode;
+import org.apache.fineract.treasury.domain.TreasuryTransactionType;
 import org.apache.fineract.treasury.service.TreasuryErrors;
 import org.apache.fineract.treasury.service.TreasuryProcessingData.Job;
 import org.apache.fineract.treasury.service.TreasuryProcessingData.Resolution;
@@ -64,6 +65,8 @@ final class TreasuryApi {
       String destinationAccountReference,
       String externalReference) {}
 
+  record Classification(Long version, TreasuryTransactionType type, String reason) {}
+
   record NewBatch(String serviceCode, String idempotencyKey, List<Long> transactionIds) {}
 
   /**
@@ -98,6 +101,11 @@ final class TreasuryApi {
   static <T> T required(String field, T value) {
     if (value == null) throw TreasuryErrors.invalid(field, "A value is required.");
     return value;
+  }
+
+  /** A blank filter is no filter. */
+  static String text(String value) {
+    return value == null || value.isBlank() ? null : value;
   }
 
   static LocalDate date(String field, String value) {

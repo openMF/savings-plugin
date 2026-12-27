@@ -6,14 +6,10 @@
  */
 package org.apache.fineract.treasury.service;
 
-import static org.apache.fineract.treasury.service.TreasuryErrors.invalid;
-
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.LocalDate;
-import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import org.apache.fineract.infrastructure.core.service.Page;
@@ -43,6 +39,10 @@ import org.apache.fineract.treasury.service.TreasuryProcessingData.Schedule;
 import org.apache.fineract.treasury.service.TreasuryProcessingData.Stage;
 import org.apache.fineract.treasury.service.TreasuryProcessingData.StageOutcome;
 import org.apache.fineract.treasury.service.TreasuryProcessingData.Status;
+import org.apache.fineract.treasury.service.TreasuryProcessingData.StpStatus;
+import org.apache.fineract.treasury.service.TreasuryProcessingData.StpSubject;
+import org.apache.fineract.treasury.stp.StpProvider.Kind;
+import org.apache.fineract.treasury.stp.StpProvider.Meaning;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Service;
@@ -65,6 +65,15 @@ public class TreasuryProcessingMonitor {
           + " 'READY_FOR_TRANSMISSION')";
   static final String PENDING_RESPONSE =
       " b.processing_status IN ('TRANSMITTING', 'TRANSMITTED', 'ACKNOWLEDGED', 'UNCERTAIN')";
+  static final String AWAITING_ANSWER =
+      " o.status IN ('SUBMITTED', 'UNKNOWN') AND i.processing_status IN ('TRANSMITTED',"
+          + " 'UNCERTAIN', 'ACKNOWLEDGED')";
+
+  /** Movements i of a batch b that were not paid. A file fails as a whole, an order on its own. */
+  static final String REFUSED =
+      " (i.processing_status = 'REJECTED' OR (b.channel = 'STP' AND i.processing_status ="
+          + " 'FAILED'))";
+
   static final String TO_RECONCILE =
       " t.processing_status IN ('ACCEPTED', 'SETTLED') AND t.reconciliation_status <>"
           + " 'RECONCILED'";
@@ -75,12 +84,15 @@ public class TreasuryProcessingMonitor {
       " FROM m_treasury_batch b LEFT JOIN m_treasury_daily_batch d ON d.batch_id = b.id LEFT JOIN"
           + " m_banorte_h2h_file f ON f.batch_reference = b.internal_reference LEFT JOIN"
           + " m_treasury_processing_issue i ON i.id = (SELECT MAX(l.id) FROM"
-          + " m_treasury_processing_issue l WHERE l.batch_id = b.id AND l.kind <> 'RECORD') WHERE"
-          + " 1 = 1";
+          + " m_treasury_processing_issue l WHERE l.batch_id = b.id AND l.kind NOT IN ('RECORD',"
+          + " 'STP_EVENT')) WHERE 1 = 1";
   private static final String ISSUES =
       " FROM m_treasury_processing_issue x LEFT JOIN m_treasury_batch b ON b.id = x.batch_id LEFT"
           + " JOIN m_banorte_h2h_response_record r ON x.kind = 'RECORD' AND r.id = x.resource_id"
-          + " WHERE 1 = 1";
+          + " LEFT JOIN m_treasury_stp_event e ON x.kind = 'STP_EVENT' AND e.id = x.resource_id"
+          + " LEFT JOIN m_treasury_stp_order o ON o.id = CASE WHEN x.kind = 'STP_ORDER' THEN"
+          + " x.resource_id ELSE e.order_id END LEFT JOIN m_treasury_transaction m ON m.id ="
+          + " COALESCE(e.transaction_id, o.transaction_id) WHERE 1 = 1";
 
   private static final String SELECT_BATCH =
       "SELECT b.*, d.batch_id AS daily_batch_id, f.id AS file_id, f.file_name, f.status AS"
@@ -89,9 +101,16 @@ public class TreasuryProcessingMonitor {
           + " issue_status, i.error_code AS issue_error_code";
 
   private static final String SELECT_ISSUE =
-      "SELECT x.*, b.internal_reference AS batch_reference, b.service_code, b.business_date,"
-          + " r.line_number, r.internal_reference AS movement_reference, r.external_reference,"
-          + " r.result_code, r.meaning, r.outcome, r.amount, r.currency_code";
+      "SELECT x.*, b.internal_reference AS batch_reference, b.service_code,"
+          + " COALESCE(b.business_date, e.business_date) AS business_date, r.line_number,"
+          + " r.internal_reference AS movement_reference, r.external_reference, r.result_code,"
+          + " r.meaning, r.outcome, r.amount, r.currency_code, m.id AS transaction_id,"
+          + " m.internal_reference AS stp_movement, COALESCE(o.tracking_reference,"
+          + " e.tracking_reference) AS tracking_reference, COALESCE(e.provider_reference,"
+          + " o.provider_reference) AS provider_reference, COALESCE(e.provider_status,"
+          + " o.provider_status) AS provider_status, e.kind AS event_kind, e.meaning AS"
+          + " event_meaning, COALESCE(e.amount, m.amount) AS stp_amount, COALESCE(e.currency_code,"
+          + " m.currency_code) AS stp_currency";
 
   private static final Map<String, String> RUN_ORDER =
       Map.of(
@@ -137,6 +156,7 @@ public class TreasuryProcessingMonitor {
   private final TreasuryAccess access;
   private final TreasuryConfigurationProvider configurations;
   private final TreasuryExchange exchange;
+  private final StpIntegrationService stp;
   private final TreasurySteps steps;
   private final JdbcTemplate jdbc;
 
@@ -156,7 +176,11 @@ public class TreasuryProcessingMonitor {
       int offset,
       int limit,
       String orderBy,
-      String sortOrder) {}
+      String sortOrder) {
+    private TreasuryQuery.Window window() {
+      return new TreasuryQuery.Window(offset, limit, orderBy, sortOrder);
+    }
+  }
 
   public Status status() {
     access.authorizeInstitution(TreasuryAccess.READ);
@@ -172,26 +196,28 @@ public class TreasuryProcessingMonitor {
         running.isEmpty() ? null : running.getFirst(),
         active.isEmpty()
             ? new Figures(null, null, null, null, null, null, null, null, null, null, null, null)
-            : figures());
+            : figures(),
+        active.map(this::stp).orElse(null));
   }
 
   public Page<Run> runs(Filter filter, Job job, RunStatus status) {
     access.authorizeInstitution(TreasuryAccess.READ);
-    var where =
-        new Conditions(" FROM m_treasury_job_execution x WHERE 1 = 1")
-            .and("x.business_date = ?", filter.businessDate())
-            .and("x.job_type = ?", TreasuryJdbc.name(job))
-            .and("x.status = ?", TreasuryJdbc.name(status));
-    var batch = new Conditions("").batch(filter);
-    if (!batch.arguments.isEmpty()) {
-      where.sql.append(
-          " AND EXISTS (SELECT 1 FROM m_treasury_job_outcome o JOIN m_treasury_batch b ON b.id ="
-              + " o.batch_id WHERE o.execution_id = x.id"
-              + batch.sql
-              + ")");
-      where.arguments.addAll(batch.arguments);
-    }
-    return page("SELECT x.*", where, filter, RUN_ORDER, "startedAt", "x.id", TreasuryRuns.MAPPER);
+    return new TreasuryQuery(" FROM m_treasury_job_execution x WHERE 1 = 1")
+        .and("x.business_date = ?", filter.businessDate())
+        .and("x.job_type = ?", TreasuryJdbc.name(job))
+        .and("x.status = ?", TreasuryJdbc.name(status))
+        .andExists(
+            " FROM m_treasury_job_outcome o JOIN m_treasury_batch b ON b.id = o.batch_id WHERE"
+                + " o.execution_id = x.id",
+            ofBatch(new TreasuryQuery(""), filter))
+        .page(
+            jdbc,
+            "SELECT x.*",
+            filter.window(),
+            RUN_ORDER,
+            "startedAt",
+            "x.id",
+            TreasuryRuns.MAPPER);
   }
 
   public Run run(long id) {
@@ -206,7 +232,7 @@ public class TreasuryProcessingMonitor {
   /** What a run did, in the order in which it happened. */
   public Page<StageOutcome> outcomes(long runId, int offset, int limit) {
     run(runId);
-    requirePage(offset, limit);
+    TreasuryQuery.requirePage(offset, limit);
     int total =
         jdbc.queryForObject(
             "SELECT COUNT(*) FROM m_treasury_job_outcome WHERE execution_id = ?",
@@ -234,17 +260,15 @@ public class TreasuryProcessingMonitor {
       Boolean daily) {
     access.authorizeInstitution(TreasuryAccess.READ);
     var where =
-        new Conditions(BATCHES)
+        ofBatch(new TreasuryQuery(BATCHES), filter)
             .and("b.business_date = ?", filter.businessDate())
-            .batch(filter)
             .and("b.processing_status = ?", TreasuryJdbc.name(processingStatus))
             .and("b.authorization_status = ?", TreasuryJdbc.name(authorizationStatus));
-    if (daily != null)
-      where.sql.append(daily ? " AND d.batch_id IS NOT NULL" : " AND d.batch_id IS NULL");
-    return page(
+    if (daily != null) where.and(daily ? "d.batch_id IS NOT NULL" : "d.batch_id IS NULL");
+    return where.page(
+        jdbc,
         SELECT_BATCH,
-        where,
-        filter,
+        filter.window(),
         BATCH_ORDER,
         "createdAt",
         "b.id",
@@ -282,14 +306,19 @@ public class TreasuryProcessingMonitor {
   /** The latest summary of each business date. */
   public Page<DaySummary> days(Filter filter, DayStatus status) {
     access.authorizeInstitution(TreasuryAccess.READ);
-    var where =
-        new Conditions(
-                " FROM m_treasury_day_summary x WHERE x.id = (SELECT MAX(l.id) FROM"
-                    + " m_treasury_day_summary l WHERE l.business_date = x.business_date)")
-            .and("x.business_date = ?", filter.businessDate())
-            .and("x.status = ?", TreasuryJdbc.name(status));
-    return page(
-        "SELECT x.*", where, filter, DAY_ORDER, "businessDate", "x.id", TreasuryDayClose.MAPPER);
+    return new TreasuryQuery(
+            " FROM m_treasury_day_summary x WHERE x.id = (SELECT MAX(l.id) FROM"
+                + " m_treasury_day_summary l WHERE l.business_date = x.business_date)")
+        .and("x.business_date = ?", filter.businessDate())
+        .and("x.status = ?", TreasuryJdbc.name(status))
+        .page(
+            jdbc,
+            "SELECT x.*",
+            filter.window(),
+            DAY_ORDER,
+            "businessDate",
+            "x.id",
+            TreasuryDayClose.MAPPER);
   }
 
   /** Every summary of one business date, the latest first. */
@@ -307,20 +336,29 @@ public class TreasuryProcessingMonitor {
 
   public Page<Issue> issues(Filter filter, IssueStatus status, IssueKind kind) {
     access.authorizeInstitution(TreasuryAccess.READ);
-    var where =
-        new Conditions(ISSUES)
-            .and("b.business_date = ?", filter.businessDate())
-            .batch(filter)
-            .and("x.status = ?", TreasuryJdbc.name(status))
-            .and("x.kind = ?", TreasuryJdbc.name(kind));
-    return page(
-        SELECT_ISSUE,
-        where,
-        filter,
-        ISSUE_ORDER,
-        "updatedAt",
-        "x.id",
-        TreasuryProcessingMonitor::issue);
+    // A deposit has no batch, so what is known about it comes from its event and its movement.
+    return new TreasuryQuery(ISSUES)
+        .and("COALESCE(b.business_date, e.business_date) = ?", filter.businessDate())
+        .and("b.service_code = ?", filter.serviceCode())
+        .and(
+            "COALESCE(b.channel, CASE WHEN x.kind = 'STP_EVENT' THEN 'STP' END) = ?",
+            TreasuryJdbc.name(filter.channel()))
+        .and(
+            "COALESCE(b.currency_code, m.currency_code, e.currency_code) = ?",
+            filter.currencyCode())
+        .and(
+            "COALESCE(b.classification, m.classification) = ?",
+            TreasuryJdbc.name(filter.classification()))
+        .and("x.status = ?", TreasuryJdbc.name(status))
+        .and("x.kind = ?", TreasuryJdbc.name(kind))
+        .page(
+            jdbc,
+            SELECT_ISSUE,
+            filter.window(),
+            ISSUE_ORDER,
+            "updatedAt",
+            "x.id",
+            TreasuryProcessingMonitor::issue);
   }
 
   public Issue issue(long id) {
@@ -348,6 +386,26 @@ public class TreasuryProcessingMonitor {
         daily.transmissionTime(),
         configuration.businessTimezone(),
         problem == null ? List.of() : List.of(problem));
+  }
+
+  private StpStatus stp(TreasuryConfiguration configuration) {
+    String problem = stp.problem(configuration);
+    var settings = configuration.stp();
+    String orders =
+        "m_treasury_stp_order o JOIN m_treasury_batch_item i ON i.batch_id = o.batch_id AND"
+            + " i.transaction_id = o.transaction_id WHERE";
+    return new StpStatus(
+        configuration.stpEnabled(),
+        settings.environment().name(),
+        settings.contractVersion(),
+        problem == null ? List.of() : List.of(problem),
+        count("m_treasury_stp_order WHERE status = 'PENDING'"),
+        count(orders + AWAITING_ANSWER),
+        count("m_treasury_stp_order WHERE status = 'UNKNOWN'"),
+        count("m_treasury_stp_event WHERE status = 'RECEIVED'"),
+        count(
+            "m_treasury_transaction WHERE channel = 'STP' AND direction = 'INCOMING' AND"
+                + " classification = 'UNCLASSIFIED' AND processing_status <> 'CANCELLED'"));
   }
 
   private Schedule schedule(Job job, String shortName) {
@@ -391,6 +449,7 @@ public class TreasuryProcessingMonitor {
     String batches = "m_treasury_batch b WHERE b.business_date = ? AND";
     // Without an exchange, no files is an answer only if there once was one.
     boolean files = exchange.isInstalled() || count("m_banorte_h2h_file") > 0;
+    boolean sent = files || count("m_treasury_stp_order") > 0;
     return new Figures(
         count(batches + PENDING_AUTHORIZATION, today),
         count(batches + AWAITING_TRANSMISSION, today),
@@ -404,13 +463,14 @@ public class TreasuryProcessingMonitor {
                     + " AND f.business_date = ?",
                 today)
             : null,
-        files ? count("m_treasury_batch b WHERE" + PENDING_RESPONSE) : null,
-        files ? count("m_treasury_batch b WHERE b.processing_status = 'UNCERTAIN'") : null,
+        sent ? count("m_treasury_batch b WHERE" + PENDING_RESPONSE) : null,
+        sent ? count("m_treasury_batch b WHERE b.processing_status = 'UNCERTAIN'") : null,
         count(batches + " b.processing_status = 'REJECTED'", today),
         count(batches + " b.processing_status = 'FAILED'", today),
         count(
             "m_treasury_batch_item i JOIN m_treasury_batch b ON b.id = i.batch_id WHERE"
-                + " b.business_date = ? AND i.processing_status = 'REJECTED'",
+                + " b.business_date = ? AND"
+                + REFUSED,
             today),
         count("m_treasury_processing_issue WHERE status = 'WAITING'"),
         count("m_treasury_processing_issue WHERE status = 'OPEN'"),
@@ -478,6 +538,18 @@ public class TreasuryProcessingMonitor {
                 rs.getString("outcome"),
                 rs.getBigDecimal("amount"),
                 rs.getString("currency_code")),
+        kind != IssueKind.STP_ORDER && kind != IssueKind.STP_EVENT
+            ? null
+            : new StpSubject(
+                TreasuryJdbc.nullableLong(rs, "transaction_id"),
+                rs.getString("stp_movement"),
+                rs.getString("tracking_reference"),
+                rs.getString("provider_reference"),
+                rs.getString("provider_status"),
+                TreasuryJdbc.nullableEnum(Kind.class, rs.getString("event_kind")),
+                TreasuryJdbc.nullableEnum(Meaning.class, rs.getString("event_meaning")),
+                rs.getBigDecimal("stp_amount"),
+                rs.getString("stp_currency")),
         rs.getLong("execution_id"),
         TreasuryJdbc.instant(rs, "created_at"),
         TreasuryJdbc.instant(rs, "updated_at"),
@@ -488,63 +560,11 @@ public class TreasuryProcessingMonitor {
         rs.getLong("version"));
   }
 
-  private <T> Page<T> page(
-      String select,
-      Conditions where,
-      Filter filter,
-      Map<String, String> fields,
-      String newest,
-      String id,
-      RowMapper<T> mapper) {
-    requirePage(filter.offset(), filter.limit());
-    String column = fields.get(filter.orderBy() == null ? newest : filter.orderBy());
-    if (column == null)
-      throw invalid("orderBy", "Use one of " + fields.keySet().stream().sorted().toList() + ".");
-    String direction =
-        filter.sortOrder() == null ? "DESC" : filter.sortOrder().toUpperCase(Locale.ROOT);
-    if (!direction.equals("ASC") && !direction.equals("DESC"))
-      throw invalid("sortOrder", "Use ASC or DESC.");
-    int total =
-        jdbc.queryForObject(
-            "SELECT COUNT(*)" + where.sql, Integer.class, where.arguments.toArray());
-    where.arguments.add(filter.limit());
-    where.arguments.add(filter.offset());
-    // The id makes the order total, so that nothing is repeated or skipped between pages.
-    String order = " ORDER BY " + column + " " + direction + ", " + id + " " + direction;
-    return new Page<>(
-        jdbc.query(
-            select + where.sql + order + " LIMIT ? OFFSET ?", mapper, where.arguments.toArray()),
-        total);
-  }
-
-  private static void requirePage(int offset, int limit) {
-    if (offset < 0 || limit < 1 || limit > TreasuryInput.MAXIMUM_PAGE)
-      throw invalid(
-          "pagination", "Use offset >= 0 and limit 1-" + TreasuryInput.MAXIMUM_PAGE + ".");
-  }
-
-  /** A FROM and WHERE clause that grows with the filters in use. */
-  private static final class Conditions {
-    private final StringBuilder sql;
-    private final List<Object> arguments = new ArrayList<>();
-
-    private Conditions(String from) {
-      sql = new StringBuilder(from);
-    }
-
-    private Conditions and(String condition, Object value) {
-      if (value != null) {
-        sql.append(" AND ").append(condition);
-        arguments.add(value);
-      }
-      return this;
-    }
-
-    private Conditions batch(Filter filter) {
-      return and("b.service_code = ?", filter.serviceCode())
-          .and("b.channel = ?", TreasuryJdbc.name(filter.channel()))
-          .and("b.currency_code = ?", filter.currencyCode())
-          .and("b.classification = ?", TreasuryJdbc.name(filter.classification()));
-    }
+  private static TreasuryQuery ofBatch(TreasuryQuery query, Filter filter) {
+    return query
+        .and("b.service_code = ?", filter.serviceCode())
+        .and("b.channel = ?", TreasuryJdbc.name(filter.channel()))
+        .and("b.currency_code = ?", filter.currencyCode())
+        .and("b.classification = ?", TreasuryJdbc.name(filter.classification()));
   }
 }

@@ -43,8 +43,8 @@ class TreasuryDailyPreparation {
   /** Payments nobody batched. Classification and eligibility are checked again when batching. */
   private static final String WAITING =
       " FROM m_treasury_transaction t WHERE t.processing_status = 'DRAFT' AND"
-          + " t.authorization_status = 'UNSUBMITTED' AND t.execution_mode = 'HOST_TO_HOST' AND"
-          + " t.channel = 'BANORTE' AND t.classification = ? AND t.currency_code = ? AND"
+          + " t.authorization_status = 'UNSUBMITTED' AND t.execution_mode <> 'EXTERNAL' AND"
+          + " t.channel = ? AND t.classification = ? AND t.currency_code = ? AND"
           + " t.source_account_reference = ? AND t.business_date <= ? AND NOT EXISTS (SELECT 1"
           + " FROM m_treasury_batch_item i WHERE i.active_transaction_id = t.id) AND"
           + " t.transaction_type IN (";
@@ -182,6 +182,7 @@ class TreasuryDailyPreparation {
       LocalDate businessDate,
       Object... others) {
     List<Object> arguments = new ArrayList<>();
+    arguments.add(service.channel().name());
     arguments.add(service.classification().name());
     arguments.add(configuration.account(service.accountReference()).currencyCode());
     arguments.add(service.accountReference());

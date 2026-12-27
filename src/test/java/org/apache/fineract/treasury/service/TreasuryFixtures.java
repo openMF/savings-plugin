@@ -11,6 +11,8 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import org.apache.fineract.creditproduct.CreditProductJson;
 import org.apache.fineract.treasury.domain.TreasuryConfiguration;
@@ -129,6 +131,92 @@ public final class TreasuryFixtures {
           else parent.getAsJsonObject().add(last, element);
         });
     return root.toString();
+  }
+
+  /**
+   * The same institution with STP as a second channel, which has accounts and services of its own.
+   *
+   * @param changes applied after that, by path
+   */
+  public static Map<String, Object> stp(String profile, String contract, Map<String, ?> changes) {
+    var root = JsonParser.parseString(CONFIGURATION).getAsJsonObject();
+    var accounts = root.getAsJsonArray("accounts");
+    accounts.add(account("STP-CUSTOMERS", "CUSTOMER"));
+    accounts.add(account("STP-ACCESSORIES", "CREDIT_ACCESSORY"));
+    accounts.add(account("STP-OPERATING", "ENTITY"));
+    var services = root.getAsJsonArray("services");
+    services.get(3).getAsJsonObject().addProperty("layoutVersion", "TEST-ENT-1");
+    services.add(
+        service(
+            contract,
+            "STP_PAYMENTS",
+            "CUSTOMER",
+            "STP-CUSTOMERS",
+            "STP_OUTGOING",
+            "CREDIT_DISBURSEMENT"));
+    services.add(
+        service(
+            contract,
+            "STP_ACCESSORIES",
+            "CREDIT_ACCESSORY",
+            "STP-ACCESSORIES",
+            "CREDIT_ACCESSORY"));
+    var suppliers =
+        service(contract, "STP_SUPPLIERS", "ENTITY", "STP-OPERATING", "SUPPLIER_PAYMENT");
+    suppliers.addProperty("entityOperationsContracted", true);
+    services.add(suppliers);
+    Map<String, Object> all = new LinkedHashMap<>();
+    all.put("accounts", accounts);
+    all.put("services", services);
+    all.put(
+        "stp",
+        CreditProductJson.JSON.toJsonTree(
+            Map.of(
+                "enabled",
+                true,
+                "environment",
+                "TEST",
+                "profileReference",
+                profile,
+                "contractVersion",
+                contract,
+                "accountIdentifier",
+                "SAVINGS_EXTERNAL_ID")));
+    all.putAll(changes);
+    return all;
+  }
+
+  private static JsonObject account(String reference, String classification) {
+    return CreditProductJson.JSON
+        .toJsonTree(
+            Map.of(
+                "reference",
+                reference,
+                "currencyCode",
+                "MXN",
+                "classifications",
+                List.of(classification)))
+        .getAsJsonObject();
+  }
+
+  private static JsonObject service(
+      String contract, String code, String classification, String account, String... types) {
+    var service = new JsonObject();
+    service.addProperty("code", code);
+    service.addProperty("channel", "STP");
+    service.addProperty("classification", classification);
+    service.add("transactionTypes", CreditProductJson.JSON.toJsonTree(List.of(types)));
+    service.addProperty("accountReference", account);
+    service.addProperty("layoutVersion", contract);
+    service.add(
+        "limits",
+        JsonParser.parseString(
+            """
+            {"maximumTransactionAmount": 1000, "maximumBatchAmount": 2000,
+              "warningBatchAmount": 1500, "maximumBatchItems": 3, "ceilingTransactionAmount": 5000,
+              "ceilingBatchAmount": 6000, "ceilingBatchItems": 6}
+            """));
+    return service;
   }
 
   static TreasuryConfiguration configuration(Map<String, ?> changes) {

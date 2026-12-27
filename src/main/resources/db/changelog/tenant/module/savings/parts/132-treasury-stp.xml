@@ -1,0 +1,307 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+ Copyright since 2026 Mifos Initiative
+
+ This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy
+ of the MPL was not distributed with this file, You can obtain one at http://mozilla.org/MPL/2.0/.
+-->
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.3.xsd">
+    <!--
+     WEB-1704 BE-05: STP payment orders and what STP says. Movements, batches, signatures and their
+     statuses stay in the tables of parts 127 to 130. Nothing is enabled by this change and no role
+     receives a permission. Every *_at column holds UTC.
+    -->
+    <!-- One DDL statement per changeset, so that an interrupted startup resumes on MySQL too. -->
+
+    <!-- Who an outgoing STP payment goes to. Written once with the movement: a correction is a new
+         movement, so that what was signed cannot change. -->
+    <changeSet author="fineract" id="ss-132-1">
+        <createTable tableName="m_treasury_stp_payment">
+            <column name="transaction_id" type="BIGINT"><constraints nullable="false" primaryKey="true" foreignKeyName="fk_tsp_transaction" references="m_treasury_transaction(id)"/></column>
+            <!-- Customer account that funds the payment; null when the institution pays. -->
+            <column name="savings_account_id" type="BIGINT"><constraints foreignKeyName="fk_tsp_savings" references="m_savings_account(id)"/></column>
+            <column name="beneficiary_name" type="VARCHAR(150)"><constraints nullable="false"/></column>
+            <column name="beneficiary_account" type="VARCHAR(40)"><constraints nullable="false"/></column>
+            <column name="beneficiary_institution" type="VARCHAR(40)"/>
+            <column name="concept" type="VARCHAR(210)"><constraints nullable="false"/></column>
+            <!-- Covered by the content hash that the signatures of a batch refer to. -->
+            <column name="fingerprint" type="VARCHAR(64)"><constraints nullable="false"/></column>
+            <column name="created_at" type="DATETIME(6)"><constraints nullable="false"/></column>
+        </createTable>
+    </changeSet>
+
+    <!-- One order per line of an authorized STP batch, and so one tracking reference for its whole life. -->
+    <changeSet author="fineract" id="ss-132-2">
+        <createTable tableName="m_treasury_stp_order">
+            <column name="id" type="BIGINT" autoIncrement="true"><constraints nullable="false" primaryKey="true"/></column>
+            <column name="batch_id" type="BIGINT"><constraints nullable="false"/></column>
+            <column name="transaction_id" type="BIGINT"><constraints nullable="false" foreignKeyName="fk_tso_payment" references="m_treasury_stp_payment(transaction_id)"/></column>
+            <column name="tracking_reference" type="VARCHAR(40)"><constraints nullable="false"/></column>
+            <!-- SUBMITTING is committed before STP is called; an order found in it later is never sent again. -->
+            <column name="status" type="VARCHAR(20)"><constraints nullable="false"/></column>
+            <column name="attempts" type="INT" defaultValueNumeric="0"><constraints nullable="false"/></column>
+            <column name="next_attempt_at" type="DATETIME(6)"/>
+            <column name="claimed_at" type="DATETIME(6)"/>
+            <!-- As STP sent them, whatever they mean here. -->
+            <column name="provider_reference" type="VARCHAR(100)"/>
+            <column name="provider_status" type="VARCHAR(100)"/>
+            <column name="last_checked_at" type="DATETIME(6)"/>
+            <column name="error_code" type="VARCHAR(60)"/>
+            <!-- Native hold on the customer's account. It is not a debit and posts nothing. -->
+            <column name="hold_transaction_id" type="BIGINT"/>
+            <column name="hold_released_at" type="DATETIME(6)"/>
+            <column name="created_at" type="DATETIME(6)"><constraints nullable="false"/></column>
+            <column name="updated_at" type="DATETIME(6)"><constraints nullable="false"/></column>
+        </createTable>
+    </changeSet>
+    <changeSet author="fineract" id="ss-132-3">
+        <addUniqueConstraint tableName="m_treasury_stp_order" columnNames="tracking_reference" constraintName="uq_tso_tracking"/>
+    </changeSet>
+    <changeSet author="fineract" id="ss-132-4">
+        <addUniqueConstraint tableName="m_treasury_stp_order" columnNames="batch_id,transaction_id" constraintName="uq_tso_line"/>
+    </changeSet>
+    <changeSet author="fineract" id="ss-132-5">
+        <addForeignKeyConstraint baseTableName="m_treasury_stp_order" baseColumnNames="batch_id,transaction_id" referencedTableName="m_treasury_batch_item" referencedColumnNames="batch_id,transaction_id" constraintName="fk_tso_line"/>
+    </changeSet>
+    <changeSet author="fineract" id="ss-132-6">
+        <createIndex tableName="m_treasury_stp_order" indexName="idx_tso_status"><column name="status"/><column name="next_attempt_at"/></createIndex>
+    </changeSet>
+    <changeSet author="fineract" id="ss-132-7">
+        <createIndex tableName="m_treasury_stp_order" indexName="idx_tso_transaction"><column name="transaction_id"/></createIndex>
+        <!-- MySQL needs it for the foreign key, so it is dropped with its table. -->
+        <rollback/>
+    </changeSet>
+    <changeSet author="fineract" id="ss-132-8">
+        <sql>
+            ALTER TABLE m_treasury_stp_order ADD CONSTRAINT ck_tso_status CHECK (
+              status IN ('PENDING', 'SUBMITTING', 'SUBMITTED', 'UNKNOWN', 'NOT_SENT')
+              AND (status IN ('PENDING', 'NOT_SENT') OR claimed_at IS NOT NULL)
+              AND (hold_released_at IS NULL OR hold_transaction_id IS NOT NULL));
+        </sql>
+        <!-- The constraint is dropped with its table. -->
+        <rollback/>
+    </changeSet>
+
+    <!-- What STP said, once per event: a notice it sent, or its answer when it was asked about an order. -->
+    <changeSet author="fineract" id="ss-132-9">
+        <createTable tableName="m_treasury_stp_event">
+            <column name="id" type="BIGINT" autoIncrement="true"><constraints nullable="false" primaryKey="true"/></column>
+            <column name="source" type="VARCHAR(20)"><constraints nullable="false"/></column>
+            <column name="kind" type="VARCHAR(20)"><constraints nullable="false"/></column>
+            <column name="event_key" type="VARCHAR(100)"><constraints nullable="false"/></column>
+            <column name="content_hash" type="VARCHAR(64)"><constraints nullable="false"/></column>
+            <!-- Evidence of the verified message. The message itself is not kept. -->
+            <column name="message_sha256" type="VARCHAR(64)"/>
+            <column name="contract_version" type="VARCHAR(60)"><constraints nullable="false"/></column>
+            <column name="tracking_reference" type="VARCHAR(100)"/>
+            <column name="provider_reference" type="VARCHAR(100)"/>
+            <column name="provider_status" type="VARCHAR(100)"/>
+            <column name="meaning" type="VARCHAR(20)"><constraints nullable="false"/></column>
+            <column name="currency_code" type="VARCHAR(10)"/>
+            <column name="amount" type="DECIMAL(19,6)"/>
+            <column name="occurred_at" type="DATETIME(6)"/>
+            <column name="source_account" type="VARCHAR(40)"/>
+            <column name="source_name" type="VARCHAR(150)"/>
+            <column name="source_institution" type="VARCHAR(40)"/>
+            <column name="destination_account" type="VARCHAR(40)"/>
+            <column name="destination_name" type="VARCHAR(150)"/>
+            <column name="concept" type="VARCHAR(210)"/>
+            <column name="business_date" type="DATE"><constraints nullable="false"/></column>
+            <column name="received_by" type="BIGINT"><constraints nullable="false" foreignKeyName="fk_tse_receiver" references="m_appuser(id)"/></column>
+            <column name="received_at" type="DATETIME(6)"><constraints nullable="false"/></column>
+            <column name="status" type="VARCHAR(20)"><constraints nullable="false"/></column>
+            <column name="reason_code" type="VARCHAR(60)"/>
+            <column name="order_id" type="BIGINT"><constraints foreignKeyName="fk_tse_order" references="m_treasury_stp_order(id)"/></column>
+            <column name="transaction_id" type="BIGINT"><constraints foreignKeyName="fk_tse_transaction" references="m_treasury_transaction(id)"/></column>
+            <column name="execution_id" type="BIGINT"><constraints foreignKeyName="fk_tse_execution" references="m_treasury_job_execution(id)"/></column>
+            <column name="processed_at" type="DATETIME(6)"/>
+        </createTable>
+    </changeSet>
+    <changeSet author="fineract" id="ss-132-10">
+        <!-- The same event is taken once, however often and however simultaneously it arrives. -->
+        <addUniqueConstraint tableName="m_treasury_stp_event" columnNames="source,kind,event_key" constraintName="uq_tse_event"/>
+    </changeSet>
+    <changeSet author="fineract" id="ss-132-11">
+        <createIndex tableName="m_treasury_stp_event" indexName="idx_tse_status"><column name="status"/><column name="id"/></createIndex>
+    </changeSet>
+    <changeSet author="fineract" id="ss-132-12">
+        <createIndex tableName="m_treasury_stp_event" indexName="idx_tse_tracking"><column name="tracking_reference"/></createIndex>
+    </changeSet>
+    <changeSet author="fineract" id="ss-132-13">
+        <createIndex tableName="m_treasury_stp_event" indexName="idx_tse_transaction"><column name="transaction_id"/></createIndex>
+        <!-- MySQL needs it for the foreign key, so it is dropped with its table. -->
+        <rollback/>
+    </changeSet>
+    <changeSet author="fineract" id="ss-132-14">
+        <sql>
+            ALTER TABLE m_treasury_stp_event ADD CONSTRAINT ck_tse_status CHECK (
+              source IN ('NOTICE', 'QUERY') AND kind IN ('DEPOSIT', 'ORDER_STATUS')
+              AND ((status = 'RECEIVED' AND processed_at IS NULL)
+                OR (status IN ('APPLIED', 'UNCHANGED', 'SUPERSEDED', 'REVIEW') AND processed_at IS NOT NULL
+                  AND execution_id IS NOT NULL)));
+        </sql>
+        <!-- The constraint is dropped with its table. -->
+        <rollback/>
+    </changeSet>
+
+    <!-- What STP said and who gets paid cannot be rewritten; only the outcome of an event is added. -->
+    <changeSet author="fineract" id="ss-132-15" dbms="postgresql">
+        <sql splitStatements="false"><![CDATA[
+CREATE FUNCTION treasury_stp_event_final() RETURNS trigger AS $$
+BEGIN
+  IF (OLD.id, OLD.source, OLD.kind, OLD.event_key, OLD.content_hash, OLD.message_sha256, OLD.contract_version,
+      OLD.tracking_reference, OLD.provider_reference, OLD.provider_status, OLD.meaning, OLD.currency_code, OLD.amount,
+      OLD.occurred_at, OLD.source_account, OLD.source_name, OLD.source_institution, OLD.destination_account,
+      OLD.destination_name, OLD.concept, OLD.business_date, OLD.received_by, OLD.received_at)
+     IS DISTINCT FROM
+     (NEW.id, NEW.source, NEW.kind, NEW.event_key, NEW.content_hash, NEW.message_sha256, NEW.contract_version,
+      NEW.tracking_reference, NEW.provider_reference, NEW.provider_status, NEW.meaning, NEW.currency_code, NEW.amount,
+      NEW.occurred_at, NEW.source_account, NEW.source_name, NEW.source_institution, NEW.destination_account,
+      NEW.destination_name, NEW.concept, NEW.business_date, NEW.received_by, NEW.received_at) THEN
+    RAISE EXCEPTION 'Treasury STP events are immutable';
+  END IF;
+  RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+        ]]></sql>
+        <rollback><sql>DROP FUNCTION treasury_stp_event_final();</sql></rollback>
+    </changeSet>
+    <changeSet author="fineract" id="ss-132-16" dbms="postgresql">
+        <sql>
+            CREATE TRIGGER trg_tse_final BEFORE UPDATE ON m_treasury_stp_event FOR EACH ROW EXECUTE FUNCTION treasury_stp_event_final();
+            CREATE TRIGGER trg_tse_no_delete BEFORE DELETE OR TRUNCATE ON m_treasury_stp_event FOR EACH STATEMENT EXECUTE FUNCTION treasury_append_only();
+            CREATE TRIGGER trg_tsp_immutable BEFORE UPDATE OR DELETE OR TRUNCATE ON m_treasury_stp_payment FOR EACH STATEMENT EXECUTE FUNCTION treasury_append_only();
+        </sql>
+        <rollback>
+            <sql>DROP TRIGGER trg_tsp_immutable ON m_treasury_stp_payment;</sql>
+            <sql>DROP TRIGGER trg_tse_no_delete ON m_treasury_stp_event;</sql>
+            <sql>DROP TRIGGER trg_tse_final ON m_treasury_stp_event;</sql>
+        </rollback>
+    </changeSet>
+    <changeSet author="fineract" id="ss-132-17" dbms="mysql,mariadb">
+        <sql splitStatements="false"><![CDATA[
+CREATE TRIGGER trg_tse_final BEFORE UPDATE ON m_treasury_stp_event FOR EACH ROW
+BEGIN
+  IF NOT (OLD.id = NEW.id AND OLD.source = NEW.source AND OLD.kind = NEW.kind AND OLD.event_key = NEW.event_key
+      AND OLD.content_hash = NEW.content_hash AND OLD.message_sha256 <=> NEW.message_sha256
+      AND OLD.contract_version = NEW.contract_version AND OLD.tracking_reference <=> NEW.tracking_reference
+      AND OLD.provider_reference <=> NEW.provider_reference AND OLD.provider_status <=> NEW.provider_status
+      AND OLD.meaning = NEW.meaning AND OLD.currency_code <=> NEW.currency_code AND OLD.amount <=> NEW.amount
+      AND OLD.occurred_at <=> NEW.occurred_at AND OLD.source_account <=> NEW.source_account
+      AND OLD.source_name <=> NEW.source_name AND OLD.source_institution <=> NEW.source_institution
+      AND OLD.destination_account <=> NEW.destination_account AND OLD.destination_name <=> NEW.destination_name
+      AND OLD.concept <=> NEW.concept AND OLD.business_date = NEW.business_date AND OLD.received_by = NEW.received_by
+      AND OLD.received_at = NEW.received_at) THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Treasury STP events are immutable';
+  END IF;
+END
+        ]]></sql>
+        <!-- MySQL and MariaDB drop triggers together with their tables. -->
+        <rollback/>
+    </changeSet>
+    <changeSet author="fineract" id="ss-132-18" dbms="mysql,mariadb">
+        <sql splitStatements="false">CREATE TRIGGER trg_tse_no_delete BEFORE DELETE ON m_treasury_stp_event FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Treasury history is append-only'</sql>
+        <rollback/>
+    </changeSet>
+    <changeSet author="fineract" id="ss-132-19" dbms="mysql,mariadb">
+        <sql splitStatements="false">CREATE TRIGGER trg_tsp_no_update BEFORE UPDATE ON m_treasury_stp_payment FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Treasury history is append-only'</sql>
+        <rollback/>
+    </changeSet>
+    <changeSet author="fineract" id="ss-132-20" dbms="mysql,mariadb">
+        <sql splitStatements="false">CREATE TRIGGER trg_tsp_no_delete BEFORE DELETE ON m_treasury_stp_payment FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Treasury history is append-only'</sql>
+        <rollback/>
+    </changeSet>
+
+    <!-- The checks of parts 127 and 130 allowed payment instructions through Banorte only. Each new check
+         accepts all that the earlier one did, so existing rows stay valid. -->
+    <changeSet author="fineract" id="ss-132-21">
+        <sql>ALTER TABLE m_treasury_reference DROP CONSTRAINT ck_tr_scope;</sql>
+        <rollback><sql>ALTER TABLE m_treasury_reference ADD CONSTRAINT ck_tr_scope CHECK (scope IN ('TRANSACTION', 'BATCH', 'ACCESSORY'));</sql></rollback>
+    </changeSet>
+    <changeSet author="fineract" id="ss-132-22">
+        <sql>ALTER TABLE m_treasury_reference ADD CONSTRAINT ck_tr_scope CHECK (scope IN ('TRANSACTION', 'BATCH', 'ACCESSORY', 'STP_ORDER'));</sql>
+        <rollback><sql>ALTER TABLE m_treasury_reference DROP CONSTRAINT ck_tr_scope;</sql></rollback>
+    </changeSet>
+    <changeSet author="fineract" id="ss-132-23">
+        <sql>ALTER TABLE m_treasury_batch DROP CONSTRAINT ck_tb_content;</sql>
+        <rollback>
+            <sql>
+                ALTER TABLE m_treasury_batch ADD CONSTRAINT ck_tb_content CHECK (
+                  transaction_count &gt; 0 AND total_amount &gt; 0 AND channel = 'BANORTE'
+                  AND classification IN ('CUSTOMER', 'CREDIT_ACCESSORY', 'ENTITY'));
+            </sql>
+        </rollback>
+    </changeSet>
+    <changeSet author="fineract" id="ss-132-24">
+        <sql>
+            ALTER TABLE m_treasury_batch ADD CONSTRAINT ck_tb_content CHECK (
+              transaction_count &gt; 0 AND total_amount &gt; 0 AND channel IN ('BANORTE', 'STP')
+              AND classification IN ('CUSTOMER', 'CREDIT_ACCESSORY', 'ENTITY'));
+        </sql>
+        <rollback><sql>ALTER TABLE m_treasury_batch DROP CONSTRAINT ck_tb_content;</sql></rollback>
+    </changeSet>
+    <changeSet author="fineract" id="ss-132-25">
+        <sql>ALTER TABLE m_treasury_transaction DROP CONSTRAINT ck_tt_processing;</sql>
+        <rollback>
+            <sql>
+                ALTER TABLE m_treasury_transaction ADD CONSTRAINT ck_tt_processing CHECK (
+                  (execution_mode = 'EXTERNAL' AND authorization_status = 'NOT_REQUIRED'
+                    AND processing_status IN ('DRAFT', 'ACCEPTED', 'SETTLED', 'REJECTED', 'CANCELLED'))
+                  OR (execution_mode = 'HOST_TO_HOST' AND channel = 'BANORTE' AND direction = 'OUTGOING' AND (
+                    (processing_status IN ('DRAFT', 'CANCELLED')
+                      AND authorization_status IN ('UNSUBMITTED', 'PENDING_CHECKER', 'PENDING_EXCEPTION', 'AUTHORIZED'))
+                    OR (processing_status IN ('READY_FOR_TRANSMISSION', 'TRANSMITTING', 'TRANSMITTED', 'ACKNOWLEDGED', 'UNCERTAIN',
+                        'ACCEPTED', 'SETTLED', 'REJECTED', 'FAILED')
+                      AND authorization_status = 'AUTHORIZED' AND classification IN ('CUSTOMER', 'CREDIT_ACCESSORY', 'ENTITY')))));
+            </sql>
+        </rollback>
+    </changeSet>
+    <changeSet author="fineract" id="ss-132-26">
+        <sql>
+            ALTER TABLE m_treasury_transaction ADD CONSTRAINT ck_tt_processing CHECK (
+              (execution_mode = 'EXTERNAL' AND authorization_status = 'NOT_REQUIRED'
+                AND processing_status IN ('DRAFT', 'ACCEPTED', 'SETTLED', 'REJECTED', 'CANCELLED'))
+              OR (((execution_mode = 'HOST_TO_HOST' AND channel = 'BANORTE') OR (execution_mode = 'PAYMENT_ORDER' AND channel = 'STP'))
+                AND direction = 'OUTGOING' AND (
+                (processing_status IN ('DRAFT', 'CANCELLED')
+                  AND authorization_status IN ('UNSUBMITTED', 'PENDING_CHECKER', 'PENDING_EXCEPTION', 'AUTHORIZED'))
+                OR (processing_status IN ('READY_FOR_TRANSMISSION', 'TRANSMITTING', 'TRANSMITTED', 'ACKNOWLEDGED', 'UNCERTAIN',
+                    'ACCEPTED', 'SETTLED', 'REJECTED', 'FAILED')
+                  AND authorization_status = 'AUTHORIZED' AND classification IN ('CUSTOMER', 'CREDIT_ACCESSORY', 'ENTITY')))));
+        </sql>
+        <rollback><sql>ALTER TABLE m_treasury_transaction DROP CONSTRAINT ck_tt_processing;</sql></rollback>
+    </changeSet>
+    <changeSet author="fineract" id="ss-132-27">
+        <sql>ALTER TABLE m_treasury_processing_issue DROP CONSTRAINT ck_tpi_status;</sql>
+        <rollback>
+            <sql>
+                ALTER TABLE m_treasury_processing_issue ADD CONSTRAINT ck_tpi_status CHECK (
+                  kind IN ('BATCH', 'FILE', 'RECORD') AND (
+                    (status = 'WAITING' AND next_attempt_at IS NOT NULL AND resolution IS NULL)
+                    OR (status = 'OPEN' AND next_attempt_at IS NULL AND resolution IS NULL)
+                    OR (status = 'CLOSED' AND next_attempt_at IS NULL AND resolution IS NOT NULL AND closed_at IS NOT NULL)));
+            </sql>
+        </rollback>
+    </changeSet>
+    <changeSet author="fineract" id="ss-132-28">
+        <sql>
+            ALTER TABLE m_treasury_processing_issue ADD CONSTRAINT ck_tpi_status CHECK (
+              kind IN ('BATCH', 'FILE', 'RECORD', 'STP_ORDER', 'STP_EVENT') AND (
+                (status = 'WAITING' AND next_attempt_at IS NOT NULL AND resolution IS NULL)
+                OR (status = 'OPEN' AND next_attempt_at IS NULL AND resolution IS NULL)
+                OR (status = 'CLOSED' AND next_attempt_at IS NULL AND resolution IS NOT NULL AND closed_at IS NOT NULL)));
+        </sql>
+        <rollback><sql>ALTER TABLE m_treasury_processing_issue DROP CONSTRAINT ck_tpi_status;</sql></rollback>
+    </changeSet>
+
+    <!-- For the user STP's notices arrive as. It can do nothing else with this permission. -->
+    <changeSet author="fineract" id="ss-132-29">
+        <insert tableName="m_permission"><column name="grouping" value="organisation"/><column name="code" value="RECEIVE_TREASURY_STP"/><column name="entity_name" value="TREASURY_STP"/><column name="action_name" value="RECEIVE"/><column name="can_maker_checker" valueBoolean="false"/></insert>
+        <rollback>
+            <sql>DELETE FROM m_role_permission WHERE permission_id IN (SELECT id FROM m_permission WHERE entity_name = 'TREASURY_STP');</sql>
+            <sql>DELETE FROM m_permission WHERE entity_name = 'TREASURY_STP';</sql>
+        </rollback>
+    </changeSet>
+</databaseChangeLog>

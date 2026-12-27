@@ -7,22 +7,26 @@
 package org.apache.fineract.treasury.api;
 
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.media.ArraySchema;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.parameters.RequestBody;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.ws.rs.Consumes;
+import jakarta.ws.rs.DefaultValue;
 import jakarta.ws.rs.GET;
 import jakarta.ws.rs.POST;
 import jakarta.ws.rs.Path;
 import jakarta.ws.rs.PathParam;
 import jakarta.ws.rs.Produces;
+import jakarta.ws.rs.QueryParam;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
 import lombok.RequiredArgsConstructor;
 import org.apache.fineract.treasury.domain.TreasuryProcessingStatus;
 import org.apache.fineract.treasury.domain.TreasuryTransaction;
+import org.apache.fineract.treasury.service.TreasuryAuthorizationData;
 import org.apache.fineract.treasury.service.TreasuryAuthorizationInbox;
 import org.apache.fineract.treasury.service.TreasuryTransactionStore;
 import org.springframework.stereotype.Component;
@@ -90,6 +94,59 @@ public class TreasuryTransactionsApiResource {
       content = @Content(schema = @Schema(implementation = TreasuryTransaction.class)))
   public Response get(@PathParam("id") long id) {
     return TreasuryApi.respond(() -> inbox.masked(transactions.find(id)));
+  }
+
+  @GET
+  @Path("/{id}/history")
+  @Operation(
+      summary = "Everything that happened to a movement, oldest first",
+      description = "Continue after the last id with afterId.")
+  @ApiResponse(
+      responseCode = "200",
+      content =
+          @Content(
+              array =
+                  @ArraySchema(
+                      schema = @Schema(implementation = TreasuryAuthorizationData.Event.class))))
+  public Response history(
+      @PathParam("id") long id,
+      @QueryParam("afterId") @DefaultValue("0") long afterId,
+      @QueryParam("limit") @DefaultValue("50") int limit) {
+    return TreasuryApi.respond(
+        () -> {
+          // Otherwise an unknown movement would look like one without a history.
+          transactions.find(id);
+          return inbox.movementHistory(id, afterId, limit);
+        });
+  }
+
+  @POST
+  @Path("/{id}/classify")
+  @Operation(
+      summary = "Classify a movement that the approved rules could not, with a reason",
+      description =
+          "Needs CLASSIFY_TREASURY_TRANSACTION. The type must fit what is recorded, and a movement"
+              + " that was in a batch keeps the classification that was signed.")
+  @ApiResponse(
+      responseCode = "200",
+      content = @Content(schema = @Schema(implementation = TreasuryTransaction.class)))
+  public Response classify(
+      @PathParam("id") long id,
+      @RequestBody(
+              required = true,
+              content =
+                  @Content(schema = @Schema(implementation = TreasuryApi.Classification.class)))
+          String json) {
+    return TreasuryApi.respond(
+        () -> {
+          var request = TreasuryApi.parse(json, TreasuryApi.Classification.class);
+          return inbox.masked(
+              transactions.classify(
+                  id,
+                  TreasuryApi.required("version", request.version()),
+                  request.type(),
+                  request.reason()));
+        });
   }
 
   @POST

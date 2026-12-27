@@ -10,6 +10,7 @@ import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.apache.fineract.treasury.banorte.H2hException;
 import org.apache.fineract.treasury.banorte.file.H2hFile;
+import org.apache.fineract.treasury.domain.TreasuryChannel;
 import org.apache.fineract.treasury.service.TreasuryExchange.Connection;
 import org.apache.fineract.treasury.service.TreasuryProcessingData.IssueKind;
 import org.apache.fineract.treasury.service.TreasuryProcessingData.Result;
@@ -32,14 +33,14 @@ class TreasuryDispatch {
   private final TreasuryIssues issues;
   private final JdbcTemplate jdbc;
 
-  private record Candidate(long id, String reference, String serviceCode, int transactions) {}
+  record Candidate(long id, String reference, String serviceCode, int transactions) {}
 
   void send(TreasuryRun run, Connection exchange) {
     for (var file : exchange.outbound().resume(exchange.profile())) {
       run.retries++;
       sent(run, candidate(file.batchReference()), file);
     }
-    var candidates = candidates(run);
+    var candidates = candidates(run, TreasuryChannel.BANORTE);
     run.batchesDiscovered += candidates.size();
     for (var batch : candidates) {
       steps.commit(
@@ -78,10 +79,11 @@ class TreasuryDispatch {
   }
 
   /**
-   * Batches with every signature for this day and configuration, that have no file yet. A batch of
-   * the daily preparation leaves at the daily transmission time; any other one in the next run.
+   * Batches of a channel with every signature for this day and configuration, that did not start to
+   * leave yet. A batch of the daily preparation leaves at the daily transmission time; any other
+   * one in the next run.
    */
-  private List<Candidate> candidates(TreasuryRun run) {
+  List<Candidate> candidates(TreasuryRun run, TreasuryChannel channel) {
     var daily = run.configuration().dailyBatch();
     boolean beforeTransmission =
         daily.transmissionTime() != null && steps.now().isBefore(run.at(daily.transmissionTime()));
@@ -90,7 +92,8 @@ class TreasuryDispatch {
             + " m_treasury_batch b LEFT JOIN m_treasury_processing_issue i ON i.kind = 'BATCH' AND"
             + " i.resource_id = b.id WHERE"
             + TreasuryProcessingMonitor.AWAITING_TRANSMISSION
-            + " AND b.business_date = ? AND b.configuration_version = ? AND NOT EXISTS (SELECT 1"
+            + " AND b.channel = ? AND b.business_date = ? AND b.configuration_version = ? AND NOT"
+            + " EXISTS (SELECT 1"
             + " FROM m_banorte_h2h_file f WHERE f.batch_reference = b.internal_reference) AND (i.id"
             + " IS NULL OR (i.status = 'WAITING' AND i.next_attempt_at <= ?))"
             + (beforeTransmission
@@ -103,6 +106,7 @@ class TreasuryDispatch {
                 rs.getString("internal_reference"),
                 rs.getString("service_code"),
                 rs.getInt("transaction_count")),
+        channel.name(),
         run.businessDate,
         run.version.version(),
         steps.utc(),
@@ -147,8 +151,8 @@ class TreasuryDispatch {
         code);
   }
 
-  /** The batch has no file, so only its own issue keeps the pace of the next attempts. */
-  private void refused(TreasuryRun run, Candidate batch, RuntimeException e, boolean passes) {
+  /** Nothing of the batch left, so only its own issue keeps the pace of the next attempts. */
+  void refused(TreasuryRun run, Candidate batch, RuntimeException e, boolean passes) {
     String code = TreasuryRuns.code(e);
     boolean again = issues.raise(run, IssueKind.BATCH, batch.id(), batch.id(), null, code, passes);
     runs.report(

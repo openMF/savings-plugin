@@ -55,6 +55,7 @@ final class TreasuryConfigurationValidator {
     validator.services();
     validator.classificationRules();
     validator.dailyLimits();
+    validator.stp();
     if (!validator.errors.isEmpty()) throw TreasuryErrors.invalid(validator.errors);
   }
 
@@ -118,14 +119,50 @@ final class TreasuryConfigurationValidator {
         "hostToHost",
         "Transport, key and certificate references are required to enable host-to-host.");
     check(
-        !configuration.services().isEmpty(),
+        configuration.services().stream().anyMatch(s -> s.channel() == TreasuryChannel.BANORTE),
         "services",
         "Configure at least one contracted service to enable host-to-host.");
     for (int i = 0; i < configuration.services().size(); i++)
       check(
-          configuration.services().get(i).bankService() != null,
+          configuration.services().get(i).channel() != TreasuryChannel.BANORTE
+              || configuration.services().get(i).bankService() != null,
           "services[" + i + "].bankService",
           "State the bank service that carries these files to enable host-to-host.");
+  }
+
+  private void stp() {
+    var stp = configuration.stp();
+    reference("stp.profileReference", stp.profileReference());
+    if (stp.contractVersion() != null)
+      format("stp.contractVersion", stp.contractVersion(), TreasuryInput.LAYOUT);
+    if (!stp.enabled()) return;
+    check(configuration.treasuryEnabled(), "stp.enabled", "Treasury itself is not enabled.");
+    check(
+        stp.environment() != Environment.DISABLED,
+        "stp.environment",
+        "State TEST or PRODUCTION to enable STP.");
+    check(
+        stp.profileReference() != null
+            && stp.profileReference().startsWith(StpIntegrationService.SCHEME),
+        "stp.profileReference",
+        "Name a profile of the server as " + StpIntegrationService.SCHEME + "<profile>.");
+    check(
+        stp.contractVersion() != null,
+        "stp.contractVersion",
+        "State the version of the STP contract; there is no default.");
+    check(
+        stp.accountIdentifier() != null,
+        "stp.accountIdentifier",
+        "State where the number that others pay to is kept in the native account.");
+    check(
+        configuration.classificationRules().stream()
+            .anyMatch(
+                rule ->
+                    StpInboundTransactionService.SOURCE_SYSTEM.equals(rule.sourceSystem())
+                        && StpInboundTransactionService.CATEGORY.equals(rule.sourceCategory())
+                        && rule.transactionType() == TreasuryTransactionType.STP_INCOMING),
+        "classificationRules",
+        "Deposits through STP need the rule STP / INCOMING as STP_INCOMING.");
   }
 
   private void dailyBatch() {
@@ -183,10 +220,10 @@ final class TreasuryConfigurationValidator {
       check(
           service.transactionTypes() != null
               && !service.transactionTypes().isEmpty()
-              && service.transactionTypes().stream()
-                  .allMatch(type -> transmissible(type, service.classification())),
+              && service.transactionTypes().stream().allMatch(type -> transmissible(type, service)),
           path + "transactionTypes",
-          "Every type must be an outgoing bank payment of the service's own classification.");
+          "Every type must be an outgoing payment of the service's own classification and channel.");
+      channel(path, service);
       var account = configuration.account(service.accountReference());
       check(
           account != null
@@ -201,13 +238,34 @@ final class TreasuryConfigurationValidator {
     }
   }
 
+  private void channel(String path, TreasuryConfiguration.Service service) {
+    check(
+        service.channel() != TreasuryChannel.INTERNAL,
+        path + "channel",
+        "Batches leave through BANORTE or STP.");
+    check(
+        configuration.services().stream()
+            .filter(other -> Objects.equals(other.accountReference(), service.accountReference()))
+            .allMatch(other -> other.channel() == service.channel()),
+        path + "accountReference",
+        "An account is charged through one channel only.");
+    if (service.channel() != TreasuryChannel.STP) return;
+    check(service.bankService() == null, path + "bankService", "STP is no service of the bank.");
+    check(
+        !configuration.stp().enabled()
+            || Objects.equals(service.layoutVersion(), configuration.stp().contractVersion()),
+        path + "layoutVersion",
+        "It must be the version of the STP contract.");
+  }
+
   private static boolean transmissible(
-      TreasuryTransactionType type, TreasuryClassification classification) {
+      TreasuryTransactionType type, TreasuryConfiguration.Service service) {
+    var classification = service.classification();
     boolean customer = classification != TreasuryClassification.ENTITY;
     boolean accessory = classification == TreasuryClassification.CREDIT_ACCESSORY;
     return type.classification() == classification
         && type.contradiction(
-                TreasuryDirection.OUTGOING, TreasuryChannel.BANORTE, customer, customer, accessory)
+                TreasuryDirection.OUTGOING, service.channel(), customer, customer, accessory)
             == null;
   }
 

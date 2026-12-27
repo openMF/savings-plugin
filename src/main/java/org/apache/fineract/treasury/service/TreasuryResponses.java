@@ -113,7 +113,7 @@ class TreasuryResponses {
       return new Decision(effect, null, null);
     }
 
-    private static Decision review(String code) {
+    static Decision review(String code) {
       return new Decision(Effect.REVIEW, null, code);
     }
   }
@@ -140,10 +140,20 @@ class TreasuryResponses {
   }
 
   private static Decision decide(Answer answer, TreasuryProcessingStatus next) {
-    var current = answer.current();
+    return decide(answer.current(), answer.resultCode(), next);
+  }
+
+  /**
+   * What an answer changes, by the same rule for every channel.
+   *
+   * @param current status of the movement in its batch, or null when it is not one of ours
+   * @param next what the answer says
+   */
+  static Decision decide(
+      TreasuryProcessingStatus current, String resultCode, TreasuryProcessingStatus next) {
     if (current == null) return Decision.review("REFERENCE_UNMATCHED");
     if (current == next) return Decision.of(Effect.UNCHANGED);
-    if (answer.resultCode() == null) return Decision.review("RESULT_CODE_MISSING");
+    if (resultCode == null) return Decision.review("RESULT_CODE_MISSING");
     boolean answered =
         current == TreasuryProcessingStatus.ACCEPTED
             || current == TreasuryProcessingStatus.SETTLED
@@ -151,7 +161,7 @@ class TreasuryResponses {
     if (answered && next == TreasuryProcessingStatus.ACKNOWLEDGED
         || current == TreasuryProcessingStatus.SETTLED && next == TreasuryProcessingStatus.ACCEPTED)
       return Decision.of(Effect.SUPERSEDED);
-    // Files can arrive in any order, so a rejection after an acceptance may be the older news.
+    // Answers can arrive in any order, so a rejection after an acceptance may be the older news.
     // Applying it would allow a second payment.
     if (answered || !current.canTransitionTo(next, TreasuryExecutionMode.HOST_TO_HOST))
       return Decision.review("ANSWER_CONTRADICTS_STATUS");

@@ -15,6 +15,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.EnumSet;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
@@ -44,6 +45,7 @@ import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
@@ -157,6 +159,7 @@ public class JdbcTreasuryBatchStore implements TreasuryBatchStore {
                 + blocker
                 + ".");
     }
+    if (service.channel() == TreasuryChannel.STP) requirePayees(transactions);
     BigDecimal total =
         transactions.stream()
             .map(TreasuryTransaction::amount)
@@ -184,14 +187,15 @@ public class JdbcTreasuryBatchStore implements TreasuryBatchStore {
                 + " currency_code, account_reference, transaction_count, total_amount,"
                 + " content_hash, layout_version, configuration_version, processing_status,"
                 + " authorization_status, created_by, created_at, updated_at, version)"
-                + " VALUES (?, ?, ?, ?, ?, ?, 'BANORTE', ?, ?, ?, ?, ?, ?, ?, ?, 'DRAFT',"
-                + " 'UNSUBMITTED', ?, ?, ?, 0)",
+                + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'DRAFT', 'UNSUBMITTED',"
+                + " ?, ?, ?, 0)",
             reference,
             service.code(),
             request.idempotencyKey(),
             requestHash,
             access.officeId(),
             today,
+            service.channel().name(),
             service.classification().name(),
             account.currencyCode(),
             account.reference(),
@@ -261,7 +265,11 @@ public class JdbcTreasuryBatchStore implements TreasuryBatchStore {
       TreasuryInput.reason(reason);
     var batch = get(id, true);
     TreasuryJdbc.requireVersion(batch.version(), expectedVersion);
+    // Orders are sent one by one, so once they start leaving the batch only follows its lines.
     if (!REPORTABLE.contains(next)
+        || (batch.channel() == TreasuryChannel.STP
+            && next != TreasuryProcessingStatus.READY_FOR_TRANSMISSION
+            && next != TreasuryProcessingStatus.TRANSMITTING)
         || !batch.processingStatus().canTransitionTo(next, TreasuryExecutionMode.HOST_TO_HOST))
       throw notAllowed(batch, next);
     if (next == TreasuryProcessingStatus.READY_FOR_TRANSMISSION
@@ -311,10 +319,7 @@ public class JdbcTreasuryBatchStore implements TreasuryBatchStore {
     if (next == TreasuryProcessingStatus.REJECTED || result.reason() != null)
       TreasuryInput.reason(result.reason());
     var batch = get(batchId, true);
-    var item =
-        items(batchId, "i.transaction_id = " + transactionId).stream()
-            .findFirst()
-            .orElseThrow(() -> new TreasuryErrors.NotFound("batch item", transactionId));
+    var item = item(batchId, transactionId);
     if (item.processingStatus() == next
         && (result.externalReference() == null
             || result.externalReference().equals(item.externalReference()))) return item;
@@ -325,10 +330,45 @@ public class JdbcTreasuryBatchStore implements TreasuryBatchStore {
                 TreasuryProcessingStatus.REJECTED)
             .contains(next)
         || !item.processingStatus().canTransitionTo(next, TreasuryExecutionMode.HOST_TO_HOST))
-      throw refused(
-          "transition.not.allowed",
-          "A batch line cannot go from " + item.processingStatus() + " to " + next + ".");
+      throw lineNotAllowed(item, next);
+    return moveLine(batch, item, result, actor);
+  }
+
+  /**
+   * Records how far one STP order came: sent, certainly not sent, or neither. Its answers are
+   * recorded like those of any other line.
+   */
+  @Transactional(propagation = Propagation.MANDATORY)
+  public TreasuryBatchItem recordOrder(long batchId, long transactionId, ItemResult result) {
+    long actor = access.authorize(TreasuryAccess.PROCESS_BATCH);
+    var next = result.status();
+    TreasuryInput.optionalExternalReference(result.externalReference());
+    if (result.reason() != null) TreasuryInput.reason(result.reason());
+    var batch = get(batchId, true);
+    var item = item(batchId, transactionId);
+    if (batch.channel() != TreasuryChannel.STP
+        || !EnumSet.of(
+                TreasuryProcessingStatus.TRANSMITTED,
+                TreasuryProcessingStatus.UNCERTAIN,
+                TreasuryProcessingStatus.FAILED)
+            .contains(next)
+        || !item.processingStatus().canTransitionTo(next, TreasuryExecutionMode.PAYMENT_ORDER))
+      throw lineNotAllowed(item, next);
+    return moveLine(batch, item, result, actor);
+  }
+
+  private TreasuryBatchItem moveLine(
+      TreasuryBatch batch, TreasuryBatchItem item, ItemResult result, long actor) {
+    var next = result.status();
+    long batchId = batch.id();
+    long transactionId = item.transactionId();
     var now = TreasuryAccess.now();
+    boolean answered =
+        !EnumSet.of(
+                TreasuryProcessingStatus.TRANSMITTED,
+                TreasuryProcessingStatus.UNCERTAIN,
+                TreasuryProcessingStatus.FAILED)
+            .contains(next);
     var transactions = transactions(batchId, "i.transaction_id = " + transactionId);
     jdbc.update(
         "UPDATE m_treasury_transaction SET processing_status = ?, external_reference = COALESCE(?,"
@@ -349,20 +389,37 @@ public class JdbcTreasuryBatchStore implements TreasuryBatchStore {
             next.isReleased() ? null : transactionId,
             result.externalReference(),
             result.resultCode(),
-            now,
+            answered ? now : null,
             now,
             item.id(),
             item.processingStatus().name()));
+    Map<String, Object> details = new HashMap<>();
+    details.put("batch", batch.internalReference());
+    if (result.resultCode() != null) details.put("resultCode", result.resultCode());
     audit.record(
-        JdbcTreasuryTransactionStore.entry(transactions.getFirst(), Type.ITEM_RESULT_RECORDED)
+        JdbcTreasuryTransactionStore.entry(
+                transactions.getFirst(), answered ? Type.ITEM_RESULT_RECORDED : Type.STATUS_CHANGED)
             .dimension(Dimension.PROCESSING)
             .from(item.processingStatus())
             .to(next)
             .reason(result.reason())
-            .details(Map.of("batch", batch.internalReference(), "resultCode", result.resultCode()))
+            .details(details)
             .build());
     followLines(batch);
     return items(batchId, "i.id = " + item.id()).getFirst();
+  }
+
+  private TreasuryBatchItem item(long batchId, long transactionId) {
+    return items(batchId, "i.transaction_id = " + transactionId).stream()
+        .findFirst()
+        .orElseThrow(() -> new TreasuryErrors.NotFound("batch item", transactionId));
+  }
+
+  private static RuntimeException lineNotAllowed(
+      TreasuryBatchItem item, TreasuryProcessingStatus next) {
+    return refused(
+        "transition.not.allowed",
+        "A batch line cannot go from " + item.processingStatus() + " to " + next + ".");
   }
 
   @Override
@@ -654,12 +711,16 @@ public class JdbcTreasuryBatchStore implements TreasuryBatchStore {
   }
 
   private void requireTransmissible(TreasuryBatch batch, TreasuryProcessingStatus next) {
-    if (!configurations.requireEnabled().configuration().transmissionEnabled())
+    var configuration = configurations.requireEnabled().configuration();
+    boolean file = batch.channel() == TreasuryChannel.BANORTE;
+    if (file && !configuration.transmissionEnabled())
       throw refused("transmission.disabled", "Host-to-host transmission is not enabled.");
+    if (!file && !configuration.stpEnabled()) throw refused("stp.disabled", "STP is not enabled.");
     if (batch.authorizationStatus() != TreasuryAuthorizationStatus.AUTHORIZED)
       throw refused("not.authorized", "The batch does not have all its signatures.");
     requireCurrent(batch);
-    if (next == TreasuryProcessingStatus.TRANSMITTING
+    if (file
+        && next == TreasuryProcessingStatus.TRANSMITTING
         && jdbc.queryForObject(
                 "SELECT COUNT(*) FROM m_treasury_file WHERE instruction_batch_id = ? AND"
                     + " processing_status = 'SECURED'",
@@ -668,26 +729,56 @@ public class JdbcTreasuryBatchStore implements TreasuryBatchStore {
             != 1) throw refused("file.not.secured", "The batch has no encrypted and signed file.");
   }
 
-  /** Derives the batch status once the bank has answered every line. */
+  /** Derives the batch status once every line has its final answer. */
   private void followLines(TreasuryBatch batch) {
     long lines = count(batch.id(), "1 = 1");
     long rejected = count(batch.id(), "processing_status = 'REJECTED'");
     long accepted = count(batch.id(), "processing_status = 'ACCEPTED'");
     long settled = count(batch.id(), "processing_status = 'SETTLED'");
-    if (rejected + accepted + settled < lines) return;
+    // Only orders fail one by one; a file fails with all its lines.
+    long failed = count(batch.id(), "processing_status = 'FAILED'");
+    if (rejected + accepted + settled + failed < lines) {
+      if (batch.channel() == TreasuryChannel.STP) followOrders(batch);
+      return;
+    }
     var target =
         accepted > 0
             ? TreasuryProcessingStatus.ACCEPTED
-            : settled > 0 ? TreasuryProcessingStatus.SETTLED : TreasuryProcessingStatus.REJECTED;
+            : settled > 0
+                ? TreasuryProcessingStatus.SETTLED
+                : rejected > 0
+                    ? TreasuryProcessingStatus.REJECTED
+                    : TreasuryProcessingStatus.FAILED;
     var current = batch;
+    if (target != TreasuryProcessingStatus.FAILED) current = sent(current);
     if (target == TreasuryProcessingStatus.SETTLED
         && current.processingStatus() != TreasuryProcessingStatus.ACCEPTED)
       current = follow(current, TreasuryProcessingStatus.ACCEPTED);
     if (current.processingStatus() != target) follow(current, target);
   }
 
+  /** Before that, a batch of orders is as far as the line that is furthest behind. */
+  private void followOrders(TreasuryBatch batch) {
+    if (count(batch.id(), "processing_status = 'TRANSMITTING'") > 0) return;
+    var target =
+        count(batch.id(), "processing_status = 'UNCERTAIN'") > 0
+            ? TreasuryProcessingStatus.UNCERTAIN
+            : count(batch.id(), "processing_status = 'TRANSMITTED'") > 0
+                ? TreasuryProcessingStatus.TRANSMITTED
+                : TreasuryProcessingStatus.ACKNOWLEDGED;
+    var current = target == TreasuryProcessingStatus.UNCERTAIN ? batch : sent(batch);
+    if (current.processingStatus() != target) follow(current, target);
+  }
+
+  /** A batch whose orders were answered while others were still leaving has been sent by now. */
+  private TreasuryBatch sent(TreasuryBatch batch) {
+    return batch.processingStatus() == TreasuryProcessingStatus.TRANSMITTING
+        ? follow(batch, TreasuryProcessingStatus.TRANSMITTED)
+        : batch;
+  }
+
   private TreasuryBatch follow(TreasuryBatch batch, TreasuryProcessingStatus next) {
-    return move(batch, next, batch.authorizationStatus(), null, "Every line has an answer.", null);
+    return move(batch, next, batch.authorizationStatus(), null, "It follows its lines.", null);
   }
 
   /** Locks in id order, so that overlapping requests cannot deadlock, and keeps that order. */
@@ -738,7 +829,53 @@ public class JdbcTreasuryBatchStore implements TreasuryBatchStore {
         batchId);
   }
 
-  private static String contentHash(
+  /** Every order needs its payee, and the customer's account exactly when the customer pays. */
+  private void requirePayees(List<TreasuryTransaction> transactions) {
+    Map<Long, Boolean> funded = new HashMap<>();
+    jdbc.query(
+        "SELECT transaction_id, savings_account_id FROM m_treasury_stp_payment WHERE transaction_id"
+            + " IN ("
+            + placeholders(transactions.size())
+            + ")",
+        rs -> {
+          funded.put(
+              rs.getLong("transaction_id"),
+              TreasuryJdbc.nullableLong(rs, "savings_account_id") != null);
+        },
+        transactions.stream().map(TreasuryTransaction::id).toArray());
+    for (var t : transactions)
+      if (!Objects.equals(
+          funded.get(t.id()), StpOutboundTransactionService.isPaidByCustomer(t.type())))
+        throw refused(
+            "transaction.not.eligible",
+            "Transaction "
+                + t.internalReference()
+                + " is not eligible: "
+                + (funded.containsKey(t.id()) ? "PAYING_ACCOUNT_MISMATCH" : "PAYEE_MISSING")
+                + ".");
+  }
+
+  /** Fingerprints of the payees of STP orders, by movement. */
+  private Map<Long, String> payees(List<TreasuryTransaction> transactions) {
+    var orders =
+        transactions.stream()
+            .filter(t -> t.executionMode() == TreasuryExecutionMode.PAYMENT_ORDER)
+            .map(TreasuryTransaction::id)
+            .toList();
+    Map<Long, String> payees = new HashMap<>();
+    if (!orders.isEmpty())
+      jdbc.query(
+          "SELECT transaction_id, fingerprint FROM m_treasury_stp_payment WHERE transaction_id IN ("
+              + placeholders(orders.size())
+              + ")",
+          rs -> {
+            payees.put(rs.getLong("transaction_id"), rs.getString("fingerprint"));
+          },
+          orders.toArray());
+    return payees;
+  }
+
+  private String contentHash(
       String serviceCode,
       String accountReference,
       String layoutVersion,
@@ -747,6 +884,7 @@ public class JdbcTreasuryBatchStore implements TreasuryBatchStore {
     List<Object> content =
         new ArrayList<>(
             List.of(serviceCode, accountReference, layoutVersion, configurationVersion));
+    var payees = payees(transactions);
     for (var t : transactions) {
       content.add(t.internalReference());
       content.add(t.type());
@@ -757,6 +895,8 @@ public class JdbcTreasuryBatchStore implements TreasuryBatchStore {
       content.add(t.accessoryId());
       content.add(t.sourceAccountReference());
       content.add(t.destinationAccountReference());
+      // Files already signed must keep their hash, so only orders carry their payee.
+      if (t.executionMode() == TreasuryExecutionMode.PAYMENT_ORDER) content.add(payees.get(t.id()));
     }
     return TreasuryInput.fingerprint(content.toArray());
   }

@@ -25,6 +25,7 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -57,6 +58,8 @@ import org.apache.fineract.treasury.service.TreasuryProcessingData.Job;
 import org.apache.fineract.treasury.service.TreasuryProcessingData.Run;
 import org.apache.fineract.treasury.service.TreasuryProcessingData.Stage;
 import org.apache.fineract.treasury.service.TreasuryProcessingMonitor.Filter;
+import org.apache.fineract.treasury.stp.StpProperties;
+import org.apache.fineract.treasury.stp.StpProvider;
 import org.apache.fineract.useradministration.domain.AppUser;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -155,6 +158,9 @@ abstract class TreasuryProcessingSupport extends TreasuryDatabaseSupport {
   TreasuryProcessingMonitor monitor;
   TreasuryRecovery recovery;
   TreasuryRuns runs;
+  StpIntegrationService stpIntegration;
+  StpEvents stpEvents;
+  TreasurySteps steps;
   private H2hProperties.Crypto crypto;
   private String ledger;
 
@@ -179,6 +185,11 @@ abstract class TreasuryProcessingSupport extends TreasuryDatabaseSupport {
             List.of(H2hTestSupport.institutionKey(keys, INSTITUTION, PASSPHRASE)));
     install("one", Environment.TEST, new TreasuryProcessingProperties(null, null, 3, null, null));
     enable(Map.of());
+    remember();
+  }
+
+  /** What no job may change from here on. */
+  void remember() {
     ledger = ledger();
   }
 
@@ -240,18 +251,64 @@ abstract class TreasuryProcessingSupport extends TreasuryDatabaseSupport {
         new TreasuryProcessingProperties(null, null, null, null, null));
   }
 
+  /** Adds the settings and the contract of STP, which this server does not have. */
+  void installStp(StaticListableBeanFactory beans) {}
+
+  /** The money of customers, which only STP payments need. */
+  StpFunds funds() {
+    return null;
+  }
+
   private void wire(StaticListableBeanFactory beans, TreasuryProcessingProperties settings) {
+    installStp(beans);
     var connection =
         new TreasuryExchange(
             beans.getBeanProvider(H2hProperties.class),
             beans.getBeanProvider(OutboundFileService.class),
             beans.getBeanProvider(InboundFileService.class));
-    var steps = new TreasurySteps(transaction.getTransactionManager(), clock);
+    steps = new TreasurySteps(transaction.getTransactionManager(), clock);
     runs = new TreasuryRuns(access, steps, settings, jdbc);
     var issues = new TreasuryIssues(steps, settings, jdbc);
     var responses =
         transactional(new TreasuryResponses(steps, settings, runs, issues, batches, jdbc));
     var preparation = new TreasuryDailyPreparation(steps, runs, batches, jdbc);
+    var dispatch = new TreasuryDispatch(steps, settings, runs, issues, jdbc);
+    stpIntegration =
+        new StpIntegrationService(
+            beans.getBeanProvider(StpProperties.class), beans.getBeanProvider(StpProvider.class));
+    stpEvents = new StpEvents(steps, jdbc);
+    var stpOrders = new StpOrders(steps, jdbc);
+    var orders =
+        new StpDispatch(
+            access,
+            steps,
+            settings,
+            runs,
+            dispatch,
+            batches,
+            new TreasuryLimits(new LimitTreasuryAuthorizationPolicy(), jdbc),
+            new TreasuryReferences(jdbc),
+            stpOrders,
+            stpEvents,
+            funds(),
+            audit,
+            jdbc);
+    var statuses =
+        transactional(
+            new StpTransactionStatusService(
+                steps,
+                settings,
+                runs,
+                issues,
+                stpEvents,
+                stpOrders,
+                new StpInboundTransactionService(
+                    access,
+                    configurations,
+                    stpEvents,
+                    new StpReferenceResolver(jdbc),
+                    transactions),
+                batches));
     processing =
         new TreasuryProcessingService(
             access,
@@ -260,21 +317,26 @@ abstract class TreasuryProcessingSupport extends TreasuryDatabaseSupport {
             runs,
             connection,
             preparation,
-            new TreasuryDispatch(steps, settings, runs, issues, jdbc),
+            dispatch,
             responses,
+            stpIntegration,
+            orders,
+            statuses,
             issues,
             new TreasuryDayClose(steps, runs, preparation, jdbc));
     monitor =
         transactional(
-            new TreasuryProcessingMonitor(access, configurations, connection, steps, jdbc));
+            new TreasuryProcessingMonitor(
+                access, configurations, connection, stpIntegration, steps, jdbc));
     recovery =
         transactional(
-            new TreasuryRecovery(access, steps, batches, exchange, responses, audit, jdbc));
+            new TreasuryRecovery(
+                access, steps, batches, exchange, responses, orders, statuses, audit, jdbc));
   }
 
   /** The synthetic configuration, naming the installed profile and an entity layout. */
   long enable(Map<String, ?> changes) {
-    var all = new HashMap<String, Object>();
+    var all = new LinkedHashMap<String, Object>();
     all.put("hostToHost.transportProfileReference", "banorte-h2h:" + PROFILE);
     all.put("services.3.layoutVersion", "TEST-ENT-1");
     all.putAll(changes);
@@ -292,6 +354,7 @@ abstract class TreasuryProcessingSupport extends TreasuryDatabaseSupport {
   private String ledger() {
     return ""
         + jdbc.queryForList("SELECT * FROM acc_gl_journal_entry ORDER BY id")
+        + jdbc.queryForList("SELECT id, account_balance_derived FROM m_savings_account ORDER BY id")
         + jdbc.queryForList("SELECT * FROM m_loan ORDER BY id");
   }
 

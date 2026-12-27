@@ -6,13 +6,15 @@
  */
 package org.apache.fineract.treasury.domain;
 
-/** Who moves the money: this decides which lifecycle applies and whether signatures are needed. */
+/** How the money moves: this decides which lifecycle applies and whether signatures are needed. */
 public enum TreasuryExecutionMode {
   /** An instruction this system will send to Banorte, only inside an authorized batch. */
   HOST_TO_HOST,
+  /** A payment order this system will send to STP one by one, only inside an authorized batch. */
+  PAYMENT_ORDER,
   /**
-   * A movement executed elsewhere (customer deposits, STP from the app, bank fees, native postings)
-   * and recorded here for control and reconciliation. It can never be transmitted.
+   * A movement executed elsewhere (customer deposits, incoming STP, bank fees, native postings) and
+   * recorded here for control and reconciliation. It can never be transmitted.
    */
   EXTERNAL
 }

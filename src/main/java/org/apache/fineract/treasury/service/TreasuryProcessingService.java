@@ -43,6 +43,9 @@ public class TreasuryProcessingService {
   private final TreasuryDailyPreparation preparation;
   private final TreasuryDispatch dispatch;
   private final TreasuryResponses responses;
+  private final StpIntegrationService stp;
+  private final StpDispatch orders;
+  private final StpTransactionStatusService statuses;
   private final TreasuryIssues issues;
   private final TreasuryDayClose dayClose;
 
@@ -50,7 +53,7 @@ public class TreasuryProcessingService {
   public enum Skipped {
     /** Not enabled in this tenant, which is the normal state of most of them. */
     NOT_ENABLED,
-    /** Enabled, but this server cannot exchange files as approved. */
+    /** Enabled, but this server can neither exchange files nor reach STP as approved. */
     MISCONFIGURED,
     /** This interval, or this day, already had its run. */
     ALREADY_RAN,
@@ -75,7 +78,7 @@ public class TreasuryProcessingService {
     var today = TreasuryAccess.today();
     String slot = job + "/" + today;
     if (job == Job.AGENT_CYCLE) {
-      String problem = exchange.problem(version.configuration());
+      String problem = problem(version);
       if (TreasuryExchange.DISABLED.equals(problem))
         return new Attempt(null, Skipped.NOT_ENABLED, null);
       if (problem != null) return new Attempt(null, Skipped.MISCONFIGURED, problem);
@@ -122,11 +125,29 @@ public class TreasuryProcessingService {
             () -> new TreasuryErrors.Conflict("Another run is in progress; try again after it."));
   }
 
+  /** Why the agent has nothing to work with, or null when files or STP are available. */
+  private String problem(TreasuryConfigurationVersion version) {
+    String files = exchange.problem(version.configuration());
+    if (files == null) return null;
+    String orders = stp.problem(version.configuration());
+    if (orders == null) return null;
+    return TreasuryExchange.DISABLED.equals(files) && !StpIntegrationService.DISABLED.equals(orders)
+        ? orders
+        : files;
+  }
+
   private void requirePossible(Job job, TreasuryConfigurationVersion version, LocalDate date) {
     if (job == Job.AGENT_CYCLE) {
-      String problem = exchange.problem(version.configuration());
+      String problem = problem(version);
       if (problem != null)
-        throw refused("exchange.not.available", "Files cannot be exchanged: " + problem + ".");
+        throw refused(
+            "exchange.not.available",
+            "Neither files nor STP orders can be exchanged: " + problem + ".");
+    }
+    if (job == Job.STP_STATUS) {
+      String problem = stp.problem(version.configuration());
+      if (problem != null)
+        throw refused("stp.not.available", "STP cannot be asked: " + problem + ".");
     }
     if (job != Job.DAILY_BATCH) return;
     if (!version.configuration().dailyBatch().enabled())
@@ -138,19 +159,15 @@ public class TreasuryProcessingService {
   private Run execute(TreasuryRun run) {
     try {
       boolean today = run.businessDate.equals(TreasuryAccess.today());
-      if (today && preparation.isDue(run.configuration(), run.businessDate))
+      boolean files = run.job != Job.STP_STATUS;
+      if (files && today && preparation.isDue(run.configuration(), run.businessDate))
         stage(run, Stage.PREPARATION, () -> preparation.prepare(run));
       if (run.job != Job.DAILY_BATCH) {
-        String problem = exchange.problem(run.configuration());
-        if (problem == null) {
-          var connection = exchange.connect(run.configuration());
-          if (today) stage(run, Stage.OUTBOUND, () -> dispatch.send(run, connection));
-          stage(run, Stage.INBOUND, () -> dispatch.collect(run, connection));
-        } else {
-          runs.report(run, Stage.OUTBOUND, Result.NOT_RUN, Subject.NONE, 0, problem);
-          runs.report(run, Stage.INBOUND, Result.NOT_RUN, Subject.NONE, 0, problem);
-        }
-        stage(run, Stage.RESPONSES, () -> responses.apply(run));
+        if (files) exchangeFiles(run, today);
+        exchangeOrders(run, today && files);
+        if (files) stage(run, Stage.RESPONSES, () -> responses.apply(run));
+        stage(run, Stage.RESPONSES, () -> statuses.process(run));
+        stage(run, Stage.RESPONSES, () -> orders.releaseFunds(run));
         stage(run, Stage.RESPONSES, () -> issues.refresh(run));
       }
       if (run.job == Job.END_OF_DAY) stage(run, Stage.DAY_SUMMARY, () -> dayClose.summarize(run));
@@ -158,6 +175,32 @@ public class TreasuryProcessingService {
     } catch (TreasuryRuns.Displaced e) {
       log.warn("Treasury run {} stopped: another one took over.", run.id);
       return runs.get(run.id);
+    }
+  }
+
+  private void exchangeFiles(TreasuryRun run, boolean send) {
+    String problem = exchange.problem(run.configuration());
+    if (problem == null) {
+      var connection = exchange.connect(run.configuration());
+      if (send) stage(run, Stage.OUTBOUND, () -> dispatch.send(run, connection));
+      stage(run, Stage.INBOUND, () -> dispatch.collect(run, connection));
+    } else {
+      runs.report(run, Stage.OUTBOUND, Result.NOT_RUN, Subject.NONE, 0, problem);
+      runs.report(run, Stage.INBOUND, Result.NOT_RUN, Subject.NONE, 0, problem);
+    }
+  }
+
+  /** What was left behind is settled even without STP. A tenant that does not use it is quiet. */
+  private void exchangeOrders(TreasuryRun run, boolean send) {
+    stage(run, Stage.OUTBOUND, () -> orders.recover(run));
+    String problem = stp.problem(run.configuration());
+    if (problem == null) {
+      var connection = stp.connect(run.configuration());
+      if (send) stage(run, Stage.OUTBOUND, () -> orders.send(run, connection));
+      stage(run, Stage.INBOUND, () -> orders.ask(run, connection));
+    } else if (!StpIntegrationService.DISABLED.equals(problem)) {
+      if (send) runs.report(run, Stage.OUTBOUND, Result.NOT_RUN, Subject.NONE, 0, problem);
+      runs.report(run, Stage.INBOUND, Result.NOT_RUN, Subject.NONE, 0, problem);
     }
   }
 

@@ -53,17 +53,13 @@ public class TreasuryProcessingQuery {
   Filter toFilter() {
     return new Filter(
         TreasuryApi.date("businessDate", businessDate),
-        blankToNull(serviceCode),
+        TreasuryApi.text(serviceCode),
         TreasuryApi.option("channel", TreasuryChannel.class, channel),
-        blankToNull(currencyCode),
+        TreasuryApi.text(currencyCode),
         TreasuryApi.option("classification", TreasuryClassification.class, classification),
         offset,
         limit,
-        blankToNull(orderBy),
-        blankToNull(sortOrder));
-  }
-
-  private static String blankToNull(String value) {
-    return value == null || value.isBlank() ? null : value;
+        TreasuryApi.text(orderBy),
+        TreasuryApi.text(sortOrder));
   }
 }

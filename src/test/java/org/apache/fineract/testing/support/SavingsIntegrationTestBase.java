@@ -28,6 +28,9 @@ public abstract class SavingsIntegrationTestBase {
   private static final Logger LOG = LoggerFactory.getLogger(SavingsIntegrationTestBase.class);
   private static final Path PLUGIN_JAR = Path.of("target/savings-plugin-1.16.0-SNAPSHOT.jar");
 
+  /** The synthetic STP of the treasury tests, which runs next to Fineract. */
+  private static final int SYNTHETIC_STP_PORT = 9099;
+
   private static final Network network = Network.newNetwork();
 
   // 1. Boot Postgres with the default tenant DB
@@ -80,7 +83,7 @@ public abstract class SavingsIntegrationTestBase {
     fineract =
         new GenericContainer<>(dockerImageName)
             .withNetwork(network)
-            .withExposedPorts(8443)
+            .withExposedPorts(8443, SYNTHETIC_STP_PORT)
 
             // Hikari Master Configuration (fineract_tenants)
             .withEnv("FINERACT_HIKARI_JDBC_URL", "jdbc:postgresql://db:5432/fineract_tenants")
@@ -107,6 +110,28 @@ public abstract class SavingsIntegrationTestBase {
             .withEnv("SPRING_MAIN_ALLOW_BEAN_DEFINITION_OVERRIDING", "true")
             .withEnv("FINERACT_MODULES_SAVINGS_RUNREPORTS_ALLOWLIST", "Client Details")
 
+            // Only the tenant web1704stp may use STP, and what it reaches is synthetic. Names with
+            // dashes cannot be set through plain environment variables.
+            .withEnv(
+                "SPRING_APPLICATION_JSON",
+                """
+                {
+                  "test.synthetic-stp.secret-file": "/tmp/synthetic-stp-secret",
+                  "fineract.module.treasury-stp": {
+                    "enabled": true,
+                    "profiles": {
+                      "stp-http": {
+                        "tenant": "web1704stp", "environment": "TEST",
+                        "endpoint": "http://127.0.0.1:%d", "institution": "SYNTHETIC-HTTP",
+                        "secret-files": {"signing": "/tmp/synthetic-stp-secret"},
+                        "connect-timeout": "2s", "request-timeout": "2s", "status-after": "0s"
+                      }
+                    }
+                  }
+                }
+                """
+                    .formatted(SYNTHETIC_STP_PORT))
+
             // Timezone (Optional but highly recommended to prevent sync errors)
             .withEnv("TZ", "UTC")
             .withEnv("JAVA_TOOL_OPTIONS", "-Xmx2G")
@@ -125,6 +150,10 @@ public abstract class SavingsIntegrationTestBase {
                         "target/test-classes/org/apache/fineract/legalfigure/LegalFigureTestTenant.class"),
                     0644),
                 "/app/test-fixtures/org/apache/fineract/legalfigure/LegalFigureTestTenant.class")
+            .withCopyFileToContainer(
+                MountableFile.forHostPath(
+                    Path.of("target/test-classes/org/apache/fineract/treasury/stp/synthetic")),
+                "/app/test-fixtures/org/apache/fineract/treasury/stp/synthetic")
             // Prepend the plugin JAR to the JIB container's classpath.
             .withCreateContainerCmdModifier(
                 cmd -> {
@@ -147,6 +176,7 @@ public abstract class SavingsIntegrationTestBase {
             // apache/fineract images). HTTPS + allowInsecure waits until the app serves actuator.
             .waitingFor(
                 Wait.forHttps("/fineract-provider/actuator/health")
+                    .forPort(8443)
                     .allowInsecure()
                     .forStatusCode(200)
                     .withStartupTimeout(Duration.ofMinutes(7)));
@@ -156,6 +186,10 @@ public abstract class SavingsIntegrationTestBase {
 
   protected static int getFineractPort() {
     return fineract.getMappedPort(8443);
+  }
+
+  protected static int getSyntheticStpPort() {
+    return fineract.getMappedPort(SYNTHETIC_STP_PORT);
   }
 
   /**

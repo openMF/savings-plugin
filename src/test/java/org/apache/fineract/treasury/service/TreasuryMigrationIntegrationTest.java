@@ -38,6 +38,9 @@ class TreasuryMigrationIntegrationTest extends TreasuryDatabaseSupport {
           "m_treasury_processing_issue",
           "m_treasury_reference",
           "m_treasury_response_application",
+          "m_treasury_stp_event",
+          "m_treasury_stp_order",
+          "m_treasury_stp_payment",
           "m_treasury_transaction");
 
   private static List<String> treasuryTables(JdbcTemplate sql) {
@@ -54,6 +57,7 @@ class TreasuryMigrationIntegrationTest extends TreasuryDatabaseSupport {
             "m_appuser",
             "m_office",
             "m_client",
+            "m_savings_account",
             "m_loan",
             "m_currency",
             "m_organisation_currency",
@@ -88,7 +92,7 @@ class TreasuryMigrationIntegrationTest extends TreasuryDatabaseSupport {
     assertEquals(TABLES, treasuryTables(sql));
     assertEquals(before, nativeRecords(sql));
     assertEquals(
-        12,
+        13,
         sql.queryForObject(
             "SELECT count(*) FROM m_permission WHERE code LIKE '%TREASURY%'", Integer.class));
     assertEquals(
@@ -112,7 +116,9 @@ class TreasuryMigrationIntegrationTest extends TreasuryDatabaseSupport {
     migrate(source);
     sql.update(
         "INSERT INTO m_role_permission SELECT 1, id FROM m_permission WHERE code IN"
-            + " ('READ_TREASURY', 'RECOVER_TREASURY_PROCESSING')");
+            + " ('READ_TREASURY', 'RECOVER_TREASURY_PROCESSING', 'RECEIVE_TREASURY_STP')");
+    withLiquibase(
+        source, STP, liquibase -> liquibase.rollback(25, new Contexts(), new LabelExpression()));
     withLiquibase(
         source,
         PROCESSING,
@@ -242,7 +248,11 @@ class TreasuryMigrationIntegrationTest extends TreasuryDatabaseSupport {
         "UPDATE m_treasury_response_application SET result = 'APPLIED'",
         "DELETE FROM m_treasury_response_application",
         "UPDATE m_treasury_day_summary SET status = 'COMPLETED'",
-        "DELETE FROM m_treasury_day_summary"
+        "DELETE FROM m_treasury_day_summary",
+        "UPDATE m_treasury_stp_payment SET beneficiary_account = '999180000000000219'",
+        "DELETE FROM m_treasury_stp_payment",
+        "DELETE FROM m_treasury_stp_event",
+        "TRUNCATE m_treasury_stp_event"
       })
   void evidenceCannotBeRewritten(String statement) {
     configure(Map.of());

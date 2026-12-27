@@ -30,7 +30,7 @@ public class JdbcCreditAccessoryReferences implements CreditAccessoryReferenceGe
           + TreasuryAccess.VISIBLE
           + " AND ";
 
-  private static final RowMapper<CreditAccessoryReference> MAPPER =
+  static final RowMapper<CreditAccessoryReference> MAPPER =
       (rs, row) ->
           new CreditAccessoryReference(
               rs.getLong("id"),
