@@ -91,7 +91,7 @@ public class InvestmentFinancialReconciliationService {
     return access.history(id, SUBJECT, READ, after, limit);
   }
 
-  private Report report(InvestmentServicingAccess.Context context, String permission) {
+  Report report(InvestmentServicingAccess.Context context, String permission) {
     var a = context.application();
     var account = context.nativeAccount();
     var cycle = context.cycle();

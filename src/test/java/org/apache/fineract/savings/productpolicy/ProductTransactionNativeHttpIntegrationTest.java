@@ -411,7 +411,11 @@ class ProductTransactionNativeHttpIntegrationTest extends ProductTransactionNati
     deniedTransaction(debit, "withdrawal", "withdrawals.disabled");
     deniedTransaction(debit, "force-withdrawal", "withdrawals.disabled");
     deniedTransaction(credit, "deposit", "deposits.disabled");
-    deniedTransaction(eligible, "deposit", "maximum.balance.enforcement.unsupported");
+    // The balance is 100 and the approved maximum 55,000,000.
+    String withinMaximum = financial();
+    var excess = transaction(eligible, "deposit", "54999900.01", 400);
+    assertTrue(excess.asString().contains("maximum.balance.exceeded"), excess.asString());
+    assertEquals(withinMaximum, financial());
     for (var pair : List.of(List.of(debit, legacy), List.of(legacy, credit))) {
       String before = financial();
       var rejection = call("POST", "/v1/accounttransfers", transfer(pair.get(0), pair.get(1)), 400);
@@ -424,12 +428,19 @@ class ProductTransactionNativeHttpIntegrationTest extends ProductTransactionNati
     }
     String before = financial();
     try (var workers = Executors.newFixedThreadPool(2)) {
-      var a = workers.submit(() -> transaction(eligible, "deposit", "700.00", -1).statusCode());
-      var b = workers.submit(() -> transaction(eligible, "deposit", "700.00", -1).statusCode());
-      for (int status : List.of(a.get(30, TimeUnit.SECONDS), b.get(30, TimeUnit.SECONDS)))
-        assertTrue(List.of(400, 409).contains(status));
+      // Either deposit fits under the maximum, both together do not.
+      var a =
+          workers.submit(() -> transaction(eligible, "deposit", "30000000.00", -1).statusCode());
+      var b =
+          workers.submit(() -> transaction(eligible, "deposit", "30000000.00", -1).statusCode());
+      var statuses =
+          java.util.stream.Stream.of(a.get(30, TimeUnit.SECONDS), b.get(30, TimeUnit.SECONDS))
+              .sorted()
+              .toList();
+      assertEquals(200, statuses.getFirst());
+      assertTrue(List.of(400, 409).contains(statuses.getLast()), statuses.toString());
     }
-    assertEquals(before, financial());
+    assertNotEquals(before, financial());
     long allowedId =
         transaction(eligible, "withdrawal", "1.01", 200).jsonPath().getLong("resourceId");
     assertEquals(
@@ -443,7 +454,9 @@ class ProductTransactionNativeHttpIntegrationTest extends ProductTransactionNati
         querySingleValueInDefaultTenant(
             "SELECT account_balance_derived FROM m_savings_account WHERE id=" + eligible);
     assertEquals(
-        0, new java.math.BigDecimal("98.99").compareTo(new java.math.BigDecimal(allowedBalance)));
+        0,
+        new java.math.BigDecimal("30000098.99")
+            .compareTo(new java.math.BigDecimal(allowedBalance)));
     evidence.add(
         Map.of(
             "allowedNativeWithdrawalId",
@@ -469,11 +482,9 @@ class ProductTransactionNativeHttpIntegrationTest extends ProductTransactionNati
     policy(inactiveProduct, true, true, false);
     long pending = apply(inactiveProduct, client());
     approve(pending);
-    before = financial();
-    activate(pending, 400);
-    assertEquals(before, financial());
+    activate(pending, 200);
     assertEquals(
-        "200",
+        "300",
         querySingleValueInDefaultTenant(
             "SELECT status_enum FROM m_savings_account WHERE id=" + pending));
     assertFalse(
@@ -509,7 +520,7 @@ class ProductTransactionNativeHttpIntegrationTest extends ProductTransactionNati
             "nativeAdjustmentBypass",
             "CONFIRMED_UNSUPPORTED",
             "configuredActivation",
-            "BLOCKED",
+            "MAIN_WITHIN_MAXIMUM_BALANCE",
             "deniedFinancialStateUnchanged",
             true));
   }

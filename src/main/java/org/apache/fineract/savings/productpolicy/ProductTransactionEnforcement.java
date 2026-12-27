@@ -43,6 +43,9 @@ public class ProductTransactionEnforcement {
               resolved.policy(),
               operation,
               transaction.getAmount(),
+              // The event follows the native posting, so this already includes the credit. The
+              // account version makes concurrent credits fail instead of passing the same maximum.
+              account.getAccountBalance(),
               account.getCurrency().getDigitsAfterDecimal(),
               ProductPolicyWorkflow.today(),
               transaction.getTransactionDate());

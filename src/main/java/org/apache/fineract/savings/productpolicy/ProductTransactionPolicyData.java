@@ -73,14 +73,14 @@ public final class ProductTransactionPolicyData {
         true,
         "PARTIALLY_ENFORCED",
         "PARTIALLY_ENFORCED",
+        true,
         false,
         false,
         false,
-        false,
-        false,
+        true,
         List.of(
             "NATIVE_ADJUSTMENT_AND_REVERSAL_HAVE_NO_VALIDATION_EVENT",
-            "MAXIMUM_BALANCE_BASIS_AND_COMPLETE_CREDIT_COVERAGE_UNAPPROVED",
+            "MAXIMUM_BALANCE_NOT_APPLIED_TO_INTEREST_POSTINGS_AND_ADJUSTMENTS",
             "RESTRICTION_VERSION_TRANSITION_AND_BACKDATING_UNAPPROVED",
             "OPERATIONS_EXCEPTION_CONTRACT_UNAPPROVED",
             "FREEZING_AND_SPECIAL_PURPOSE_LIFECYCLE_UNSUPPORTED"));

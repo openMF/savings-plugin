@@ -42,9 +42,9 @@ public class InvestmentApplicationService {
     return new Template(
         List.of(InvestmentProductData.InvestmentType.values()),
         List.of(InvestmentProductData.InterestPayoutMode.values()),
-        false,
-        false,
-        false);
+        true,
+        true,
+        true);
   }
 
   @PreAuthorize("hasAnyAuthority('ALL_FUNCTIONS','CREATE_INVESTMENT_APPLICATION')")
@@ -66,6 +66,7 @@ public class InvestmentApplicationService {
     var current = applications.get(id, actor, false);
     var before = current.application();
     if (before.revision() != expectedRevision) throw new Conflict("APPLICATION_REVISION_CONFLICT");
+    InvestmentApplicationAccess.requireDraft(before);
     if (request.clientId() != before.request().clientId())
       throw invalid("clientId", "The application customer is immutable.");
     if (request.requestKey() != null)
@@ -134,7 +135,7 @@ public class InvestmentApplicationService {
           product,
           start -> rate(request.productId(), LocalDate.parse(start), now, time.timezone()));
     }
-    Long version = selectedVersion(request, policy, rate, now);
+    var selection = selected(request, policy, rate, now);
     var a =
         new Application(
             id,
@@ -146,14 +147,15 @@ public class InvestmentApplicationService {
             null,
             null,
             policy.revision(),
-            version,
+            selection == null ? null : selection.version(),
+            selection == null ? null : selection.annualRatePercent(),
             FundingStatus.NOT_STARTED,
             created == null ? now.toString() : created,
             now.toString());
     return new InvestmentApplicationAccess.Stored(a, product, fingerprint);
   }
 
-  static Long selectedVersion(
+  static InvestmentRateData.Selection selected(
       Request request,
       InvestmentSimulationAccess.PolicySnapshot policy,
       InvestmentRateData.Configuration rate,
@@ -163,7 +165,7 @@ public class InvestmentApplicationService {
         InvestmentRateResolver.select(
             request.productId(), rate, request.investmentAmount(), request.termDays(), at);
     return selection.status() == InvestmentRateData.SelectionStatus.SELECTED_CONFIGURATION_ONLY
-        ? rate.version()
+        ? selection
         : null;
   }
 

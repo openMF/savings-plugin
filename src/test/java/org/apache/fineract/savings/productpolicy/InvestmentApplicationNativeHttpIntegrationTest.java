@@ -80,8 +80,11 @@ class InvestmentApplicationNativeHttpIntegrationTest extends ProductTransactionN
     cede.addProperty("termDays", 61);
     cede.addProperty("requestKey", "wrong-term");
     api.call("POST", APPLICATIONS, cede.toString(), 400);
-    api.call("POST", path + "/submit", "{}", 404);
-    api.call("POST", path + "/approve", "{}", 404);
+    api.call("POST", path + "/submit", "{}", 400);
+    var refused = api.call("POST", path + "/submit", Map.of("expectedRevision", 1), 409).jsonPath();
+    assertEquals("SUBMISSION_BLOCKED", refused.getString("code"));
+    assertTrue(refused.getList("blockers").contains("PRODUCT_POLICY_NOT_APPROVED"));
+    api.call("POST", path + "/approve", Map.of("expectedRevision", 1), 409);
     api.call("POST", path + "/activate", "{}", 404);
     assertEquals(finances, api.financial());
     long deniedRole =

@@ -124,7 +124,13 @@ class MainAccountIntegrationTest {
             fixture.workflow,
             resolver,
             accounts,
-            new MainAccountAuditService(jdbc));
+            new MainAccountAuditService(jdbc),
+            new ProductPolicyOpeningEnforcement(
+                fixture.workflow,
+                new ProductPolicyCoreSnapshot(jdbc),
+                jdbc,
+                new ProductPolicyValidation(),
+                new MainAccountAuditService(jdbc)));
     var factory = new ProxyFactory(target);
     factory.setProxyTargetClass(true);
     factory.addAdvice(

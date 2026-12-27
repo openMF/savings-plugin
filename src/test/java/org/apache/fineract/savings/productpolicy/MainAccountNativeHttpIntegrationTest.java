@@ -64,7 +64,10 @@ class MainAccountNativeHttpIntegrationTest extends ProductTransactionNativeTestS
                     "dateFormat",
                     "yyyy-MM-dd",
                     "locale",
-                    "en"),
+                    "en",
+                    // The account form sends an empty minimum balance; the product default is zero.
+                    "minRequiredBalance",
+                    ""),
                 -1);
           };
       var first = workers.submit(opening);
@@ -157,9 +160,10 @@ class MainAccountNativeHttpIntegrationTest extends ProductTransactionNativeTestS
         400);
     assertEquals(before, api.financial());
     api.approve(account);
-    before = api.financial();
-    api.activate(account, 400);
-    assertEquals(before, api.financial());
+    api.activate(account, 200);
+    assertTrue(api.call("GET", path, null, 200).jsonPath().getBoolean("relationships[0].active"));
+
+    adoptsAnAccountOpenedBeforeThePolicyOnlyWhenConfirmed(api, reader);
 
     long guaranteedProduct = api.product(0);
     var draft = JsonParser.parseString(ProductPolicyValidationTest.JSON).getAsJsonObject();
@@ -212,6 +216,77 @@ class MainAccountNativeHttpIntegrationTest extends ProductTransactionNativeTestS
         querySingleValueInDefaultTenant(
             "SELECT count(*) FROM m_savings_main_account_audit WHERE savings_account_id="
                 + account));
+  }
+
+  private static void adoptsAnAccountOpenedBeforeThePolicyOnlyWhenConfirmed(
+      ProductTransactionNativeHttpIntegrationTest api, String unprivileged) {
+    long customer = api.client;
+    try {
+      api.client = api.client();
+      long product = api.product(0);
+      long account = api.active(product);
+      String path = ROOT + "/clients/" + api.client + "/main";
+      var unconfigured = api.call("GET", path + "/candidates", null, 200).jsonPath();
+      assertEquals(
+          List.of("PRODUCT_NOT_CONFIGURED"), unconfigured.getList("accounts[0].linkBlockers"));
+      assertFalse(unconfigured.getBoolean("accounts[0].linkable"));
+      api.call("PUT", path, Map.of("savingsAccountId", account, "adoptExistingAccount", true), 400);
+
+      api.policy(product, true, true, false);
+      var candidate = api.call("GET", path + "/candidates", null, 200).jsonPath();
+      assertNull(candidate.get("mainAccountId"));
+      assertTrue(candidate.getBoolean("accounts[0].linkable"));
+      assertTrue(candidate.getBoolean("accounts[0].requiresAdoption"));
+      assertEquals("ACTIVE", candidate.getString("accounts[0].status"));
+      String before = api.financial();
+      // Without the explicit confirmation, or with anything but true, nothing is adopted.
+      api.call("PUT", path, Map.of("savingsAccountId", account), 400);
+      api.call(
+          "PUT", path, Map.of("savingsAccountId", account, "adoptExistingAccount", false), 400);
+      api.call(
+          "PUT", path, Map.of("savingsAccountId", account, "adoptExistingAccount", "true"), 400);
+      api.call(
+          unprivileged,
+          "PUT",
+          path,
+          Map.of("savingsAccountId", account, "adoptExistingAccount", true),
+          403);
+      api.call(unprivileged, "GET", path + "/candidates", null, 403);
+      for (int repeat = 0; repeat < 2; repeat++)
+        assertTrue(
+            api.call(
+                    "PUT",
+                    path,
+                    Map.of("savingsAccountId", account, "adoptExistingAccount", true),
+                    200)
+                .jsonPath()
+                .getBoolean("active"));
+      assertEquals(before, api.financial());
+      assertEquals(
+          List.of("BIND"),
+          api.call("GET", ROOT + "/clients/" + api.client + "/audit", null, 200)
+              .jsonPath()
+              .getList("action"));
+      var linked = api.call("GET", path + "/candidates", null, 200).jsonPath();
+      assertEquals(account, linked.getLong("mainAccountId"));
+      assertTrue(linked.getBoolean("accounts[0].linked"));
+
+      // A second account cannot silently replace the established relationship.
+      long otherProduct = api.product(0);
+      long second = api.active(otherProduct);
+      api.policy(otherProduct, true, true, false);
+      api.call("PUT", path, Map.of("savingsAccountId", second, "adoptExistingAccount", true), 400);
+      assertEquals(
+          List.of("MAIN_ACCOUNT_ALREADY_LINKED"),
+          api.call("GET", path + "/candidates", null, 200)
+              .jsonPath()
+              .getList("accounts.find { !it.linked }.linkBlockers"));
+      assertEquals(
+          account,
+          api.call("GET", path, null, 200).jsonPath().getLong("relationships[0].savingsAccountId"));
+    } finally {
+      api.client = customer;
+    }
   }
 
   private void user(ProductTransactionNativeHttpIntegrationTest api, String username, long role) {

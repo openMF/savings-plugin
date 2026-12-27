@@ -22,6 +22,21 @@ public class ProductTransactionPolicyEvaluator {
       int currencyDigits,
       LocalDate businessDate,
       LocalDate transactionDate) {
+    return evaluate(policy, operation, amount, null, currencyDigits, businessDate, transactionDate);
+  }
+
+  /**
+   * @param resultingBalance the native ledger balance after the posted operation, or null when it
+   *     is unknown. A deposit is never allowed on an unknown balance.
+   */
+  public Decision evaluate(
+      ProductPolicyData.Policy policy,
+      Operation operation,
+      BigDecimal amount,
+      BigDecimal resultingBalance,
+      int currencyDigits,
+      LocalDate businessDate,
+      LocalDate transactionDate) {
     if (policy == null) return unsupported("policy.missing", "policyVersion");
     if (!validMoney(amount, currencyDigits) || amount.signum() <= 0)
       return deny("amount.invalid", "transactionAmount");
@@ -47,14 +62,33 @@ public class ProductTransactionPolicyEvaluator {
       return unsupported("interest.unsupported", "interestMode");
     if (businessDate == null || !businessDate.equals(transactionDate))
       return unsupported("transaction.date.unsupported", "transactionDate");
-    // No approved balance basis, complete credit hook, or cross-path serialization protocol.
+    if (operation != Operation.DEPOSIT) return allow();
     // An under-cap arithmetic preview must never become an executable permission.
-    if (operation == Operation.DEPOSIT)
+    if (resultingBalance == null)
       return unsupported("maximum.balance.enforcement.unsupported", "maximumBalance");
-    return allow();
+    return projectedBalance(
+        resultingBalance.subtract(amount), amount, policy.maximumBalance(), currencyDigits);
   }
 
-  /** Exact projection primitive for a future approved balance basis; NOT an execution guard. */
+  /**
+   * A Main Account may be active while its native balance is within the approved maximum. The other
+   * purposes still wait for their own lifecycle.
+   */
+  static Decision activation(
+      ProductPolicyData.Policy policy, BigDecimal balance, int currencyDigits) {
+    if (policy.purpose() != ProductPolicyData.Purpose.MAIN)
+      return unsupported("activation.unsupported", "purpose");
+    var held = balance == null ? BigDecimal.ZERO : balance;
+    if (!validMoney(held, currencyDigits)
+        || !validMoney(policy.maximumBalance(), currencyDigits)
+        || policy.maximumBalance().signum() < 0)
+      return unsupported("policy.invalid", "policyVersion");
+    return held.compareTo(policy.maximumBalance()) > 0
+        ? deny("maximum.balance.exceeded", "maximumBalance")
+        : allow();
+  }
+
+  /** Compares the balance after a credit with the approved maximum. */
   public Decision projectedBalance(
       BigDecimal balance, BigDecimal amount, BigDecimal maximum, int currencyDigits) {
     if (!validMoney(balance, currencyDigits)
@@ -73,10 +107,5 @@ public class ProductTransactionPolicyEvaluator {
         && digits <= 6
         && value.stripTrailingZeros().scale() <= digits
         && (long) value.precision() - value.scale() <= 13;
-  }
-
-  static void requireActivationSupported() {
-    // All BE-01 policies carry a mandatory maximumBalance, including zero. Zero is not infinity.
-    unsupported("activation.unsupported", "maximumBalance").requireAllowed();
   }
 }

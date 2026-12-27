@@ -5,6 +5,7 @@
  */
 package org.apache.fineract.investment;
 
+import com.google.gson.JsonElement;
 import java.math.BigDecimal;
 import java.util.List;
 
@@ -25,12 +26,23 @@ public final class InvestmentApplicationData {
       String simulationId,
       String requestKey) {}
 
+  /** DRAFT is editable; PENDING_AUTHORIZATION is frozen; ACTIVE has a funded native account. */
   public enum Status {
-    DRAFT
+    DRAFT,
+    PENDING_AUTHORIZATION,
+    ACTIVE
   }
 
   public enum FundingStatus {
-    NOT_STARTED
+    NOT_STARTED,
+    FUNDED
+  }
+
+  /** What an independent authorizer attests to, because no system source can prove it. */
+  public enum Confirmation {
+    CUSTOMER_COMPLIANCE,
+    BENEFICIARY_REVIEW,
+    CONTRACT_SIGNATURE
   }
 
   public record Application(
@@ -44,6 +56,7 @@ public final class InvestmentApplicationData {
       String nativeAccountStatus,
       long policyRevision,
       Long rateVersion,
+      BigDecimal annualRatePercent,
       FundingStatus fundingStatus,
       String createdAtUtc,
       String updatedAtUtc) {}
@@ -72,7 +85,14 @@ public final class InvestmentApplicationData {
     CONTRACT_REQUIRED,
     CONTRACT_STALE,
     CONTRACT_TEMPLATE_UNAVAILABLE,
-    SIGNATURE_VERIFICATION_UNAVAILABLE
+    SIGNATURE_VERIFICATION_UNAVAILABLE,
+    CONTRACT_DOCUMENT_REQUIRED,
+    START_DATE_PASSED,
+    START_DATE_NOT_REACHED,
+    FUNDING_CLEARING_ACCOUNT_MISSING,
+    MAIN_ACCOUNT_ACCOUNTING_INVALID,
+    SUBMISSION_REQUIRED,
+    INDEPENDENT_AUTHORIZER_REQUIRED
   }
 
   public record Readiness(
@@ -84,7 +104,53 @@ public final class InvestmentApplicationData {
       boolean readyForFunding,
       List<Blocker> submissionBlockers,
       List<Blocker> approvalBlockers,
-      List<Blocker> blockers) {}
+      List<Blocker> blockers,
+      List<Confirmation> requiredConfirmations) {}
+
+  /** Stage of an investment: the application until it is opened, then its native account. */
+  public enum Lifecycle {
+    DRAFT,
+    PENDING_AUTHORIZATION,
+    ACTIVE,
+    MATURED,
+    CLOSED
+  }
+
+  /** One investment of a customer portfolio. Native fields are absent until it is opened. */
+  public record Investment(
+      String applicationId,
+      long clientId,
+      long productId,
+      String productName,
+      InvestmentProductData.InvestmentType investmentType,
+      Lifecycle lifecycle,
+      Status applicationStatus,
+      FundingStatus fundingStatus,
+      long revision,
+      String currencyCode,
+      int currencyDigits,
+      BigDecimal principal,
+      BigDecimal annualRatePercent,
+      int termDays,
+      String requestedStartDate,
+      String openingDate,
+      String maturityDate,
+      long mainAccountId,
+      String mainAccountNo,
+      Long nativeAccountId,
+      String nativeAccountNo,
+      String nativeAccountStatus,
+      Long fundingTransferId,
+      String createdAtUtc,
+      String updatedAtUtc,
+      String submittedAtUtc,
+      String authorizedAtUtc) {}
+
+  public record ProductOption(long productId, String productName) {}
+
+  /** {@code products} covers everything in scope, so a client can offer it as a filter. */
+  public record Page(
+      long totalFilteredRecords, List<Investment> pageItems, List<ProductOption> products) {}
 
   public record Audit(
       long id,
@@ -99,7 +165,8 @@ public final class InvestmentApplicationData {
       long applicationRevision,
       long policyRevision,
       Long rateVersion,
-      List<Blocker> blockers) {}
+      List<Blocker> blockers,
+      JsonElement detail) {}
 
   public record Template(
       List<InvestmentProductData.InvestmentType> investmentTypes,
@@ -108,9 +175,19 @@ public final class InvestmentApplicationData {
       boolean approvalSupported,
       boolean activationSupported) {}
 
-  static final class Conflict extends RuntimeException {
+  static class Conflict extends RuntimeException {
     Conflict(String code) {
       super(code);
+    }
+  }
+
+  /** A transition refused by the authoritative checks, with every open prerequisite. */
+  static final class Blocked extends Conflict {
+    final List<Blocker> blockers;
+
+    Blocked(String code, List<Blocker> blockers) {
+      super(code);
+      this.blockers = List.copyOf(blockers);
     }
   }
 }

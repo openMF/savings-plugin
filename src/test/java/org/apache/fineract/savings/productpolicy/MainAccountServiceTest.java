@@ -28,7 +28,14 @@ class MainAccountServiceTest {
   final SavingsAccountRepositoryWrapper accounts = mock(SavingsAccountRepositoryWrapper.class);
   final MainAccountAuditService audit = mock(MainAccountAuditService.class);
   final MainAccountService service =
-      new MainAccountService(security, jdbc, workflow, resolver, accounts, audit);
+      new MainAccountService(
+          security,
+          jdbc,
+          workflow,
+          resolver,
+          accounts,
+          audit,
+          mock(ProductPolicyOpeningEnforcement.class));
 
   AppUser authenticated() {
     var actor = mock(AppUser.class);

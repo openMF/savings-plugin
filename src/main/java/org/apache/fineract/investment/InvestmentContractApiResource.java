@@ -52,6 +52,13 @@ public class InvestmentContractApiResource {
         .build();
   }
 
+  @POST
+  @Path("/{version}/document")
+  public Response linkDocument(
+      @PathParam("id") String id, @PathParam("version") long version, String json) {
+    return respond(() -> service.linkDocument(id, version, json));
+  }
+
   @GET
   @Path("/{version}")
   public Response get(@PathParam("id") String id, @PathParam("version") long version) {

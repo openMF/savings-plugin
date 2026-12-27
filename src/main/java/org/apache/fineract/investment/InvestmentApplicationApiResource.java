@@ -21,10 +21,42 @@ import org.springframework.stereotype.Component;
 @Produces(MediaType.APPLICATION_JSON)
 @Tag(
     name = "Investment Applications",
-    description = "Draft preparation and readiness for fixed-deposit investments")
+    description = "Preparation, authorization and portfolio of fixed-deposit investments")
 @RequiredArgsConstructor
 public class InvestmentApplicationApiResource {
   private final InvestmentApplicationService service;
+  private final InvestmentPortfolioService portfolio;
+  private final InvestmentOpeningService opening;
+
+  @GET
+  public Response list(
+      @QueryParam("clientId") Long clientId,
+      @QueryParam("search") String search,
+      @QueryParam("investmentType") String investmentType,
+      @QueryParam("productId") Long productId,
+      @QueryParam("status") String status,
+      @QueryParam("maturityFrom") String maturityFrom,
+      @QueryParam("maturityTo") String maturityTo,
+      @QueryParam("orderBy") @DefaultValue("createdAtUtc") String orderBy,
+      @QueryParam("sortOrder") @DefaultValue("DESC") String sortOrder,
+      @QueryParam("offset") @DefaultValue("0") int offset,
+      @QueryParam("limit") @DefaultValue("20") int limit) {
+    return respond(
+        () ->
+            portfolio.list(
+                new InvestmentPortfolioService.Query(
+                    clientId,
+                    search,
+                    investmentType,
+                    productId,
+                    status,
+                    maturityFrom,
+                    maturityTo,
+                    orderBy,
+                    sortOrder,
+                    offset,
+                    limit)));
+  }
 
   @GET
   @Path("/template")
@@ -62,6 +94,31 @@ public class InvestmentApplicationApiResource {
     return respond(() -> service.validate(id));
   }
 
+  /** The investment as the portfolio shows it, with its native account and funding references. */
+  @GET
+  @Path("/{id}/investment")
+  public Response investment(@PathParam("id") String id) {
+    return respond(() -> portfolio.get(id));
+  }
+
+  @POST
+  @Path("/{id}/submit")
+  public Response submit(@PathParam("id") String id, String json) {
+    return respond(() -> opening.submit(id, json));
+  }
+
+  @POST
+  @Path("/{id}/approve")
+  public Response approve(@PathParam("id") String id, String json) {
+    return respond(() -> opening.approve(id, json));
+  }
+
+  @POST
+  @Path("/{id}/return")
+  public Response sendBack(@PathParam("id") String id, String json) {
+    return respond(() -> opening.sendBack(id, json));
+  }
+
   @GET
   @Path("/{id}/audit")
   public Response audit(
@@ -76,6 +133,14 @@ public class InvestmentApplicationApiResource {
       return Response.ok(
               InvestmentProductJson.JSON.toJson(action.get()), MediaType.APPLICATION_JSON)
           .header(HttpHeaders.CACHE_CONTROL, "no-store")
+          .build();
+    } catch (InvestmentApplicationData.Blocked e) {
+      return Response.status(409)
+          .type(MediaType.APPLICATION_JSON)
+          .header(HttpHeaders.CACHE_CONTROL, "no-store")
+          .entity(
+              InvestmentProductJson.JSON.toJson(
+                  Map.of("code", e.getMessage(), "blockers", e.blockers)))
           .build();
     } catch (InvestmentApplicationData.Conflict e) {
       return Response.status(409)

@@ -26,6 +26,7 @@ import org.springframework.stereotype.Component;
 @RequiredArgsConstructor
 public class MainAccountApiResource {
   private final MainAccountService service;
+  private final MainAccountCandidateService candidates;
 
   @GET
   @Path("/template")
@@ -41,6 +42,15 @@ public class MainAccountApiResource {
             Map.of(
                 "clientId", client, "relationships", result == null ? List.of() : List.of(result)))
         .build();
+  }
+
+  /**
+   * Every individual savings account of the customer, with the reason it can or cannot be linked.
+   */
+  @GET
+  @Path("/clients/{clientId}/main/candidates")
+  public MainAccountData.Candidates candidates(@PathParam("clientId") long client) {
+    return candidates.list(client);
   }
 
   @PUT

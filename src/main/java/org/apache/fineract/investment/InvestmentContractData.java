@@ -26,7 +26,11 @@ public final class InvestmentContractData {
       Long supersededBy,
       long actorId,
       String recordedAtUtc,
-      String businessDate) {}
+      String businessDate,
+      SignedDocument signedDocument) {}
+
+  /** The signed contract stays in the customer's native documents; this is only its reference. */
+  public record SignedDocument(long documentId, String name, long linkedBy, String linkedAtUtc) {}
 
   public record Readiness(
       String applicationId,
@@ -34,6 +38,7 @@ public final class InvestmentContractData {
       long beneficiaryRevision,
       Status contractStatus,
       Long contractVersion,
+      SignedDocument signedDocument,
       List<InvestmentApplicationData.Blocker> blockers) {}
 
   public record Template(
