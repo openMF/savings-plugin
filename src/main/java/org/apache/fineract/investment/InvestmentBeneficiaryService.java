@@ -81,7 +81,7 @@ public class InvestmentBeneficiaryService {
       isolation = Isolation.READ_COMMITTED)
   public Revision retire(String id, String beneficiary, long expectedRevision) {
     var actor = applications.authorize(MANAGE);
-    applications.get(id, actor, true);
+    InvestmentApplicationAccess.requireDraft(applications.get(id, actor, true).application());
     var snapshot = expected(id, expectedRevision);
     var entries = new ArrayList<>(snapshot.entries());
     if (!entries.removeIf(e -> e.beneficiaryId().equals(beneficiary))) throw notFound();
@@ -138,7 +138,7 @@ public class InvestmentBeneficiaryService {
 
   private Revision change(String id, long expectedRevision, Entry entry, Event event) {
     var actor = applications.authorize(MANAGE);
-    applications.get(id, actor, true);
+    InvestmentApplicationAccess.requireDraft(applications.get(id, actor, true).application());
     var entries = new ArrayList<>(expected(id, expectedRevision).entries());
     if (event == Event.BENEFICIARY_ADDED) {
       if (entries.size() >= MAX_BENEFICIARIES)

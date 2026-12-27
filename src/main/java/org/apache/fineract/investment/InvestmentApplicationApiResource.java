@@ -21,10 +21,41 @@ import org.springframework.stereotype.Component;
 @Produces(MediaType.APPLICATION_JSON)
 @Tag(
     name = "Investment Applications",
-    description = "Draft preparation and readiness for fixed-deposit investments")
+    description = "Preparation and portfolio of fixed-deposit investments")
 @RequiredArgsConstructor
 public class InvestmentApplicationApiResource {
   private final InvestmentApplicationService service;
+  private final InvestmentPortfolioService portfolio;
+
+  @GET
+  public Response list(
+      @QueryParam("clientId") Long clientId,
+      @QueryParam("search") String search,
+      @QueryParam("investmentType") String investmentType,
+      @QueryParam("productId") Long productId,
+      @QueryParam("status") String status,
+      @QueryParam("maturityFrom") String maturityFrom,
+      @QueryParam("maturityTo") String maturityTo,
+      @QueryParam("orderBy") @DefaultValue("createdAtUtc") String orderBy,
+      @QueryParam("sortOrder") @DefaultValue("DESC") String sortOrder,
+      @QueryParam("offset") @DefaultValue("0") int offset,
+      @QueryParam("limit") @DefaultValue("20") int limit) {
+    return respond(
+        () ->
+            portfolio.list(
+                new InvestmentPortfolioService.Query(
+                    clientId,
+                    search,
+                    investmentType,
+                    productId,
+                    status,
+                    maturityFrom,
+                    maturityTo,
+                    orderBy,
+                    sortOrder,
+                    offset,
+                    limit)));
+  }
 
   @GET
   @Path("/template")
@@ -60,6 +91,13 @@ public class InvestmentApplicationApiResource {
   @Path("/{id}/validate")
   public Response validate(@PathParam("id") String id) {
     return respond(() -> service.validate(id));
+  }
+
+  /** The investment as the portfolio shows it, with its native account and funding references. */
+  @GET
+  @Path("/{id}/investment")
+  public Response investment(@PathParam("id") String id) {
+    return respond(() -> portfolio.get(id));
   }
 
   @GET
