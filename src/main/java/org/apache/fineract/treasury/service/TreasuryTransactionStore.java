@@ -33,9 +33,9 @@ public interface TreasuryTransactionStore {
       long id, long expectedVersion, TreasuryTransactionType type, String reason);
 
   /**
-   * Moves an {@code EXTERNAL} movement through its lifecycle. For {@code HOST_TO_HOST} movements,
-   * whose progress belongs to their batch, it only cancels an unbatched draft or returns a
-   * definitively rejected or failed one to draft for correction.
+   * Moves an {@code EXTERNAL} movement through its lifecycle. For the others, whose progress
+   * belongs to their batch, it only cancels an unbatched draft or returns a definitively rejected
+   * or failed one to draft for correction.
    */
   TreasuryTransaction advance(
       long id,

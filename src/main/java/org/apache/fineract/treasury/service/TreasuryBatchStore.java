@@ -24,8 +24,9 @@ public interface TreasuryBatchStore {
 
   /**
    * Records file-level progress and carries it to the lines that share it. Readiness and
-   * transmission need live host-to-host configuration, an intact authorization and today's business
-   * date. {@code ACCEPTED} and {@code SETTLED} are not accepted here: they follow from the lines.
+   * transmission need the batch's channel enabled, an intact authorization and today's business
+   * date. {@code ACCEPTED} and {@code SETTLED} are not accepted here: they follow from the lines,
+   * as does everything after the transmission of STP orders has begun.
    */
   TreasuryBatch advance(
       long id,

@@ -18,6 +18,7 @@ import org.apache.fineract.treasury.banorte.H2hException;
 import org.apache.fineract.treasury.banorte.TreasuryBatches;
 import org.apache.fineract.treasury.domain.TreasuryAuthorizationStatus;
 import org.apache.fineract.treasury.domain.TreasuryBatch;
+import org.apache.fineract.treasury.domain.TreasuryChannel;
 import org.apache.fineract.treasury.domain.TreasuryClassification;
 import org.apache.fineract.treasury.domain.TreasuryFileRecord;
 import org.apache.fineract.treasury.domain.TreasuryFileRecord.ErrorClass;
@@ -49,7 +50,10 @@ class AuthorizedTreasuryBatches implements TreasuryBatches {
   @Transactional(readOnly = true)
   public Optional<Batch> find(String batchReference) {
     access.authorize(TreasuryAccess.PROCESS_BATCH);
-    return batches.byReference(batchReference, false).map(this::view);
+    return batches
+        .byReference(batchReference, false)
+        .filter(AuthorizedTreasuryBatches::isFile)
+        .map(this::view);
   }
 
   @Override
@@ -201,7 +205,13 @@ class AuthorizedTreasuryBatches implements TreasuryBatches {
   private TreasuryBatch locked(String reference) {
     return batches
         .byReference(reference, true)
+        .filter(AuthorizedTreasuryBatches::isFile)
         .orElseThrow(() -> new H2hException(H2hError.BATCH_NOT_FOUND, "The batch does not exist."));
+  }
+
+  /** Orders to STP never leave in a file to the bank. */
+  private static boolean isFile(TreasuryBatch batch) {
+    return batch.channel() == TreasuryChannel.BANORTE;
   }
 
   private String signedHash(long batchId) {

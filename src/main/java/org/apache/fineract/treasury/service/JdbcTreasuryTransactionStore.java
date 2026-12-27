@@ -82,6 +82,20 @@ public class JdbcTreasuryTransactionStore implements TreasuryTransactionStore {
   @Override
   @Transactional
   public TreasuryTransaction record(NewTransaction request) {
+    if (request.executionMode() == TreasuryExecutionMode.PAYMENT_ORDER)
+      throw invalid("executionMode", "STP orders are recorded as STP payments, with their payee.");
+    if (request.idempotencyKey() != null
+        && request.idempotencyKey().startsWith(StpInboundTransactionService.KEY))
+      throw invalid("idempotencyKey", "This prefix is reserved for the deposits STP reports.");
+    return recordChecked(request);
+  }
+
+  /** For orders to STP and the deposits it reports, whose services check what this cannot know. */
+  TreasuryTransaction recordStp(NewTransaction request) {
+    return recordChecked(request);
+  }
+
+  private TreasuryTransaction recordChecked(NewTransaction request) {
     long actor = access.authorize(TreasuryAccess.CREATE_TRANSACTION);
     var configuration = configurations.requireEnabled();
     validate(request);
@@ -121,9 +135,9 @@ public class JdbcTreasuryTransactionStore implements TreasuryTransactionStore {
                 accessoryId != null));
 
     var authorization =
-        request.executionMode() == TreasuryExecutionMode.HOST_TO_HOST
-            ? TreasuryAuthorizationStatus.UNSUBMITTED
-            : TreasuryAuthorizationStatus.NOT_REQUIRED;
+        request.executionMode() == TreasuryExecutionMode.EXTERNAL
+            ? TreasuryAuthorizationStatus.NOT_REQUIRED
+            : TreasuryAuthorizationStatus.UNSUBMITTED;
     String reference = references.next(Scope.TRANSACTION, TreasuryAccess.today());
     var now = TreasuryAccess.now();
     long id =
@@ -225,6 +239,64 @@ public class JdbcTreasuryTransactionStore implements TreasuryTransactionStore {
             .reason(reason)
             .build());
     return get(id, false);
+  }
+
+  /** A visible movement for the jobs, whose user may lack permission to read. */
+  TreasuryTransaction recorded(long id) {
+    return get(id, true);
+  }
+
+  /**
+   * Gives an unclassified deposit the customer that was found for it later. The same rules classify
+   * it as if the customer had been known from the start.
+   */
+  TreasuryTransaction identify(long id, long clientId, String destinationAccountReference) {
+    long actor = access.authorize(TreasuryAccess.CREATE_TRANSACTION);
+    var configuration = configurations.requireEnabled();
+    TreasuryInput.optionalAccount("destinationAccountReference", destinationAccountReference);
+    var current = get(id, true);
+    var result =
+        classifier.classify(
+            configuration.configuration(),
+            new TreasuryTransactionClassifier.Evidence(
+                current.sourceSystem(),
+                current.sourceCategory(),
+                current.direction(),
+                current.channel(),
+                true,
+                false,
+                false));
+    if (current.classification() != TreasuryClassification.UNCLASSIFIED
+        || current.clientId() != null
+        || result.type() == TreasuryTransactionType.UNCLASSIFIED)
+      throw refused("classification.final", "The customer of this movement cannot be stated now.");
+    TreasuryJdbc.requireOne(
+        jdbc.update(
+            "UPDATE m_treasury_transaction SET client_id = ?, office_id = ?, transaction_type = ?,"
+                + " classification = ?, destination_account_reference = ?, updated_by = ?,"
+                + " updated_at = ?, version = version + 1 WHERE id = ? AND version = ?",
+            clientId,
+            access.clientOffice(clientId),
+            result.type().name(),
+            result.type().classification().name(),
+            destinationAccountReference,
+            actor,
+            TreasuryAccess.now(),
+            id,
+            current.version()));
+    var identified = get(id, false);
+    Map<String, Object> details = new HashMap<>();
+    details.put("configurationVersion", configuration.version());
+    details.put("ruleId", result.ruleId());
+    audit.record(
+        entry(identified, Type.TRANSACTION_CLASSIFIED)
+            .dimension(Dimension.CLASSIFICATION)
+            .from(current.type())
+            .to(result.type())
+            .reason("The customer's account was identified.")
+            .details(details)
+            .build());
+    return identified;
   }
 
   @Override
@@ -390,6 +462,12 @@ public class JdbcTreasuryTransactionStore implements TreasuryTransactionStore {
       throw invalid(
           "executionMode",
           "Host-to-host instructions are outgoing Banorte payments with both accounts stated.");
+    if (request.executionMode() == TreasuryExecutionMode.PAYMENT_ORDER
+        && (request.channel() != TreasuryChannel.STP
+            || request.direction() != TreasuryDirection.OUTGOING
+            || request.sourceAccountReference() == null
+            || request.destinationAccountReference() == null))
+      throw invalid("executionMode", "STP orders are outgoing payments with both accounts stated.");
   }
 
   private Long accessory(NewTransaction request) {

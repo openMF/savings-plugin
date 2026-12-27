@@ -26,7 +26,10 @@ final class TreasuryBatchEligibility {
     var account = configuration.account(service.accountReference());
     if (account == null) return "ACCOUNT_NOT_AUTHORIZED";
     if (!t.classification().isTransmissible()) return "CLASSIFICATION_NOT_TRANSMISSIBLE";
-    if (t.executionMode() != TreasuryExecutionMode.HOST_TO_HOST
+    if (service.channel() == TreasuryChannel.STP) {
+      if (t.executionMode() != TreasuryExecutionMode.PAYMENT_ORDER
+          || t.channel() != TreasuryChannel.STP) return "NOT_AN_STP_ORDER";
+    } else if (t.executionMode() != TreasuryExecutionMode.HOST_TO_HOST
         || t.channel() != TreasuryChannel.BANORTE) return "NOT_A_HOST_TO_HOST_INSTRUCTION";
     if (t.classification() != service.classification()) return "CLASSIFICATION_MISMATCH";
     if (!service.transactionTypes().contains(t.type())) return "TYPE_NOT_CONTRACTED";
