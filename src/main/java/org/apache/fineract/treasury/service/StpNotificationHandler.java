@@ -25,6 +25,7 @@ import org.apache.fineract.treasury.service.StpData.Source;
 import org.apache.fineract.treasury.service.StpIntegrationService.Connection;
 import org.apache.fineract.treasury.service.TreasuryAuditTrail.Entry;
 import org.apache.fineract.treasury.stp.StpProvider;
+import org.apache.fineract.treasury.stp.StpProvider.Kind;
 import org.springframework.stereotype.Service;
 
 /**
@@ -135,8 +136,9 @@ public class StpNotificationHandler {
 
   private static boolean isReadable(StpProvider.Event event) {
     return EVENT_ID.matcher(event.eventId()).matches()
-        && event.trackingReference() != null
-        && !event.trackingReference().isBlank()
+        // Not every entry of a statement is a transfer; a fee has no reference.
+        && (event.kind() == Kind.STATEMENT
+            || (event.trackingReference() != null && !event.trackingReference().isBlank()))
         && isReadable(event.answer());
   }
 

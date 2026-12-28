@@ -35,9 +35,12 @@ class TreasuryMigrationIntegrationTest extends TreasuryDatabaseSupport {
           "m_treasury_job_execution",
           "m_treasury_job_outcome",
           "m_treasury_limit_evaluation",
+          "m_treasury_match_rejection",
           "m_treasury_processing_issue",
           "m_treasury_reference",
           "m_treasury_response_application",
+          "m_treasury_settlement",
+          "m_treasury_statement_record",
           "m_treasury_stp_event",
           "m_treasury_stp_order",
           "m_treasury_stp_payment",
@@ -117,6 +120,12 @@ class TreasuryMigrationIntegrationTest extends TreasuryDatabaseSupport {
     sql.update(
         "INSERT INTO m_role_permission SELECT 1, id FROM m_permission WHERE code IN"
             + " ('READ_TREASURY', 'RECOVER_TREASURY_PROCESSING', 'RECEIVE_TREASURY_STP')");
+    withLiquibase(
+        source,
+        RECONCILIATION,
+        liquibase -> liquibase.rollback(21, new Contexts(), new LabelExpression()));
+    withLiquibase(
+        source, ENTRIES, liquibase -> liquibase.rollback(1, new Contexts(), new LabelExpression()));
     withLiquibase(
         source, STP, liquibase -> liquibase.rollback(25, new Contexts(), new LabelExpression()));
     withLiquibase(
@@ -252,7 +261,12 @@ class TreasuryMigrationIntegrationTest extends TreasuryDatabaseSupport {
         "UPDATE m_treasury_stp_payment SET beneficiary_account = '999180000000000219'",
         "DELETE FROM m_treasury_stp_payment",
         "DELETE FROM m_treasury_stp_event",
-        "TRUNCATE m_treasury_stp_event"
+        "TRUNCATE m_treasury_stp_event",
+        "DELETE FROM m_treasury_statement_record",
+        "UPDATE m_treasury_match_rejection SET rejected_by = 2",
+        "DELETE FROM m_treasury_match_rejection",
+        "UPDATE m_treasury_settlement SET rule_version = 'OTHER'",
+        "DELETE FROM m_treasury_settlement"
       })
   void evidenceCannotBeRewritten(String statement) {
     configure(Map.of());

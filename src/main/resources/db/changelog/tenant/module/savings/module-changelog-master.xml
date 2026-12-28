@@ -160,4 +160,5 @@
   <include file="parts/131-investment-opening.xml" relativeToChangelogFile="true"/>
   <include file="parts/132-treasury-stp.xml" relativeToChangelogFile="true"/>
   <include file="parts/133-banorte-statement-entry.xml" relativeToChangelogFile="true"/>
+  <include file="parts/133-treasury-reconciliation.xml" relativeToChangelogFile="true"/>
 </databaseChangeLog>

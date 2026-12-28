@@ -111,7 +111,8 @@ abstract class StpSupport extends TreasuryProcessingSupport {
             ".",
             TreasuryAccess.PROCESS_BATCH,
             TreasuryAccess.CREATE_BATCH,
-            TreasuryAccess.CREATE_TRANSACTION);
+            TreasuryAccess.CREATE_TRANSACTION,
+            TreasuryAccess.RECONCILE_TRANSACTION);
     supervisor =
         user(
             8,

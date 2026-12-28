@@ -10,6 +10,7 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
+import org.apache.fineract.creditproduct.CreditProductJson;
 import org.apache.fineract.treasury.service.StpData.EventStatus;
 import org.apache.fineract.treasury.service.StpData.Source;
 import org.apache.fineract.treasury.stp.StpProvider;
@@ -47,6 +48,7 @@ class StpEvents {
               TreasuryJdbc.nullableLong(rs, "execution_id"));
 
   private final TreasurySteps steps;
+  private final TreasuryStatements statements;
   private final JdbcTemplate jdbc;
 
   record Row(
@@ -109,6 +111,8 @@ class StpEvents {
             to.name(),
             to.institution(),
             event.concept());
+    if (event.entry() != null)
+      hash = TreasuryInput.fingerprint(hash, CreditProductJson.JSON.toJson(event.entry()));
     var earlier =
         jdbc.queryForList(
             "SELECT content_hash FROM m_treasury_stp_event WHERE source = ? AND kind = ? AND"
@@ -122,36 +126,38 @@ class StpEvents {
       if (source == Source.QUERY || hash.equals(earlier.getFirst())) return false;
       throw new Contradiction();
     }
-    TreasuryJdbc.insert(
-        jdbc,
-        "INSERT INTO m_treasury_stp_event(source, kind, event_key, content_hash, message_sha256,"
-            + " contract_version, tracking_reference, provider_reference, provider_status, meaning,"
-            + " currency_code, amount, occurred_at, source_account, source_name,"
-            + " source_institution, destination_account, destination_name, concept, business_date,"
-            + " received_by, received_at, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,"
-            + " ?, ?, ?, ?, ?, ?, ?, ?, 'RECEIVED')",
-        source.name(),
-        event.kind().name(),
-        event.eventId(),
-        hash,
-        messageSha256,
-        contract,
-        StpData.text(event.trackingReference(), REFERENCE),
-        StpData.text(answer.providerReference(), REFERENCE),
-        StpData.text(answer.providerStatus(), REFERENCE),
-        answer.meaning().name(),
-        StpData.text(answer.currencyCode(), 10),
-        answer.amount(),
-        answer.occurredAt() == null ? null : TreasurySteps.utc(answer.occurredAt()),
-        StpData.text(from.account(), 40),
-        StpData.text(from.name(), 150),
-        StpData.text(from.institution(), 40),
-        StpData.text(to.account(), 40),
-        StpData.text(to.name(), 150),
-        StpData.text(event.concept(), 210),
-        TreasuryAccess.today(),
-        receivedBy,
-        steps.utc());
+    long id =
+        TreasuryJdbc.insert(
+            jdbc,
+            "INSERT INTO m_treasury_stp_event(source, kind, event_key, content_hash, message_sha256,"
+                + " contract_version, tracking_reference, provider_reference, provider_status, meaning,"
+                + " currency_code, amount, occurred_at, source_account, source_name,"
+                + " source_institution, destination_account, destination_name, concept, business_date,"
+                + " received_by, received_at, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,"
+                + " ?, ?, ?, ?, ?, ?, ?, ?, 'RECEIVED')",
+            source.name(),
+            event.kind().name(),
+            event.eventId(),
+            hash,
+            messageSha256,
+            contract,
+            StpData.text(event.trackingReference(), REFERENCE),
+            StpData.text(answer.providerReference(), REFERENCE),
+            StpData.text(answer.providerStatus(), REFERENCE),
+            answer.meaning().name(),
+            StpData.text(answer.currencyCode(), 10),
+            answer.amount(),
+            answer.occurredAt() == null ? null : TreasurySteps.utc(answer.occurredAt()),
+            StpData.text(from.account(), 40),
+            StpData.text(from.name(), 150),
+            StpData.text(from.institution(), 40),
+            StpData.text(to.account(), 40),
+            StpData.text(to.name(), 150),
+            StpData.text(event.concept(), 210),
+            TreasuryAccess.today(),
+            receivedBy,
+            steps.utc());
+    if (event.entry() != null) statements.take(id, event);
     return true;
   }
 

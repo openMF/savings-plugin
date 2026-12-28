@@ -17,10 +17,13 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse.BodyHandlers;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import org.apache.fineract.treasury.banorte.layout.Assurance;
+import org.apache.fineract.treasury.domain.TreasuryDirection;
+import org.apache.fineract.treasury.provider.StatementEntry;
 import org.apache.fineract.treasury.stp.StpError;
 import org.apache.fineract.treasury.stp.StpException;
 import org.apache.fineract.treasury.stp.StpProfile;
@@ -144,7 +147,8 @@ public final class SyntheticStpProvider implements StpProvider {
                 answer(event),
                 party(event, "from"),
                 party(event, "to"),
-                text(event, "concept")));
+                text(event, "concept"),
+                event.has("entry") ? entry(event.getAsJsonObject("entry")) : null));
       }
       return events;
     } catch (RuntimeException e) {
@@ -171,6 +175,20 @@ public final class SyntheticStpProvider implements StpProvider {
         body.has("amount") ? body.get("amount").getAsBigDecimal() : null,
         text(body, "currency"),
         at == null ? null : Instant.parse(at));
+  }
+
+  private static StatementEntry entry(JsonObject body) {
+    String direction = text(body, "direction");
+    String date = text(body, "date");
+    return new StatementEntry(
+        text(body, "statement"),
+        text(body, "number"),
+        text(body, "account"),
+        direction == null ? null : TreasuryDirection.valueOf(direction),
+        date == null ? null : LocalDate.parse(date),
+        null,
+        null,
+        body.has("final") && body.get("final").getAsBoolean());
   }
 
   private static Party party(JsonObject event, String name) {

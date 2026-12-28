@@ -23,6 +23,7 @@ import org.apache.fineract.treasury.service.TreasuryProcessingData.DaySummary;
 import org.apache.fineract.treasury.service.TreasuryProcessingData.MovementTotal;
 import org.apache.fineract.treasury.service.TreasuryProcessingData.Result;
 import org.apache.fineract.treasury.service.TreasuryProcessingData.Stage;
+import org.apache.fineract.treasury.service.TreasuryProcessingData.StatementFigures;
 import org.apache.fineract.treasury.service.TreasuryRuns.Subject;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
@@ -85,6 +86,7 @@ class TreasuryDayClose {
         || day.openIssues() > 0
         || day.earlierBatchesOpen() > 0) conditions.add(DayStatus.COMPLETED_WITH_EXCEPTIONS);
     if (day.toReconcile() > 0
+        || (day.statements() != null && day.statements().open() > 0)
         || day.externalMovements().stream()
             .anyMatch(movement -> movement.processingStatus() == TreasuryProcessingStatus.DRAFT))
       conditions.add(DayStatus.RECONCILIATION_REQUIRED);
@@ -177,7 +179,26 @@ class TreasuryDayClose {
                 + " 1 FROM m_treasury_batch_item i JOIN m_treasury_batch b ON b.id = i.batch_id"
                 + " WHERE i.active_transaction_id = t.id AND b.business_date = ?))",
             day,
-            day));
+            day),
+        new StatementFigures(
+            entries("x.status = 'MATCHED'", day),
+            entries("x.status IN ('RECEIVED', 'UNMATCHED', 'SUGGESTED', 'DISCREPANCY')", day),
+            entries("x.status = 'DISCREPANCY'", day),
+            count(
+                "m_treasury_transaction t LEFT JOIN m_treasury_batch_item i ON"
+                    + " i.active_transaction_id = t.id LEFT JOIN m_treasury_batch b ON b.id ="
+                    + " i.batch_id WHERE t.processing_status <> 'SETTLED' AND"
+                    + " COALESCE(b.business_date, t.business_date) = ? AND EXISTS (SELECT 1 FROM"
+                    + " m_treasury_statement_record m WHERE m.active_transaction_id = t.id)",
+                day)));
+  }
+
+  private int entries(String condition, LocalDate day) {
+    return count(
+        "m_treasury_statement_record x WHERE "
+            + condition
+            + " AND COALESCE(x.operation_date, x.business_date) = ?",
+        day);
   }
 
   private int count(String from, Object... arguments) {

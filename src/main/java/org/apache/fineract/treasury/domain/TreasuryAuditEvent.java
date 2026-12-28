@@ -37,7 +37,9 @@ public record TreasuryAuditEvent(
     /** Something the treasury jobs could not finish by themselves. */
     ISSUE,
     /** A notice of STP. */
-    STP_EVENT
+    STP_EVENT,
+    /** An entry of a bank statement. */
+    STATEMENT_RECORD
   }
 
   public enum Dimension {
@@ -64,6 +66,10 @@ public record TreasuryAuditEvent(
     FUNDS_RELEASED,
     RETRY_REQUESTED,
     ISSUE_CLOSED,
+    /** What an entry of a statement was matched with, or why it was not. */
+    STATEMENT_DECIDED,
+    /** The institution's accounting rule booked a movement that its bank confirmed. */
+    SETTLEMENT_BOOKED,
     /** A refused attempt to break segregation of duties or to exceed a final limit. */
     ATTEMPT_BLOCKED
   }

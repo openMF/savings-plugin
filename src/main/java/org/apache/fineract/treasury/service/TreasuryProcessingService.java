@@ -47,6 +47,7 @@ public class TreasuryProcessingService {
   private final StpDispatch orders;
   private final StpTransactionStatusService statuses;
   private final TreasuryIssues issues;
+  private final TreasuryReconciliation reconciliation;
   private final TreasuryDayClose dayClose;
 
   /** Why a scheduled run did not start. */
@@ -169,6 +170,9 @@ public class TreasuryProcessingService {
         stage(run, Stage.RESPONSES, () -> statuses.process(run));
         stage(run, Stage.RESPONSES, () -> orders.releaseFunds(run));
         stage(run, Stage.RESPONSES, () -> issues.refresh(run));
+        if (files) {
+          stage(run, Stage.RECONCILIATION, () -> reconciliation.reconcile(run));
+        }
       }
       if (run.job == Job.END_OF_DAY) stage(run, Stage.DAY_SUMMARY, () -> dayClose.summarize(run));
       return runs.finish(run);
