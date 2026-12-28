@@ -58,7 +58,10 @@ public class TreasuryProcessingApiResource {
   @Path("/status")
   @Operation(
       summary = "Whether the jobs can work, their last and next runs, and what is pending",
-      description = "A number that is not known is null, never zero.")
+      description =
+          "A number that is not known is null, never zero. operations tells what the connections"
+              + " proved: OPERATIONAL needs an answer of the bank or STP since the business date"
+              + " began, and a connection that is only configured says CONFIGURED.")
   @ApiResponse(
       responseCode = "200",
       content = @Content(schema = @Schema(implementation = TreasuryProcessingData.Status.class)))

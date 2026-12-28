@@ -10,6 +10,7 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
+import org.apache.fineract.treasury.domain.CreditAccessoryReference;
 import org.apache.fineract.treasury.domain.TreasuryAuthorizationStatus;
 import org.apache.fineract.treasury.domain.TreasuryChannel;
 import org.apache.fineract.treasury.domain.TreasuryClassification;
@@ -375,9 +376,91 @@ public final class TreasuryProcessingData {
       int eventsToProcess,
       int unmatchedDeposits) {}
 
+  /** Who files or orders are exchanged with. */
+  public enum Counterpart {
+    BANORTE,
+    STP
+  }
+
+  /** Only what happened over a connection makes it operational, never that it is configured. */
+  public enum ConnectionState {
+    /** Treasury has no approved configuration. */
+    NOT_CONFIGURED,
+    /** Switched off in the approved configuration, which is not a fault. */
+    DISABLED,
+    /** Approved, but this server cannot use it. */
+    UNAVAILABLE,
+    /** It could work. The other side answered nothing since the business date began. */
+    CONFIGURED,
+    /** The other side answered since the business date began, and nothing failed after that. */
+    OPERATIONAL,
+    /** The last thing that happened over it was a failure. */
+    FAILED
+  }
+
+  /**
+   * @param problem code of what switches it off or makes it unavailable, or null
+   * @param lastAnswerAt last file of the bank that was understood, or last news of STP
+   * @param lastFailureAt last file that stopped or order without a clear outcome
+   */
+  public record ConnectionStatus(
+      Counterpart counterpart,
+      ConnectionState state,
+      String problem,
+      Instant lastAnswerAt,
+      Instant lastFailureAt) {}
+
+  /** What is waiting for somebody, whatever the state of the connections. */
+  public enum Attention {
+    PENDING_AUTHORIZATION,
+    PENDING_RESPONSE,
+    UNCERTAIN_TRANSMISSION,
+    RECOVERY_REQUIRED,
+    PENDING_RECONCILIATION,
+    DISCREPANCY
+  }
+
+  public record RunTotal(Job job, RunStatus status, int runs) {}
+
+  /** The latest day that has a summary. */
+  public record ClosedDay(LocalDate businessDate, DayStatus status, Instant recordedAt) {}
+
+  /**
+   * @param paymentStatus how far the payment of these folios came, or null without a payment
+   */
+  public record AccessoryTotal(
+      CreditAccessoryReference.Status status, TreasuryProcessingStatus paymentStatus, int folios) {}
+
+  /**
+   * How the operation of treasury stands. A number is null when it is not known.
+   *
+   * @param runs runs of the current business date by how they ended
+   * @param lastFailedRun last run of any date that failed or was interrupted
+   * @param openDiscrepancies movements that differ from what the bank reported
+   * @param unmatchedBankRecords open answers of the bank that fit no movement
+   * @param unmatchedStatements null: lines of bank statements are not counted yet
+   * @param lastStpCheckAt when STP was last asked about an order
+   */
+  public record Operations(
+      List<ConnectionStatus> connections,
+      List<Attention> attention,
+      List<RunTotal> runs,
+      Run lastFailedRun,
+      ClosedDay lastClosedDay,
+      Integer openDiscrepancies,
+      Integer unmatchedBankRecords,
+      Integer unmatchedStatements,
+      Instant lastStpCheckAt,
+      List<AccessoryTotal> accessories) {}
+
   /**
    * @param stp null before treasury is configured
    */
   public record Status(
-      Integration integration, List<Schedule> jobs, Run running, Figures figures, StpStatus stp) {}
+      Integration integration,
+      List<Schedule> jobs,
+      Run running,
+      Figures figures,
+      StpStatus stp,
+      Operations operations) {}
 }

@@ -8,20 +8,29 @@ package org.apache.fineract.treasury.service;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.time.Instant;
 import java.time.LocalDate;
+import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import org.apache.fineract.infrastructure.core.service.Page;
+import org.apache.fineract.treasury.domain.CreditAccessoryReference;
 import org.apache.fineract.treasury.domain.TreasuryAuthorizationStatus;
 import org.apache.fineract.treasury.domain.TreasuryChannel;
 import org.apache.fineract.treasury.domain.TreasuryClassification;
 import org.apache.fineract.treasury.domain.TreasuryConfiguration;
 import org.apache.fineract.treasury.domain.TreasuryConfigurationVersion;
 import org.apache.fineract.treasury.domain.TreasuryProcessingStatus;
+import org.apache.fineract.treasury.service.TreasuryProcessingData.AccessoryTotal;
+import org.apache.fineract.treasury.service.TreasuryProcessingData.Attention;
 import org.apache.fineract.treasury.service.TreasuryProcessingData.BankAnswer;
 import org.apache.fineract.treasury.service.TreasuryProcessingData.BatchDetail;
 import org.apache.fineract.treasury.service.TreasuryProcessingData.BatchProgress;
+import org.apache.fineract.treasury.service.TreasuryProcessingData.ClosedDay;
+import org.apache.fineract.treasury.service.TreasuryProcessingData.ConnectionState;
+import org.apache.fineract.treasury.service.TreasuryProcessingData.ConnectionStatus;
+import org.apache.fineract.treasury.service.TreasuryProcessingData.Counterpart;
 import org.apache.fineract.treasury.service.TreasuryProcessingData.DayStatus;
 import org.apache.fineract.treasury.service.TreasuryProcessingData.DaySummary;
 import org.apache.fineract.treasury.service.TreasuryProcessingData.Figures;
@@ -31,10 +40,12 @@ import org.apache.fineract.treasury.service.TreasuryProcessingData.IssueKind;
 import org.apache.fineract.treasury.service.TreasuryProcessingData.IssueStatus;
 import org.apache.fineract.treasury.service.TreasuryProcessingData.Job;
 import org.apache.fineract.treasury.service.TreasuryProcessingData.LineTotal;
+import org.apache.fineract.treasury.service.TreasuryProcessingData.Operations;
 import org.apache.fineract.treasury.service.TreasuryProcessingData.Resolution;
 import org.apache.fineract.treasury.service.TreasuryProcessingData.Result;
 import org.apache.fineract.treasury.service.TreasuryProcessingData.Run;
 import org.apache.fineract.treasury.service.TreasuryProcessingData.RunStatus;
+import org.apache.fineract.treasury.service.TreasuryProcessingData.RunTotal;
 import org.apache.fineract.treasury.service.TreasuryProcessingData.Schedule;
 import org.apache.fineract.treasury.service.TreasuryProcessingData.Stage;
 import org.apache.fineract.treasury.service.TreasuryProcessingData.StageOutcome;
@@ -74,9 +85,10 @@ public class TreasuryProcessingMonitor {
       " (i.processing_status = 'REJECTED' OR (b.channel = 'STP' AND i.processing_status ="
           + " 'FAILED'))";
 
+  /** A discrepancy has to be settled whatever became of the movement, even a discarded one. */
   static final String TO_RECONCILE =
-      " t.processing_status IN ('ACCEPTED', 'SETTLED') AND t.reconciliation_status <>"
-          + " 'RECONCILED'";
+      " (t.reconciliation_status = 'DISCREPANCY' OR (t.processing_status IN ('ACCEPTED',"
+          + " 'SETTLED') AND t.reconciliation_status <> 'RECONCILED'))";
 
   private static final String OUTCOMES =
       " FROM m_treasury_job_outcome x LEFT JOIN m_treasury_batch b ON b.id = x.batch_id WHERE";
@@ -188,16 +200,19 @@ public class TreasuryProcessingMonitor {
     var running =
         jdbc.query(
             "SELECT * FROM m_treasury_job_execution WHERE status = 'RUNNING'", TreasuryRuns.MAPPER);
+    var figures =
+        active.isEmpty()
+            ? new Figures(null, null, null, null, null, null, null, null, null, null, null, null)
+            : figures();
     return new Status(
         integration(active.orElse(null)),
         List.of(
             schedule(Job.AGENT_CYCLE, TreasuryProcessingJobConfig.AGENT_SHORT_NAME),
             schedule(Job.END_OF_DAY, TreasuryProcessingJobConfig.END_OF_DAY_SHORT_NAME)),
         running.isEmpty() ? null : running.getFirst(),
-        active.isEmpty()
-            ? new Figures(null, null, null, null, null, null, null, null, null, null, null, null)
-            : figures(),
-        active.map(this::stp).orElse(null));
+        figures,
+        active.map(this::stp).orElse(null),
+        operations(active.orElse(null), figures));
   }
 
   public Page<Run> runs(Filter filter, Job job, RunStatus status) {
@@ -408,6 +423,149 @@ public class TreasuryProcessingMonitor {
                 + " classification = 'UNCLASSIFIED' AND processing_status <> 'CANCELLED'"));
   }
 
+  private Operations operations(TreasuryConfiguration configuration, Figures figures) {
+    boolean files = count("m_banorte_h2h_file") > 0;
+    int discrepancies = count("m_treasury_transaction WHERE reconciliation_status = 'DISCREPANCY'");
+    var failed = latest("status IN ('FAILED', 'INTERRUPTED')");
+    var days =
+        jdbc.query(
+            "SELECT business_date, status, created_at FROM m_treasury_day_summary ORDER BY"
+                + " business_date DESC, id DESC LIMIT 1",
+            (rs, row) ->
+                new ClosedDay(
+                    TreasuryJdbc.date(rs, "business_date"),
+                    DayStatus.valueOf(rs.getString("status")),
+                    TreasuryJdbc.instant(rs, "created_at")));
+    return new Operations(
+        List.of(bankConnection(configuration), stpConnection(configuration)),
+        attention(figures, discrepancies),
+        jdbc.query(
+            "SELECT job_type, status, COUNT(*) AS runs FROM m_treasury_job_execution WHERE"
+                + " business_date = ? GROUP BY job_type, status ORDER BY job_type, status",
+            (rs, row) ->
+                new RunTotal(
+                    Job.valueOf(rs.getString("job_type")),
+                    RunStatus.valueOf(rs.getString("status")),
+                    rs.getInt("runs")),
+            TreasuryAccess.today()),
+        failed,
+        days.isEmpty() ? null : days.getFirst(),
+        discrepancies,
+        files
+            ? jdbc.queryForObject(
+                "SELECT COUNT(*)" + TreasuryReports.UNMATCHED_RECORDS, Integer.class)
+            : null,
+        null,
+        moment("SELECT MAX(last_checked_at) AS moment FROM m_treasury_stp_order"),
+        jdbc.query(
+            "SELECT c.status, t.processing_status, COUNT(*) AS folios FROM"
+                + " m_treasury_credit_accessory c LEFT JOIN m_treasury_transaction t ON"
+                + " t.accessory_id = c.id GROUP BY c.status, t.processing_status ORDER BY c.status,"
+                + " t.processing_status",
+            (rs, row) ->
+                new AccessoryTotal(
+                    CreditAccessoryReference.Status.valueOf(rs.getString("status")),
+                    TreasuryJdbc.nullableEnum(
+                        TreasuryProcessingStatus.class, rs.getString("processing_status")),
+                    rs.getInt("folios"))));
+  }
+
+  private static List<Attention> attention(Figures figures, int discrepancies) {
+    Map<Attention, Integer> waiting = new EnumMap<>(Attention.class);
+    waiting.put(Attention.PENDING_AUTHORIZATION, figures.pendingAuthorizationBatches());
+    waiting.put(Attention.PENDING_RESPONSE, figures.pendingBankResponses());
+    waiting.put(Attention.UNCERTAIN_TRANSMISSION, figures.unknownOutcomes());
+    waiting.put(Attention.RECOVERY_REQUIRED, figures.requiringReview());
+    waiting.put(Attention.PENDING_RECONCILIATION, figures.readyForReconciliation());
+    waiting.put(Attention.DISCREPANCY, discrepancies);
+    return waiting.entrySet().stream()
+        .filter(entry -> entry.getValue() != null && entry.getValue() > 0)
+        .map(Map.Entry::getKey)
+        .toList();
+  }
+
+  private ConnectionStatus bankConnection(TreasuryConfiguration configuration) {
+    String problem = configuration == null ? null : exchange.problem(configuration);
+    if (configuration == null || problem != null)
+      return connection(
+          Counterpart.BANORTE, configuration, problem, TreasuryExchange.DISABLED, null, null);
+    // What another profile did, such as the one for tests, says nothing about this one.
+    String profile = exchange.connect(configuration).profile();
+    String steps =
+        " AS moment FROM m_banorte_h2h_file_event e JOIN m_banorte_h2h_file f ON f.id = e.file_id"
+            + " WHERE f.profile_reference = ? AND ";
+    return connection(
+        Counterpart.BANORTE,
+        configuration,
+        null,
+        TreasuryExchange.DISABLED,
+        moment(
+            "SELECT MAX(e.recorded_at)"
+                + steps
+                + "f.direction = 'INBOUND' AND e.to_status ="
+                + " 'PARSED'",
+            profile),
+        moment(
+            "SELECT MAX(e.recorded_at)"
+                + steps
+                + "(e.error_code IS NOT NULL OR e.to_status IN"
+                + " ('OUTCOME_UNKNOWN', 'FAILED', 'QUARANTINED'))",
+            profile));
+  }
+
+  private ConnectionStatus stpConnection(TreasuryConfiguration configuration) {
+    String problem = configuration == null ? null : stp.problem(configuration);
+    if (configuration == null || problem != null)
+      return connection(
+          Counterpart.STP, configuration, problem, StpIntegrationService.DISABLED, null, null);
+    return connection(
+        Counterpart.STP,
+        configuration,
+        null,
+        StpIntegrationService.DISABLED,
+        moment(
+            "SELECT MAX(received_at) AS moment FROM m_treasury_stp_event WHERE contract_version ="
+                + " ?",
+            configuration.stp().contractVersion()),
+        moment(
+            "SELECT MAX(happened_at) AS moment FROM (SELECT recorded_at AS happened_at FROM"
+                + " m_treasury_job_outcome WHERE error_code = ? UNION ALL SELECT claimed_at FROM"
+                + " m_treasury_stp_order WHERE status = 'UNKNOWN') f",
+            StpDispatch.NO_ANSWER));
+  }
+
+  private static ConnectionStatus connection(
+      Counterpart counterpart,
+      TreasuryConfiguration configuration,
+      String problem,
+      String disabled,
+      Instant answered,
+      Instant failed) {
+    var state =
+        configuration == null
+            ? ConnectionState.NOT_CONFIGURED
+            : problem != null
+                ? problem.equals(disabled) ? ConnectionState.DISABLED : ConnectionState.UNAVAILABLE
+                : state(
+                    answered,
+                    failed,
+                    TreasuryRun.at(configuration, TreasuryAccess.today(), "00:00"));
+    return new ConnectionStatus(counterpart, state, problem, answered, failed);
+  }
+
+  /** What a usable connection proved since a moment. */
+  static ConnectionState state(Instant answered, Instant failed, Instant since) {
+    if (failed != null && (answered == null || failed.isAfter(answered)))
+      return ConnectionState.FAILED;
+    return answered == null || answered.isBefore(since)
+        ? ConnectionState.CONFIGURED
+        : ConnectionState.OPERATIONAL;
+  }
+
+  private Instant moment(String sql, Object... arguments) {
+    return jdbc.query(sql, rs -> rs.next() ? TreasuryJdbc.instant(rs, "moment") : null, arguments);
+  }
+
   private Schedule schedule(Job job, String shortName) {
     var planned =
         jdbc.query(
@@ -434,13 +592,17 @@ public class TreasuryProcessingMonitor {
   }
 
   private Run latest(Job job, String condition) {
+    return latest("job_type = ?" + condition, job.name());
+  }
+
+  private Run latest(String condition, Object... arguments) {
     var runs =
         jdbc.query(
-            "SELECT * FROM m_treasury_job_execution WHERE job_type = ?"
+            "SELECT * FROM m_treasury_job_execution WHERE "
                 + condition
                 + " ORDER BY id DESC LIMIT 1",
             TreasuryRuns.MAPPER,
-            job.name());
+            arguments);
     return runs.isEmpty() ? null : runs.getFirst();
   }
 
