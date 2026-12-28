@@ -162,6 +162,8 @@ abstract class TreasuryProcessingSupport extends TreasuryDatabaseSupport {
   StpIntegrationService stpIntegration;
   StpEvents stpEvents;
   TreasuryStatements statements;
+  TreasuryReconciliationService reconciliation;
+  TreasuryReconciliationMonitor reconciled;
   TreasurySteps steps;
   private H2hProperties.Crypto crypto;
   private String ledger;
@@ -350,6 +352,22 @@ abstract class TreasuryProcessingSupport extends TreasuryDatabaseSupport {
             jdbc);
     var matching =
         new TreasuryReconciliation(access, steps, settings, runs, statements, transactions, audit);
+    reconciliation =
+        transactional(
+            new TreasuryReconciliationService(
+                access,
+                configurations,
+                statements,
+                matching,
+                settlements,
+                transactions,
+                batches,
+                audit,
+                jdbc));
+    reconciled =
+        transactional(
+            new TreasuryReconciliationMonitor(
+                access, configurations, statements, settlements, inbox, jdbc));
     processing =
         new TreasuryProcessingService(
             access,
