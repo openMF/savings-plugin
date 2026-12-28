@@ -38,6 +38,9 @@ class StpInboundTransactionService {
   /** Starts the idempotency keys of these movements, so that nobody else can take one. */
   static final String KEY = "STP-EVENT:";
 
+  /** Starts the reference of a customer's native account. */
+  static final String ACCOUNT = "SAVINGS-";
+
   static final String TWIN = "POSSIBLE_DUPLICATE";
   static final String CURRENCY_NOT_CONFIGURED = "CURRENCY_NOT_CONFIGURED";
   static final String CLASSIFICATION_REQUIRED = "CLASSIFICATION_REQUIRED";
@@ -138,7 +141,7 @@ class StpInboundTransactionService {
   private static String destination(StpEvents.Row event, Match match) {
     return match.savingsId() == null
         ? reference("UNMATCHED", event.destinationAccount())
-        : "SAVINGS-" + match.savingsId();
+        : ACCOUNT + match.savingsId();
   }
 
   /** Names an account by its last four digits only. */

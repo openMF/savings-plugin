@@ -53,6 +53,7 @@ import org.apache.fineract.treasury.banorte.transport.ExchangeTransport;
 import org.apache.fineract.treasury.banorte.transport.FileVault;
 import org.apache.fineract.treasury.domain.TreasuryBatch;
 import org.apache.fineract.treasury.domain.TreasuryProcessingStatus;
+import org.apache.fineract.treasury.provider.TreasurySettlementRule;
 import org.apache.fineract.treasury.service.TreasuryProcessingData.Issue;
 import org.apache.fineract.treasury.service.TreasuryProcessingData.Job;
 import org.apache.fineract.treasury.service.TreasuryProcessingData.Run;
@@ -270,6 +271,9 @@ abstract class TreasuryProcessingSupport extends TreasuryDatabaseSupport {
     return "TEST-RES-1";
   }
 
+  /** Adds the accounting rules, of which the plugin is delivered with none. */
+  void installRules(StaticListableBeanFactory beans) {}
+
   /** Adds the settings and the contract of STP, which this server does not have. */
   void installStp(StaticListableBeanFactory beans) {}
 
@@ -280,6 +284,7 @@ abstract class TreasuryProcessingSupport extends TreasuryDatabaseSupport {
 
   private void wire(StaticListableBeanFactory beans, TreasuryProcessingProperties settings) {
     installStp(beans);
+    installRules(beans);
     var connection =
         new TreasuryExchange(
             beans.getBeanProvider(H2hProperties.class),
@@ -329,6 +334,20 @@ abstract class TreasuryProcessingSupport extends TreasuryDatabaseSupport {
                     new StpReferenceResolver(jdbc),
                     transactions),
                 batches));
+    var settlements =
+        new TreasurySettlement(
+            access,
+            steps,
+            settings,
+            runs,
+            statements,
+            transactions,
+            batches,
+            stpOrders,
+            funds(),
+            audit,
+            beans.getBeanProvider(TreasurySettlementRule.class),
+            jdbc);
     var matching =
         new TreasuryReconciliation(access, steps, settings, runs, statements, transactions, audit);
     processing =
@@ -346,6 +365,7 @@ abstract class TreasuryProcessingSupport extends TreasuryDatabaseSupport {
             statuses,
             issues,
             matching,
+            settlements,
             new TreasuryDayClose(steps, runs, preparation, jdbc));
     monitor =
         transactional(

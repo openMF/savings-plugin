@@ -139,6 +139,17 @@ class StpOrders {
     return ids.stream().findFirst().map(this::lock);
   }
 
+  /** The order behind the current attempt to pay, or empty when there is none. */
+  Optional<Row> current(long transactionId) {
+    return ids(
+            "transaction_id = ? AND EXISTS (SELECT 1 FROM m_treasury_batch_item i WHERE i.batch_id"
+                + " = o.batch_id AND i.active_transaction_id = o.transaction_id)",
+            transactionId)
+        .stream()
+        .findFirst()
+        .map(this::lock);
+  }
+
   /** Committed before STP is called, so that no interruption can lead to a second call. */
   void claim(Row order, Long holdId) {
     var now = steps.utc();
