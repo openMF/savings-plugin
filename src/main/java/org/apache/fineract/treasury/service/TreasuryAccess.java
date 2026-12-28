@@ -28,6 +28,7 @@ import org.springframework.stereotype.Component;
 @RequiredArgsConstructor
 public class TreasuryAccess {
   public static final String READ = "READ_TREASURY";
+  public static final String EXPORT_REPORT = "EXPORT_TREASURY_REPORT";
   public static final String CREATE_TRANSACTION = "CREATE_TREASURY_TRANSACTION";
   public static final String CLASSIFY_TRANSACTION = "CLASSIFY_TREASURY_TRANSACTION";
   public static final String RECONCILE_TRANSACTION = "RECONCILE_TREASURY_TRANSACTION";
@@ -87,6 +88,11 @@ public class TreasuryAccess {
       throw TreasuryErrors.refused(
           "head.office.required", "Treasury processing is available to head office users only.");
     return user;
+  }
+
+  /** Whether the user belongs to the head office, which sees what belongs to no branch. */
+  boolean isInstitution() {
+    return ".".equals(user().getOffice().getHierarchy());
   }
 
   void requireOffice(long officeId) {

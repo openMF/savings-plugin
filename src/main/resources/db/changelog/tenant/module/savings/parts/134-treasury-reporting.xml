@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+ Copyright since 2026 Mifos Initiative
+
+ This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy
+ of the MPL was not distributed with this file, You can obtain one at http://mozilla.org/MPL/2.0/.
+-->
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.3.xsd">
+    <!--
+     WEB-1704 BE-07: reports, their spreadsheet and the audit history. They read the tables of parts
+     127, 128 and 130 and store nothing of their own, so here are only a permission, which no role
+     receives, and the indexes that these reads need.
+    -->
+    <!-- One DDL statement per changeset, so that an interrupted startup resumes on MySQL too. -->
+    <!-- A file outside the system is no longer protected by it, so it needs more than READ_TREASURY. -->
+    <changeSet author="fineract" id="ss-134-1">
+        <insert tableName="m_permission"><column name="grouping" value="organisation"/><column name="code" value="EXPORT_TREASURY_REPORT"/><column name="entity_name" value="TREASURY_REPORT"/><column name="action_name" value="EXPORT"/><column name="can_maker_checker" valueBoolean="false"/></insert>
+        <rollback>
+            <sql>DELETE FROM m_role_permission WHERE permission_id IN (SELECT id FROM m_permission WHERE entity_name = 'TREASURY_REPORT');</sql>
+            <sql>DELETE FROM m_permission WHERE entity_name = 'TREASURY_REPORT';</sql>
+        </rollback>
+    </changeSet>
+    <!-- The latest batch of each movement in a report. -->
+    <changeSet author="fineract" id="ss-134-2">
+        <createIndex tableName="m_treasury_batch_item" indexName="idx_tbi_transaction"><column name="transaction_id"/><column name="batch_id"/></createIndex>
+    </changeSet>
+    <!-- The audit history is read by the time at which things happened. -->
+    <changeSet author="fineract" id="ss-134-3">
+        <createIndex tableName="m_treasury_audit_event" indexName="idx_tae_recorded"><column name="recorded_at"/><column name="id"/></createIndex>
+    </changeSet>
+    <changeSet author="fineract" id="ss-134-4">
+        <createIndex tableName="m_banorte_h2h_file_event" indexName="idx_bhfe_recorded"><column name="recorded_at"/><column name="id"/></createIndex>
+    </changeSet>
+</databaseChangeLog>
