@@ -24,6 +24,8 @@ import java.util.function.Supplier;
 import org.apache.fineract.treasury.banorte.H2hError;
 import org.apache.fineract.treasury.banorte.file.H2hFile.Direction;
 import org.apache.fineract.treasury.banorte.layout.ResponseLayout.Meaning;
+import org.apache.fineract.treasury.domain.TreasuryDirection;
+import org.apache.fineract.treasury.provider.StatementEntry;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
@@ -84,7 +86,8 @@ public class H2hFileStore {
               Meaning.valueOf(rs.getString("meaning")),
               ResponseRecord.Outcome.valueOf(rs.getString("outcome")),
               rs.getBigDecimal("amount"),
-              rs.getString("currency_code"));
+              rs.getString("currency_code"),
+              entry(rs));
 
   private final JdbcTemplate jdbc;
   private final TransactionTemplate transactions;
@@ -256,6 +259,16 @@ public class H2hFileStore {
     row.put("outcome", entry.outcome().name());
     row.put("amount", entry.amount());
     row.put("currency_code", entry.currencyCode());
+    if (entry.entry() != null) {
+      row.put("statement_reference", entry.entry().statementReference());
+      row.put("entry_reference", entry.entry().entryReference());
+      row.put("account_reference", entry.entry().accountReference());
+      row.put("direction", name(entry.entry().direction()));
+      row.put("operation_date", entry.entry().operationDate());
+      row.put("value_date", entry.entry().valueDate());
+      row.put("operation_code", entry.entry().operationCode());
+      row.put("booked", entry.entry().booked());
+    }
     insert("m_banorte_h2h_response_record", row);
   }
 
@@ -342,6 +355,26 @@ public class H2hFileStore {
         },
         key);
     return Objects.requireNonNull(key.getKey()).longValue();
+  }
+
+  /** Null for a record that states nothing about an account. */
+  private static StatementEntry entry(ResultSet rs) throws SQLException {
+    boolean booked = rs.getBoolean("booked");
+    if (rs.wasNull()) return null;
+    String direction = rs.getString("direction");
+    return new StatementEntry(
+        rs.getString("statement_reference"),
+        rs.getString("entry_reference"),
+        rs.getString("account_reference"),
+        direction == null ? null : TreasuryDirection.valueOf(direction),
+        rs.getObject("operation_date", LocalDate.class),
+        rs.getObject("value_date", LocalDate.class),
+        rs.getString("operation_code"),
+        booked);
+  }
+
+  private static String name(Enum<?> value) {
+    return value == null ? null : value.name();
   }
 
   /** Timestamps are stored as UTC without a zone. */

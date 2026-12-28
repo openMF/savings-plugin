@@ -492,7 +492,7 @@ class StpDispatch {
         "SELECT service_code FROM m_treasury_batch WHERE id = ?", String.class, batchId);
   }
 
-  private static Entry entry(StpOrders.Row order, Type type, long holdId) {
+  static Entry entry(StpOrders.Row order, Type type, long holdId) {
     return Entry.builder()
         .type(type)
         .resource(Resource.TRANSACTION)

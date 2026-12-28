@@ -28,8 +28,9 @@ import org.springframework.stereotype.Service;
  *
  * <p>A run prepares, sends and collects with the permissions of its user, which for scheduled runs
  * is the tenant's system user. It never submits or signs a batch, so nothing leaves without the
- * signatures of people. It does not settle payments, post entries, close cash registers or move the
- * business date either.
+ * signatures of people. It settles a payment only when a bank statement confirms it, and books it
+ * only by the accounting rule that the tenant approved. It neither closes cash registers nor moves
+ * the business date.
  */
 @Slf4j
 @Service
@@ -47,6 +48,8 @@ public class TreasuryProcessingService {
   private final StpDispatch orders;
   private final StpTransactionStatusService statuses;
   private final TreasuryIssues issues;
+  private final TreasuryReconciliation reconciliation;
+  private final TreasurySettlement settlement;
   private final TreasuryDayClose dayClose;
 
   /** Why a scheduled run did not start. */
@@ -169,6 +172,10 @@ public class TreasuryProcessingService {
         stage(run, Stage.RESPONSES, () -> statuses.process(run));
         stage(run, Stage.RESPONSES, () -> orders.releaseFunds(run));
         stage(run, Stage.RESPONSES, () -> issues.refresh(run));
+        if (files) {
+          stage(run, Stage.RECONCILIATION, () -> reconciliation.reconcile(run));
+          stage(run, Stage.RECONCILIATION, () -> settlement.settle(run));
+        }
       }
       if (run.job == Job.END_OF_DAY) stage(run, Stage.DAY_SUMMARY, () -> dayClose.summarize(run));
       return runs.finish(run);

@@ -30,7 +30,8 @@ public record TreasuryConfiguration(
     List<ClassificationRule> classificationRules,
     List<DailyLimit> dailyLimits,
     AuthorizationRules authorization,
-    Stp stp) {
+    Stp stp,
+    Reconciliation reconciliation) {
 
   public static final int SCHEMA_VERSION = 1;
   public static final int DEFAULT_AGENT_INTERVAL_MINUTES = 15;
@@ -46,6 +47,7 @@ public record TreasuryConfiguration(
     classificationRules = copy(classificationRules);
     dailyLimits = copy(dailyLimits);
     if (stp == null) stp = new Stp(null, null, null, null, null);
+    if (reconciliation == null) reconciliation = new Reconciliation(null, null);
   }
 
   private static <T> List<T> copy(List<T> values) {
@@ -120,6 +122,20 @@ public record TreasuryConfiguration(
     public Stp {
       enabled = Boolean.TRUE.equals(enabled);
       if (environment == null) environment = Environment.DISABLED;
+    }
+  }
+
+  /**
+   * How entries of bank statements become settled movements. Without a rule, entries are matched
+   * and nothing is settled.
+   *
+   * @param settlementRule version of the accounting rule that books what the bank confirmed
+   * @param maximumDaysLater how many days after a movement its bank may book it and still be
+   *     matched without a person; the same day only when omitted
+   */
+  public record Reconciliation(String settlementRule, Integer maximumDaysLater) {
+    public Reconciliation {
+      if (maximumDaysLater == null) maximumDaysLater = 0;
     }
   }
 

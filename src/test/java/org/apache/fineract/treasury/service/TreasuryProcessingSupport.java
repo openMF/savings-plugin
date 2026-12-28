@@ -53,6 +53,7 @@ import org.apache.fineract.treasury.banorte.transport.ExchangeTransport;
 import org.apache.fineract.treasury.banorte.transport.FileVault;
 import org.apache.fineract.treasury.domain.TreasuryBatch;
 import org.apache.fineract.treasury.domain.TreasuryProcessingStatus;
+import org.apache.fineract.treasury.provider.TreasurySettlementRule;
 import org.apache.fineract.treasury.service.TreasuryProcessingData.Issue;
 import org.apache.fineract.treasury.service.TreasuryProcessingData.Job;
 import org.apache.fineract.treasury.service.TreasuryProcessingData.Run;
@@ -160,13 +161,23 @@ abstract class TreasuryProcessingSupport extends TreasuryDatabaseSupport {
   TreasuryRuns runs;
   StpIntegrationService stpIntegration;
   StpEvents stpEvents;
+  TreasuryStatements statements;
+  TreasuryReconciliationService reconciliation;
+  TreasuryReconciliationMonitor reconciled;
   TreasurySteps steps;
   private H2hProperties.Crypto crypto;
   private String ledger;
 
   @BeforeEach
   void jobs() throws Exception {
-    system = user(7, HEAD_OFFICE, ".", TreasuryAccess.PROCESS_BATCH, TreasuryAccess.CREATE_BATCH);
+    system =
+        user(
+            7,
+            HEAD_OFFICE,
+            ".",
+            TreasuryAccess.PROCESS_BATCH,
+            TreasuryAccess.CREATE_BATCH,
+            TreasuryAccess.RECONCILE_TRANSACTION);
     supervisor =
         user(
             8,
@@ -196,8 +207,12 @@ abstract class TreasuryProcessingSupport extends TreasuryDatabaseSupport {
   /** Installs the exchange for one tenant, as an administrator would, and the jobs with it. */
   void install(String tenant, Environment environment, TreasuryProcessingProperties settings) {
     var results = new HashMap<ResponseFamily, Response>();
-    for (var family : List.of(ResponseFamily.RES, ResponseFamily.RTP, ResponseFamily.SYM))
+    for (var family : List.of(ResponseFamily.RES, ResponseFamily.RTP))
       results.put(family, new Response(Protection.SIGNED_AND_ENCRYPTED, "TEST-RES-1"));
+    // The same bank could send statements that say everything about their entries.
+    results.put(
+        ResponseFamily.SYM, new Response(Protection.SIGNED_AND_ENCRYPTED, statementLayout()));
+    results.put(ResponseFamily.MT942, new Response(Protection.SIGNED_AND_ENCRYPTED, "TEST-ST-1"));
     var profile =
         new Profile(
             tenant,
@@ -217,7 +232,9 @@ abstract class TreasuryProcessingSupport extends TreasuryDatabaseSupport {
             layouts,
             List.of(
                 new SyntheticLayouts.LineResults(ResponseFamily.RES, "TEST-RES-1"),
-                new SyntheticLayouts.LineResults(ResponseFamily.SYM, "TEST-RES-1")));
+                new SyntheticLayouts.LineResults(ResponseFamily.SYM, "TEST-RES-1"),
+                new SyntheticLayouts.Statement(ResponseFamily.SYM, "TEST-ST-1"),
+                new SyntheticLayouts.Statement(ResponseFamily.MT942, "TEST-ST-1")));
     var store = new H2hFileStore(jdbc, transaction.getTransactionManager(), clock);
     var beans = new StaticListableBeanFactory();
     beans.addBean("properties", properties);
@@ -251,6 +268,14 @@ abstract class TreasuryProcessingSupport extends TreasuryDatabaseSupport {
         new TreasuryProcessingProperties(null, null, null, null, null));
   }
 
+  /** Layout of the daily statement. This one leaves out what is needed to match its entries. */
+  String statementLayout() {
+    return "TEST-RES-1";
+  }
+
+  /** Adds the accounting rules, of which the plugin is delivered with none. */
+  void installRules(StaticListableBeanFactory beans) {}
+
   /** Adds the settings and the contract of STP, which this server does not have. */
   void installStp(StaticListableBeanFactory beans) {}
 
@@ -261,6 +286,7 @@ abstract class TreasuryProcessingSupport extends TreasuryDatabaseSupport {
 
   private void wire(StaticListableBeanFactory beans, TreasuryProcessingProperties settings) {
     installStp(beans);
+    installRules(beans);
     var connection =
         new TreasuryExchange(
             beans.getBeanProvider(H2hProperties.class),
@@ -276,7 +302,8 @@ abstract class TreasuryProcessingSupport extends TreasuryDatabaseSupport {
     stpIntegration =
         new StpIntegrationService(
             beans.getBeanProvider(StpProperties.class), beans.getBeanProvider(StpProvider.class));
-    stpEvents = new StpEvents(steps, jdbc);
+    statements = new TreasuryStatements(access, steps, jdbc);
+    stpEvents = new StpEvents(steps, statements, jdbc);
     var stpOrders = new StpOrders(steps, jdbc);
     var orders =
         new StpDispatch(
@@ -309,6 +336,38 @@ abstract class TreasuryProcessingSupport extends TreasuryDatabaseSupport {
                     new StpReferenceResolver(jdbc),
                     transactions),
                 batches));
+    var settlements =
+        new TreasurySettlement(
+            access,
+            steps,
+            settings,
+            runs,
+            statements,
+            transactions,
+            batches,
+            stpOrders,
+            funds(),
+            audit,
+            beans.getBeanProvider(TreasurySettlementRule.class),
+            jdbc);
+    var matching =
+        new TreasuryReconciliation(access, steps, settings, runs, statements, transactions, audit);
+    reconciliation =
+        transactional(
+            new TreasuryReconciliationService(
+                access,
+                configurations,
+                statements,
+                matching,
+                settlements,
+                transactions,
+                batches,
+                audit,
+                jdbc));
+    reconciled =
+        transactional(
+            new TreasuryReconciliationMonitor(
+                access, configurations, statements, settlements, inbox, jdbc));
     processing =
         new TreasuryProcessingService(
             access,
@@ -323,6 +382,8 @@ abstract class TreasuryProcessingSupport extends TreasuryDatabaseSupport {
             orders,
             statuses,
             issues,
+            matching,
+            settlements,
             new TreasuryDayClose(steps, runs, preparation, jdbc));
     monitor =
         transactional(

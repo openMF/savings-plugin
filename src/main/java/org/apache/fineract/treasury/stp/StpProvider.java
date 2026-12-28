@@ -14,6 +14,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import org.apache.fineract.treasury.banorte.layout.Assurance;
+import org.apache.fineract.treasury.provider.StatementEntry;
 
 /**
  * STP as one version of its integration contract describes it, registered as a Spring bean. This
@@ -111,7 +112,7 @@ public interface StpProvider {
 
   /**
    * What STP says about a payment. There is no value for settlement: neither an answer nor a notice
-   * is proof that funds moved.
+   * is proof that funds moved. Only an entry of its statement can be.
    */
   enum Meaning {
     IN_PROCESS,
@@ -161,7 +162,12 @@ public interface StpProvider {
     /** Money that arrived for an account at the institution. */
     DEPOSIT,
     /** News about an order of ours. */
-    ORDER_STATUS
+    ORDER_STATUS,
+    /**
+     * An entry of STP's statement of the institution's own account. Only a contract that defines
+     * such a statement has them; the notices above are none.
+     */
+    STATEMENT
   }
 
   record Party(String account, String name, String institution) {
@@ -175,6 +181,7 @@ public interface StpProvider {
    * @param eventId what STP calls the event: repeated for the same one, never for another
    * @param trackingReference for orders, the one we issued; for deposits, the sender's
    * @param answer for deposits, only {@link Meaning#APPLIED} says that the money arrived
+   * @param entry what a statement says besides; for {@link Kind#STATEMENT}, and only for it
    */
   record Event(
       Kind kind,
@@ -183,11 +190,25 @@ public interface StpProvider {
       Answer answer,
       Party source,
       Party destination,
-      String concept) {
+      String concept,
+      StatementEntry entry) {
     public Event {
       Objects.requireNonNull(kind, "kind");
       Objects.requireNonNull(eventId, "eventId");
       Objects.requireNonNull(answer, "answer");
+      if ((kind == Kind.STATEMENT) != (entry != null))
+        throw new IllegalArgumentException("Statements, and nothing else, have entries.");
+    }
+
+    public Event(
+        Kind kind,
+        String eventId,
+        String trackingReference,
+        Answer answer,
+        Party source,
+        Party destination,
+        String concept) {
+      this(kind, eventId, trackingReference, answer, source, destination, concept, null);
     }
 
     @Override

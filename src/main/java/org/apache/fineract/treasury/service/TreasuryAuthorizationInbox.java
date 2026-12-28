@@ -212,6 +212,11 @@ public class TreasuryAuthorizationInbox {
     return events(Resource.TRANSACTION, transactionId, afterId, limit);
   }
 
+  /** Every decision about one entry of a bank statement, oldest first. */
+  List<Event> statementHistory(long recordId, long afterId, int limit) {
+    return events(Resource.STATEMENT_RECORD, recordId, afterId, limit);
+  }
+
   private List<Event> events(Resource resource, long id, long afterId, int limit) {
     var events = audit.history(resource, id, afterId, limit);
     var people = people(events.stream().map(TreasuryAuditEvent::actorId).toList());

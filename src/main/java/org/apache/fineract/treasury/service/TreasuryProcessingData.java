@@ -58,6 +58,8 @@ public final class TreasuryProcessingData {
     INBOUND,
     /** Bank answers carried to the movements they belong to. */
     RESPONSES,
+    /** Entries of bank statements matched with movements, and what that settles. */
+    RECONCILIATION,
     DAY_SUMMARY
   }
 
@@ -244,6 +246,8 @@ public final class TreasuryProcessingData {
    * @param nextCycle payments recorded after the cutoff, which the next daily batch takes
    * @param earlierBatchesOpen batches of earlier dates without an end
    * @param toReconcile movements of the day that the bank applied and nobody reconciled
+   * @param statements entries of bank statements for the day; null in summaries of versions that
+   *     had none
    */
   public record DayFigures(
       List<BatchTotal> batches,
@@ -253,7 +257,39 @@ public final class TreasuryProcessingData {
       int rejectedMovements,
       int openIssues,
       int earlierBatchesOpen,
-      int toReconcile) {}
+      int toReconcile,
+      StatementFigures statements) {
+    public DayFigures(
+        List<BatchTotal> batches,
+        List<MovementTotal> externalMovements,
+        int notBatched,
+        int nextCycle,
+        int rejectedMovements,
+        int openIssues,
+        int earlierBatchesOpen,
+        int toReconcile) {
+      this(
+          batches,
+          externalMovements,
+          notBatched,
+          nextCycle,
+          rejectedMovements,
+          openIssues,
+          earlierBatchesOpen,
+          toReconcile,
+          null);
+    }
+  }
+
+  /**
+   * Entries of bank statements for one day.
+   *
+   * @param matched entries that belong to a movement, whether it is settled or not
+   * @param open entries about which nobody decided yet, discrepancies included
+   * @param awaitingSettlement movements of the day that an entry confirms and that are not settled
+   */
+  public record StatementFigures(
+      int matched, int open, int discrepancies, int awaitingSettlement) {}
 
   /** Batches of the day that share a service and a state. Groups of money are never added up. */
   public record BatchTotal(
