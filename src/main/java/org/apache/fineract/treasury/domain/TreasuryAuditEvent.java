@@ -34,6 +34,8 @@ public record TreasuryAuditEvent(
     ACCESSORY,
     BATCH,
     FILE,
+    /** A spreadsheet that left the system. It is not stored, so its id is always 0. */
+    REPORT,
     /** Something the treasury jobs could not finish by themselves. */
     ISSUE,
     /** A notice of STP. */
@@ -57,6 +59,7 @@ public record TreasuryAuditEvent(
     ACCESSORY_CANCELLED,
     BATCH_CREATED,
     FILE_REGISTERED,
+    REPORT_EXPORTED,
     ITEM_RESULT_RECORDED,
     STATUS_CHANGED,
     /** Native hold on the account of the customer who pays, and its end. */
