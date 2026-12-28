@@ -27,6 +27,8 @@ import org.apache.fineract.treasury.domain.TreasuryTransactionType;
 import org.apache.fineract.treasury.service.TreasuryErrors;
 import org.apache.fineract.treasury.service.TreasuryProcessingData.Job;
 import org.apache.fineract.treasury.service.TreasuryProcessingData.Resolution;
+import org.apache.fineract.treasury.service.TreasuryReconciliationData.Finding;
+import org.apache.fineract.treasury.service.TreasuryReconciliationData.RecordResolution;
 import org.springframework.dao.ConcurrencyFailureException;
 
 /** Requests and responses shared by the treasury resources. */
@@ -91,6 +93,20 @@ final class TreasuryApi {
   record IssueRetry(Long version, String reason) {}
 
   record IssueClosing(Long version, Resolution resolution, String reason) {}
+
+  /**
+   * @param version the {@code version} of the entry that was reviewed
+   */
+  record MatchDecision(Long version, Long transactionId, String reason) {}
+
+  record RecordDispute(Long version, Finding code, String reason) {}
+
+  record RecordClosing(Long version, RecordResolution resolution, String reason) {}
+
+  /**
+   * @param version the {@code version} of the movement that was reviewed
+   */
+  record MovementDecision(Long version, String reason) {}
 
   /** Unknown fields are refused, so a caller notices that an actor or a status is not accepted. */
   static <T> T parse(String json, Class<T> type) {

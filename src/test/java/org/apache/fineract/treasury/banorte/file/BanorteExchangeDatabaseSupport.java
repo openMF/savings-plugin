@@ -128,18 +128,19 @@ abstract class BanorteExchangeDatabaseSupport {
   }
 
   private static void migrate(DataSource source) throws Exception {
-    try (var connection = source.getConnection()) {
-      var database =
-          DatabaseFactory.getInstance()
-              .findCorrectDatabaseImplementation(new JdbcConnection(connection));
-      try (var liquibase =
-          new Liquibase(
-              "db/changelog/tenant/module/savings/parts/128-banorte-h2h-exchange.xml",
-              new ClassLoaderResourceAccessor(),
-              database)) {
-        liquibase.update(new Contexts(), new LabelExpression());
+    for (String part : List.of("128-banorte-h2h-exchange.xml", "133-banorte-statement-entry.xml"))
+      try (var connection = source.getConnection()) {
+        var database =
+            DatabaseFactory.getInstance()
+                .findCorrectDatabaseImplementation(new JdbcConnection(connection));
+        try (var liquibase =
+            new Liquibase(
+                "db/changelog/tenant/module/savings/parts/" + part,
+                new ClassLoaderResourceAccessor(),
+                database)) {
+          liquibase.update(new Contexts(), new LabelExpression());
+        }
       }
-    }
   }
 
   String isolation() {

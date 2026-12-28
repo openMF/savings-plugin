@@ -31,6 +31,8 @@ import org.apache.fineract.treasury.banorte.layout.OutboundLayout;
 import org.apache.fineract.treasury.banorte.layout.RecordFormat;
 import org.apache.fineract.treasury.banorte.layout.ResponseFamily;
 import org.apache.fineract.treasury.banorte.layout.ResponseLayout;
+import org.apache.fineract.treasury.domain.TreasuryDirection;
+import org.apache.fineract.treasury.provider.StatementEntry;
 
 /**
  * Layouts made up to exercise the framework. They are NOT Banorte layouts: positions, codes and
@@ -322,6 +324,56 @@ public final class SyntheticLayouts {
 
     private static String blankToNull(String value) {
       return value.isBlank() ? null : value;
+    }
+  }
+
+  /**
+   * Entries of a statement as delimited lines: our reference, the bank's, code, amount, currency,
+   * direction (I or O), account, operation date, number of the entry, and F once it is final. Lines
+   * may end early. The first line is empty, as for any file that answers none.
+   */
+  public record Statement(ResponseFamily family, String version) implements ResponseLayout {
+    @Override
+    public Assurance assurance() {
+      return Assurance.SYNTHETIC;
+    }
+
+    @Override
+    public ParsedResponse parse(String fileName, byte[] content) {
+      return new ParsedResponse(
+          null,
+          new String(content, StandardCharsets.UTF_8)
+              .lines()
+              .skip(1)
+              .map(line -> read(fileName, (line + "||||||||||").split("\\|", -1)))
+              .toList());
+    }
+
+    private static BankRecord read(String fileName, String[] part) {
+      return new BankRecord(
+          LineResults.blankToNull(part[0]),
+          LineResults.blankToNull(part[1]),
+          LineResults.blankToNull(part[2]),
+          switch (part[2]) {
+            case "YA", "" -> Meaning.APPLIED;
+            case "NO" -> Meaning.REJECTED;
+            default -> Meaning.UNRECOGNIZED;
+          },
+          part[3].isEmpty() ? null : new BigDecimal(part[3]),
+          LineResults.blankToNull(part[4]),
+          new StatementEntry(
+              fileName,
+              LineResults.blankToNull(part[8]),
+              LineResults.blankToNull(part[6]),
+              switch (part[5]) {
+                case "I" -> TreasuryDirection.INCOMING;
+                case "O" -> TreasuryDirection.OUTGOING;
+                default -> null;
+              },
+              part[7].isEmpty() ? null : LocalDate.parse(part[7]),
+              null,
+              "SYN",
+              part[9].equals("F")));
     }
   }
 

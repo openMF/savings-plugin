@@ -140,6 +140,9 @@ class StpTransactionStatusService {
   }
 
   private Conclusion apply(TreasuryRun run, StpEvents.Row event) {
+    // The entry was kept with the notice, and reconciliation looks at it. It answers no order.
+    if (event.kind() == Kind.STATEMENT)
+      return new Conclusion(EventStatus.UNCHANGED, null, null, null, null);
     if (event.kind() == Kind.DEPOSIT) {
       var outcome = deposits.apply(event, false);
       return new Conclusion(outcome.status(), outcome.code(), null, null, outcome.transactionId());

@@ -8,12 +8,14 @@ package org.apache.fineract.treasury.banorte.file;
 
 import java.math.BigDecimal;
 import org.apache.fineract.treasury.banorte.layout.ResponseLayout.Meaning;
+import org.apache.fineract.treasury.provider.StatementEntry;
 
 /**
  * One normalized record of a bank response, for the processing that follows. Every record is kept,
  * whatever its outcome.
  *
  * @param answeredFileId outbound file the record belongs to, or null when it is not known
+ * @param entry what a statement says besides, or null
  */
 public record ResponseRecord(
     long id,
@@ -27,7 +29,8 @@ public record ResponseRecord(
     Meaning meaning,
     Outcome outcome,
     BigDecimal amount,
-    String currencyCode) {
+    String currencyCode,
+    StatementEntry entry) {
 
   public enum Outcome {
     MATCHED,

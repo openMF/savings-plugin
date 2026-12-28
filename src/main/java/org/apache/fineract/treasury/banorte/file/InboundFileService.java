@@ -330,7 +330,8 @@ public class InboundFileService {
         bank.meaning(),
         outcome,
         bank.amount(),
-        bank.currencyCode());
+        bank.currencyCode(),
+        bank.entry());
   }
 
   private static boolean isRecoverable(H2hFile file) {

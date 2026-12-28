@@ -56,6 +56,7 @@ final class TreasuryConfigurationValidator {
     validator.classificationRules();
     validator.dailyLimits();
     validator.stp();
+    validator.reconciliation();
     if (!validator.errors.isEmpty()) throw TreasuryErrors.invalid(validator.errors);
   }
 
@@ -163,6 +164,17 @@ final class TreasuryConfigurationValidator {
                         && rule.transactionType() == TreasuryTransactionType.STP_INCOMING),
         "classificationRules",
         "Deposits through STP need the rule STP / INCOMING as STP_INCOMING.");
+  }
+
+  private void reconciliation() {
+    var reconciliation = configuration.reconciliation();
+    if (reconciliation.settlementRule() != null)
+      format(
+          "reconciliation.settlementRule", reconciliation.settlementRule(), TreasuryInput.LAYOUT);
+    check(
+        reconciliation.maximumDaysLater() >= 0 && reconciliation.maximumDaysLater() <= 30,
+        "reconciliation.maximumDaysLater",
+        "Use 0-30 days.");
   }
 
   private void dailyBatch() {

@@ -1,0 +1,263 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+ Copyright since 2026 Mifos Initiative
+
+ This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy
+ of the MPL was not distributed with this file, You can obtain one at http://mozilla.org/MPL/2.0/.
+-->
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.3.xsd">
+    <!--
+     WEB-1704 BE-06: entries of bank statements, the movements they were matched with, and what was
+     booked for them. Movements keep their statuses in the table of part 127. Nothing is matched,
+     settled or enabled by this change, and no permission is added. Every *_at column holds UTC.
+    -->
+    <!-- One DDL statement per changeset, so that an interrupted startup resumes on MySQL too. -->
+
+    <!-- One row per entry, whichever file or notice brought it. What the bank said never changes; the
+         columns after content_hash are what became of it here. -->
+    <changeSet author="fineract" id="ss-133-2">
+        <createTable tableName="m_treasury_statement_record">
+            <column name="id" type="BIGINT" autoIncrement="true"><constraints nullable="false" primaryKey="true"/></column>
+            <column name="channel" type="VARCHAR(20)"><constraints nullable="false"/></column>
+            <column name="source" type="VARCHAR(10)"><constraints nullable="false"/></column>
+            <!-- The evidence: a record of a bank file, or a notice of STP. -->
+            <column name="bank_record_id" type="BIGINT"><constraints foreignKeyName="fk_tsr_bank_record" references="m_banorte_h2h_response_record(id)"/></column>
+            <column name="file_id" type="BIGINT"><constraints foreignKeyName="fk_tsr_file" references="m_banorte_h2h_file(id)"/></column>
+            <column name="line_number" type="INT"/>
+            <column name="stp_event_id" type="BIGINT"><constraints foreignKeyName="fk_tsr_stp_event" references="m_treasury_stp_event(id)"/></column>
+            <column name="statement_reference" type="VARCHAR(100)"/>
+            <column name="entry_reference" type="VARCHAR(100)"/>
+            <column name="account_reference" type="VARCHAR(100)"/>
+            <column name="direction" type="VARCHAR(10)"/>
+            <column name="currency_code" type="VARCHAR(10)"/>
+            <column name="amount" type="DECIMAL(19,6)"/>
+            <column name="operation_date" type="DATE"/>
+            <column name="value_date" type="DATE"/>
+            <column name="internal_reference" type="VARCHAR(100)"/>
+            <column name="external_reference" type="VARCHAR(100)"/>
+            <column name="operation_code" type="VARCHAR(20)"/>
+            <!-- As the bank sent it, and what its layout or contract says that it means. -->
+            <column name="result_code" type="VARCHAR(100)"/>
+            <column name="meaning" type="VARCHAR(20)"><constraints nullable="false"/></column>
+            <column name="booked" type="BOOLEAN"><constraints nullable="false"/></column>
+            <!-- Business date on which it arrived. -->
+            <column name="business_date" type="DATE"><constraints nullable="false"/></column>
+            <column name="received_at" type="DATETIME(6)"><constraints nullable="false"/></column>
+            <column name="content_hash" type="VARCHAR(64)"><constraints nullable="false"/></column>
+            <column name="status" type="VARCHAR(20)"><constraints nullable="false"/></column>
+            <column name="reason_code" type="VARCHAR(40)"/>
+            <column name="method" type="VARCHAR(10)"/>
+            <!-- The movement it concerns, and the same one again while the match is confirmed. -->
+            <column name="transaction_id" type="BIGINT"><constraints foreignKeyName="fk_tsr_transaction" references="m_treasury_transaction(id)"/></column>
+            <column name="active_transaction_id" type="BIGINT"><constraints foreignKeyName="fk_tsr_active" references="m_treasury_transaction(id)"/></column>
+            <!-- An earlier entry with the same number or the same content. -->
+            <column name="earlier_id" type="BIGINT"><constraints foreignKeyName="fk_tsr_earlier" references="m_treasury_statement_record(id)"/></column>
+            <!-- The run that decided it, or none when a person did. -->
+            <column name="execution_id" type="BIGINT"><constraints foreignKeyName="fk_tsr_execution" references="m_treasury_job_execution(id)"/></column>
+            <column name="decided_by" type="BIGINT"><constraints foreignKeyName="fk_tsr_decider" references="m_appuser(id)"/></column>
+            <column name="decided_at" type="DATETIME(6)"/>
+            <column name="version" type="BIGINT" defaultValueNumeric="0"><constraints nullable="false"/></column>
+        </createTable>
+    </changeSet>
+    <!-- Indexes on foreign keys are dropped with their table, because MySQL needs them until then. -->
+    <changeSet author="fineract" id="ss-133-3">
+        <!-- However often a run repeats, each piece of evidence is taken once. -->
+        <addUniqueConstraint tableName="m_treasury_statement_record" columnNames="bank_record_id" constraintName="uq_tsr_bank_record"/>
+        <rollback/>
+    </changeSet>
+    <changeSet author="fineract" id="ss-133-4">
+        <!-- Files are taken line by line, so the last line taken tells where to go on. -->
+        <addUniqueConstraint tableName="m_treasury_statement_record" columnNames="file_id,line_number" constraintName="uq_tsr_line"/>
+        <rollback/>
+    </changeSet>
+    <changeSet author="fineract" id="ss-133-5">
+        <addUniqueConstraint tableName="m_treasury_statement_record" columnNames="stp_event_id" constraintName="uq_tsr_stp_event"/>
+        <rollback/>
+    </changeSet>
+    <changeSet author="fineract" id="ss-133-6">
+        <!-- One kind of statement confirms a movement once. Another kind may confirm it again. -->
+        <addUniqueConstraint tableName="m_treasury_statement_record" columnNames="active_transaction_id,source" constraintName="uq_tsr_match"/>
+        <rollback/>
+    </changeSet>
+    <changeSet author="fineract" id="ss-133-7">
+        <createIndex tableName="m_treasury_statement_record" indexName="idx_tsr_status"><column name="status"/><column name="id"/></createIndex>
+        <rollback/>
+    </changeSet>
+    <changeSet author="fineract" id="ss-133-8">
+        <createIndex tableName="m_treasury_statement_record" indexName="idx_tsr_transaction"><column name="transaction_id"/><column name="status"/></createIndex>
+        <rollback/>
+    </changeSet>
+    <changeSet author="fineract" id="ss-133-9">
+        <createIndex tableName="m_treasury_statement_record" indexName="idx_tsr_date"><column name="operation_date"/><column name="account_reference"/></createIndex>
+        <rollback/>
+    </changeSet>
+    <changeSet author="fineract" id="ss-133-10">
+        <createIndex tableName="m_treasury_statement_record" indexName="idx_tsr_content"><column name="content_hash"/></createIndex>
+        <rollback/>
+    </changeSet>
+    <changeSet author="fineract" id="ss-133-11">
+        <createIndex tableName="m_treasury_statement_record" indexName="idx_tsr_entry"><column name="entry_reference"/></createIndex>
+        <rollback/>
+    </changeSet>
+    <changeSet author="fineract" id="ss-133-12">
+        <createIndex tableName="m_treasury_statement_record" indexName="idx_tsr_external"><column name="external_reference"/></createIndex>
+        <rollback/>
+    </changeSet>
+    <changeSet author="fineract" id="ss-133-13">
+        <createIndex tableName="m_treasury_statement_record" indexName="idx_tsr_internal"><column name="internal_reference"/></createIndex>
+        <rollback/>
+    </changeSet>
+    <changeSet author="fineract" id="ss-133-14">
+        <createIndex tableName="m_treasury_statement_record" indexName="idx_tsr_earlier"><column name="earlier_id"/></createIndex>
+        <rollback/>
+    </changeSet>
+    <changeSet author="fineract" id="ss-133-15">
+        <sql>
+            ALTER TABLE m_treasury_statement_record ADD CONSTRAINT ck_tsr_status CHECK (
+              ((channel = 'BANORTE' AND source IN ('SYM', 'MT942', 'CEP') AND bank_record_id IS NOT NULL AND stp_event_id IS NULL)
+                OR (channel = 'STP' AND source = 'STP' AND stp_event_id IS NOT NULL AND bank_record_id IS NULL))
+              AND status IN ('RECEIVED', 'UNMATCHED', 'SUGGESTED', 'DISCREPANCY', 'MATCHED', 'DUPLICATE', 'EXPLAINED')
+              AND ((status = 'MATCHED' AND transaction_id IS NOT NULL AND active_transaction_id = transaction_id)
+                OR (status &lt;&gt; 'MATCHED' AND active_transaction_id IS NULL))
+              AND (status = 'RECEIVED' OR (method IN ('AUTOMATIC', 'MANUAL') AND decided_by IS NOT NULL AND decided_at IS NOT NULL))
+              AND (status &lt;&gt; 'DUPLICATE' OR earlier_id IS NOT NULL));
+        </sql>
+        <!-- The constraint is dropped with its table. -->
+        <rollback/>
+    </changeSet>
+
+    <!-- Pairs a person refused, which no run proposes again. -->
+    <changeSet author="fineract" id="ss-133-16">
+        <createTable tableName="m_treasury_match_rejection">
+            <column name="id" type="BIGINT" autoIncrement="true"><constraints nullable="false" primaryKey="true"/></column>
+            <column name="record_id" type="BIGINT"><constraints nullable="false" foreignKeyName="fk_tmr_record" references="m_treasury_statement_record(id)"/></column>
+            <column name="transaction_id" type="BIGINT"><constraints nullable="false" foreignKeyName="fk_tmr_transaction" references="m_treasury_transaction(id)"/></column>
+            <column name="rejected_by" type="BIGINT"><constraints nullable="false" foreignKeyName="fk_tmr_user" references="m_appuser(id)"/></column>
+            <column name="rejected_at" type="DATETIME(6)"><constraints nullable="false"/></column>
+        </createTable>
+    </changeSet>
+    <changeSet author="fineract" id="ss-133-17">
+        <createIndex tableName="m_treasury_match_rejection" indexName="idx_tmr_pair"><column name="record_id"/><column name="transaction_id"/></createIndex>
+        <rollback/>
+    </changeSet>
+
+    <!-- What the institution's accounting rule booked. The primary key allows it once per movement. -->
+    <changeSet author="fineract" id="ss-133-18">
+        <createTable tableName="m_treasury_settlement">
+            <column name="transaction_id" type="BIGINT"><constraints nullable="false" primaryKey="true" foreignKeyName="fk_tst_transaction" references="m_treasury_transaction(id)"/></column>
+            <column name="record_id" type="BIGINT"><constraints nullable="false" foreignKeyName="fk_tst_record" references="m_treasury_statement_record(id)"/></column>
+            <column name="rule_version" type="VARCHAR(60)"><constraints nullable="false"/></column>
+            <column name="configuration_version" type="BIGINT"><constraints nullable="false"/></column>
+            <!-- References of the native entries, as a JSON array. -->
+            <column name="posting_references" type="VARCHAR(1000)"><constraints nullable="false"/></column>
+            <column name="business_date" type="DATE"><constraints nullable="false"/></column>
+            <column name="execution_id" type="BIGINT"><constraints nullable="false" foreignKeyName="fk_tst_execution" references="m_treasury_job_execution(id)"/></column>
+            <column name="settled_by" type="BIGINT"><constraints nullable="false" foreignKeyName="fk_tst_user" references="m_appuser(id)"/></column>
+            <column name="settled_at" type="DATETIME(6)"><constraints nullable="false"/></column>
+        </createTable>
+    </changeSet>
+
+    <changeSet author="fineract" id="ss-133-19" dbms="postgresql">
+        <sql splitStatements="false"><![CDATA[
+CREATE FUNCTION treasury_statement_record_final() RETURNS trigger AS $$
+BEGIN
+  IF (OLD.id, OLD.channel, OLD.source, OLD.bank_record_id, OLD.file_id, OLD.line_number, OLD.stp_event_id,
+      OLD.statement_reference, OLD.entry_reference, OLD.account_reference, OLD.direction, OLD.currency_code, OLD.amount,
+      OLD.operation_date, OLD.value_date, OLD.internal_reference, OLD.external_reference, OLD.operation_code,
+      OLD.result_code, OLD.meaning, OLD.booked, OLD.business_date, OLD.received_at, OLD.content_hash)
+     IS DISTINCT FROM
+     (NEW.id, NEW.channel, NEW.source, NEW.bank_record_id, NEW.file_id, NEW.line_number, NEW.stp_event_id,
+      NEW.statement_reference, NEW.entry_reference, NEW.account_reference, NEW.direction, NEW.currency_code, NEW.amount,
+      NEW.operation_date, NEW.value_date, NEW.internal_reference, NEW.external_reference, NEW.operation_code,
+      NEW.result_code, NEW.meaning, NEW.booked, NEW.business_date, NEW.received_at, NEW.content_hash) THEN
+    RAISE EXCEPTION 'Treasury statement records are immutable';
+  END IF;
+  RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+        ]]></sql>
+        <rollback><sql>DROP FUNCTION treasury_statement_record_final();</sql></rollback>
+    </changeSet>
+    <changeSet author="fineract" id="ss-133-20" dbms="postgresql">
+        <sql>
+            CREATE TRIGGER trg_tsr_final BEFORE UPDATE ON m_treasury_statement_record FOR EACH ROW EXECUTE FUNCTION treasury_statement_record_final();
+            CREATE TRIGGER trg_tsr_no_delete BEFORE DELETE OR TRUNCATE ON m_treasury_statement_record FOR EACH STATEMENT EXECUTE FUNCTION treasury_append_only();
+            CREATE TRIGGER trg_tmr_immutable BEFORE UPDATE OR DELETE OR TRUNCATE ON m_treasury_match_rejection FOR EACH STATEMENT EXECUTE FUNCTION treasury_append_only();
+            CREATE TRIGGER trg_tst_immutable BEFORE UPDATE OR DELETE OR TRUNCATE ON m_treasury_settlement FOR EACH STATEMENT EXECUTE FUNCTION treasury_append_only();
+        </sql>
+        <rollback>
+            <sql>DROP TRIGGER trg_tst_immutable ON m_treasury_settlement;</sql>
+            <sql>DROP TRIGGER trg_tmr_immutable ON m_treasury_match_rejection;</sql>
+            <sql>DROP TRIGGER trg_tsr_no_delete ON m_treasury_statement_record;</sql>
+            <sql>DROP TRIGGER trg_tsr_final ON m_treasury_statement_record;</sql>
+        </rollback>
+    </changeSet>
+    <changeSet author="fineract" id="ss-133-21" dbms="mysql,mariadb">
+        <sql splitStatements="false"><![CDATA[
+CREATE TRIGGER trg_tsr_final BEFORE UPDATE ON m_treasury_statement_record FOR EACH ROW
+BEGIN
+  IF NOT (OLD.id = NEW.id AND OLD.channel = NEW.channel AND OLD.source = NEW.source
+      AND OLD.bank_record_id <=> NEW.bank_record_id AND OLD.file_id <=> NEW.file_id
+      AND OLD.line_number <=> NEW.line_number AND OLD.stp_event_id <=> NEW.stp_event_id
+      AND OLD.statement_reference <=> NEW.statement_reference AND OLD.entry_reference <=> NEW.entry_reference
+      AND OLD.account_reference <=> NEW.account_reference AND OLD.direction <=> NEW.direction
+      AND OLD.currency_code <=> NEW.currency_code AND OLD.amount <=> NEW.amount
+      AND OLD.operation_date <=> NEW.operation_date AND OLD.value_date <=> NEW.value_date
+      AND OLD.internal_reference <=> NEW.internal_reference AND OLD.external_reference <=> NEW.external_reference
+      AND OLD.operation_code <=> NEW.operation_code AND OLD.result_code <=> NEW.result_code
+      AND OLD.meaning = NEW.meaning AND OLD.booked = NEW.booked AND OLD.business_date = NEW.business_date
+      AND OLD.received_at = NEW.received_at AND OLD.content_hash = NEW.content_hash) THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Treasury statement records are immutable';
+  END IF;
+END
+        ]]></sql>
+        <!-- MySQL and MariaDB drop triggers together with their tables. -->
+        <rollback/>
+    </changeSet>
+    <changeSet author="fineract" id="ss-133-22" dbms="mysql,mariadb">
+        <sql splitStatements="false">CREATE TRIGGER trg_tsr_no_delete BEFORE DELETE ON m_treasury_statement_record FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Treasury history is append-only'</sql>
+        <rollback/>
+    </changeSet>
+    <changeSet author="fineract" id="ss-133-23" dbms="mysql,mariadb">
+        <sql splitStatements="false">CREATE TRIGGER trg_tmr_no_update BEFORE UPDATE ON m_treasury_match_rejection FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Treasury history is append-only'</sql>
+        <rollback/>
+    </changeSet>
+    <changeSet author="fineract" id="ss-133-24" dbms="mysql,mariadb">
+        <sql splitStatements="false">CREATE TRIGGER trg_tmr_no_delete BEFORE DELETE ON m_treasury_match_rejection FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Treasury history is append-only'</sql>
+        <rollback/>
+    </changeSet>
+    <changeSet author="fineract" id="ss-133-25" dbms="mysql,mariadb">
+        <sql splitStatements="false">CREATE TRIGGER trg_tst_no_update BEFORE UPDATE ON m_treasury_settlement FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Treasury history is append-only'</sql>
+        <rollback/>
+    </changeSet>
+    <changeSet author="fineract" id="ss-133-26" dbms="mysql,mariadb">
+        <sql splitStatements="false">CREATE TRIGGER trg_tst_no_delete BEFORE DELETE ON m_treasury_settlement FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Treasury history is append-only'</sql>
+        <rollback/>
+    </changeSet>
+
+    <!-- The check of part 132 knew no statements. The new one accepts all that it did. -->
+    <changeSet author="fineract" id="ss-133-27">
+        <sql>ALTER TABLE m_treasury_stp_event DROP CONSTRAINT ck_tse_status;</sql>
+        <rollback>
+            <sql>
+                ALTER TABLE m_treasury_stp_event ADD CONSTRAINT ck_tse_status CHECK (
+                  source IN ('NOTICE', 'QUERY') AND kind IN ('DEPOSIT', 'ORDER_STATUS')
+                  AND ((status = 'RECEIVED' AND processed_at IS NULL)
+                    OR (status IN ('APPLIED', 'UNCHANGED', 'SUPERSEDED', 'REVIEW') AND processed_at IS NOT NULL
+                      AND execution_id IS NOT NULL)));
+            </sql>
+        </rollback>
+    </changeSet>
+    <changeSet author="fineract" id="ss-133-28">
+        <sql>
+            ALTER TABLE m_treasury_stp_event ADD CONSTRAINT ck_tse_status CHECK (
+              source IN ('NOTICE', 'QUERY') AND kind IN ('DEPOSIT', 'ORDER_STATUS', 'STATEMENT')
+              AND ((status = 'RECEIVED' AND processed_at IS NULL)
+                OR (status IN ('APPLIED', 'UNCHANGED', 'SUPERSEDED', 'REVIEW') AND processed_at IS NOT NULL
+                  AND execution_id IS NOT NULL)));
+        </sql>
+        <rollback><sql>ALTER TABLE m_treasury_stp_event DROP CONSTRAINT ck_tse_status;</sql></rollback>
+    </changeSet>
+</databaseChangeLog>
