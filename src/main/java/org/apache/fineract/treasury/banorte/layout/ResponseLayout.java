@@ -9,6 +9,7 @@ package org.apache.fineract.treasury.banorte.layout;
 import java.math.BigDecimal;
 import java.util.List;
 import java.util.Objects;
+import org.apache.fineract.treasury.provider.StatementEntry;
 
 /**
  * One version of a bank response file, registered as a Spring bean. This module registers none: see
@@ -53,6 +54,8 @@ public interface ResponseLayout {
 
   /**
    * @param internalReference our reference as echoed by the bank; may be absent or unknown
+   * @param entry what a statement says besides; null for an answer, and for a statement whose
+   *     documentation does not define it, which then cannot be matched by itself
    */
   record BankRecord(
       String internalReference,
@@ -60,9 +63,20 @@ public interface ResponseLayout {
       String resultCode,
       Meaning meaning,
       BigDecimal amount,
-      String currencyCode) {
+      String currencyCode,
+      StatementEntry entry) {
     public BankRecord {
       Objects.requireNonNull(meaning, "meaning");
+    }
+
+    public BankRecord(
+        String internalReference,
+        String externalReference,
+        String resultCode,
+        Meaning meaning,
+        BigDecimal amount,
+        String currencyCode) {
+      this(internalReference, externalReference, resultCode, meaning, amount, currencyCode, null);
     }
   }
 }

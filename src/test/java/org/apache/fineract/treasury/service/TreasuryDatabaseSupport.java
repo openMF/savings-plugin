@@ -80,6 +80,7 @@ abstract class TreasuryDatabaseSupport {
   static final String LIMITS = PARTS + "129-treasury-limit-evaluation.xml";
   static final String PROCESSING = PARTS + "130-treasury-processing.xml";
   static final String STP = PARTS + "132-treasury-stp.xml";
+  static final String ENTRIES = PARTS + "133-banorte-statement-entry.xml";
   static final long HEAD_OFFICE = 1, NORTH = 2, SOUTH = 3;
   static final long NORTH_CLIENT = 10, SOUTH_CLIENT = 11;
   static final long NORTH_LOAN = 100, SOUTH_LOAN = 101, DOLLAR_LOAN = 102;
@@ -204,7 +205,8 @@ abstract class TreasuryDatabaseSupport {
   }
 
   static void migrate(DataSource source) throws Exception {
-    for (String changelog : List.of(DOMAIN, EXCHANGE, LIMITS, PROCESSING, STP))
+    for (String changelog :
+        List.of(DOMAIN, EXCHANGE, LIMITS, PROCESSING, STP, ENTRIES))
       withLiquibase(
           source, changelog, liquibase -> liquibase.update(new Contexts(), new LabelExpression()));
   }
