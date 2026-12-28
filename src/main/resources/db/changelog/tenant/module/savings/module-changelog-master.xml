@@ -157,6 +157,7 @@
   <include file="parts/127-treasury-domain.xml" relativeToChangelogFile="true"/>
   <include file="parts/129-treasury-limit-evaluation.xml" relativeToChangelogFile="true"/>
   <include file="parts/130-treasury-processing.xml" relativeToChangelogFile="true"/>
+  <include file="parts/134-treasury-reporting.xml" relativeToChangelogFile="true"/>
   <include file="parts/131-investment-opening.xml" relativeToChangelogFile="true"/>
   <include file="parts/132-treasury-stp.xml" relativeToChangelogFile="true"/>
   <include file="parts/133-banorte-statement-entry.xml" relativeToChangelogFile="true"/>

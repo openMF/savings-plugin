@@ -15,6 +15,7 @@ import org.apache.fineract.creditproduct.CreditProductJson;
 import org.apache.fineract.treasury.domain.TreasuryAuthorizationStatus;
 import org.apache.fineract.treasury.domain.TreasuryChannel;
 import org.apache.fineract.treasury.domain.TreasuryClassification;
+import org.apache.fineract.treasury.domain.TreasuryConfiguration;
 import org.apache.fineract.treasury.domain.TreasuryProcessingStatus;
 import org.apache.fineract.treasury.service.TreasuryProcessingData.BatchTotal;
 import org.apache.fineract.treasury.service.TreasuryProcessingData.DayFigures;
@@ -60,7 +61,7 @@ class TreasuryDayClose {
     var status =
         steps.commit(
             () -> {
-              var figures = figures(run);
+              var figures = figures(run.configuration(), run.businessDate);
               var conditions = conditions(figures, run.failure != null);
               jdbc.update(
                   "INSERT INTO m_treasury_day_summary(execution_id, business_date, status,"
@@ -120,8 +121,8 @@ class TreasuryDayClose {
     };
   }
 
-  private DayFigures figures(TreasuryRun run) {
-    LocalDate day = run.businessDate;
+  /** Counts the business date as it stands at this moment, and writes nothing. */
+  DayFigures figures(TreasuryConfiguration configuration, LocalDate day) {
     return new DayFigures(
         jdbc.query(
             "SELECT service_code, classification, channel, currency_code, processing_status,"
@@ -158,8 +159,8 @@ class TreasuryDayClose {
                     rs.getInt("transactions"),
                     rs.getBigDecimal("amount")),
             day),
-        preparation.waiting(run.configuration(), day, true),
-        preparation.waiting(run.configuration(), day, false),
+        preparation.waiting(configuration, day, true),
+        preparation.waiting(configuration, day, false),
         count(
             "m_treasury_batch_item i JOIN m_treasury_batch b ON b.id = i.batch_id WHERE"
                 + " b.business_date = ? AND"
@@ -175,9 +176,10 @@ class TreasuryDayClose {
         count(
             "m_treasury_transaction t WHERE"
                 + TreasuryProcessingMonitor.TO_RECONCILE
-                + " AND ((t.execution_mode = 'EXTERNAL' AND t.business_date = ?) OR EXISTS (SELECT"
-                + " 1 FROM m_treasury_batch_item i JOIN m_treasury_batch b ON b.id = i.batch_id"
-                + " WHERE i.active_transaction_id = t.id AND b.business_date = ?))",
+                + " AND ((t.business_date = ? AND (t.execution_mode = 'EXTERNAL' OR"
+                + " t.reconciliation_status = 'DISCREPANCY')) OR EXISTS (SELECT 1 FROM"
+                + " m_treasury_batch_item i JOIN m_treasury_batch b ON b.id = i.batch_id WHERE"
+                + " i.active_transaction_id = t.id AND b.business_date = ?))",
             day,
             day),
         new StatementFigures(

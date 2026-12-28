@@ -261,7 +261,8 @@ class TreasuryMigrationIntegrationTest extends TreasuryDatabaseSupport {
         "UPDATE m_treasury_stp_payment SET beneficiary_account = '999180000000000219'",
         "DELETE FROM m_treasury_stp_payment",
         "DELETE FROM m_treasury_stp_event",
-        "TRUNCATE m_treasury_stp_event",
+        // Statement records refer to it, and without them PostgreSQL refuses before any trigger.
+        "TRUNCATE m_treasury_stp_event CASCADE",
         "DELETE FROM m_treasury_statement_record",
         "UPDATE m_treasury_match_rejection SET rejected_by = 2",
         "DELETE FROM m_treasury_match_rejection",

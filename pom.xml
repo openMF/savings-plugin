@@ -34,6 +34,8 @@
       <testcontainers.version>1.21.4</testcontainers.version>
       <mockito.version>5.17.0</mockito.version>
       <mapstruct.version>1.6.3</mapstruct.version>
+      <!-- The version Fineract ships for its own spreadsheets. -->
+      <poi.version>6.0.0</poi.version>
       <bouncycastle.version>1.83</bouncycastle.version>
       <testcontainers.version>2.0.5</testcontainers.version>
       <rest-assured.version>6.3.0</rest-assured.version>
@@ -160,6 +162,18 @@
         <groupId>org.apache.pdfbox</groupId>
         <artifactId>pdfbox</artifactId>
         <version>3.0.8</version>
+      </dependency>
+      <!-- Spreadsheets. Fineract already contains it with the full schemas, which replace the lite ones. -->
+      <dependency>
+        <groupId>org.apache.poi</groupId>
+        <artifactId>poi-ooxml</artifactId>
+        <version>${poi.version}</version>
+        <exclusions>
+          <exclusion>
+            <groupId>org.apache.poi</groupId>
+            <artifactId>poi-ooxml-lite</artifactId>
+          </exclusion>
+        </exclusions>
       </dependency>
       <dependency>
         <groupId>com.google.code.gson</groupId>

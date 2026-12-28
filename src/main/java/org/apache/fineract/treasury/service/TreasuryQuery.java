@@ -8,16 +8,22 @@ package org.apache.fineract.treasury.service;
 
 import static org.apache.fineract.treasury.service.TreasuryErrors.invalid;
 
+import java.sql.ResultSet;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.regex.Pattern;
 import org.apache.fineract.infrastructure.core.service.Page;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowCallbackHandler;
 import org.springframework.jdbc.core.RowMapper;
 
 /** A FROM and WHERE clause that grows with the filters in use, and its pages. */
 public final class TreasuryQuery {
+  private static final Pattern REFERENCE = Pattern.compile("[A-Za-z0-9._:-]{1,100}");
+  private static final int FETCHED_AT_ONCE = 500;
+
   private final StringBuilder sql;
   private final List<Object> arguments;
 
@@ -46,12 +52,56 @@ public final class TreasuryQuery {
     return this;
   }
 
+  /** Adds a condition that compares several values, or the same one more than once. */
+  TreasuryQuery with(String condition, Object... values) {
+    sql.append(" AND ").append(condition);
+    arguments.addAll(List.of(values));
+    return this;
+  }
+
+  /** Adds a search for a part of a reference in any of the columns. */
+  TreasuryQuery containing(String field, String part, String... columns) {
+    if (part == null) return this;
+    TreasuryInput.matching(field, part, REFERENCE);
+    // The underscore is the only allowed character that LIKE would treat as a wildcard.
+    String pattern = "%" + part.toUpperCase(Locale.ROOT).replace("_", "!_") + "%";
+    List<String> conditions = new ArrayList<>();
+    for (String column : columns) {
+      conditions.add("UPPER(" + column + ") LIKE ? ESCAPE '!'");
+      arguments.add(pattern);
+    }
+    sql.append(" AND (").append(String.join(" OR ", conditions)).append(")");
+    return this;
+  }
+
   /** Adds a condition of the filters in another clause, unless there are none. */
   TreasuryQuery andExists(String from, TreasuryQuery other) {
     if (other.arguments.isEmpty()) return this;
     sql.append(" AND EXISTS (SELECT 1").append(from).append(other.sql).append(")");
     arguments.addAll(other.arguments);
     return this;
+  }
+
+  /** All rows of a question whose answer is small by its nature, such as totals. */
+  <T> List<T> list(JdbcTemplate jdbc, String select, String rest, RowMapper<T> mapper) {
+    return jdbc.query(select + sql + rest, mapper, arguments.toArray());
+  }
+
+  /**
+   * Hands over one row after another without keeping them. The driver only does so inside a
+   * transaction, and no other statement may run on the connection meanwhile.
+   */
+  void each(JdbcTemplate jdbc, String select, String rest, RowCallbackHandler handler) {
+    jdbc.query(
+        connection -> {
+          var statement =
+              connection.prepareStatement(
+                  select + sql + rest, ResultSet.TYPE_FORWARD_ONLY, ResultSet.CONCUR_READ_ONLY);
+          statement.setFetchSize(FETCHED_AT_ONCE);
+          for (int i = 0; i < arguments.size(); i++) statement.setObject(i + 1, arguments.get(i));
+          return statement;
+        },
+        handler);
   }
 
   <T> Page<T> page(
