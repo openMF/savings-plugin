@@ -253,7 +253,8 @@ class TreasuryReconciliationIntegrationTest extends TreasuryProcessingSupport {
     assertEquals(List.of(Blocker.EVIDENCE_NOT_BOOKED), blockers(id(batch, 0)));
     // Another kind of statement confirms one, and the same kind books the other one.
     statement("day.SYM", debit(batch, 0, "10", "S-1"));
-    statement("night.MT942", second + "|F");
+    // Not "night": a name that starts with NI is that of a payroll file, which is refused.
+    statement("evening.MT942", second + "|F");
     next();
     assertEquals(
         List.of("DUPLICATE:ENTRY_REPEATED", "MATCHED", "MATCHED", "MATCHED"),
