@@ -45,7 +45,8 @@ public class OnboardingCasesApiResource {
       description =
           "Returns office-scoped enrollment cases with Fineract lifecycle and savings-plugin KYC"
               + " evidence. A clientId request also returns the four-stage enrollment dashboard"
-              + " with CRM source availability and Mifos activation status.")
+              + " with CRM source availability, Mifos activation status, timeline, and the status"
+              + " of the file index, its retention and the C-0441 data.")
   public Page<EnrollmentCaseData> retrieveEnrollmentCases(
       @BeanParam final EnrollmentCasesRequest request) {
     context.authenticatedUser().validateHasReadPermission(RESOURCE_NAME_FOR_PERMISSIONS);

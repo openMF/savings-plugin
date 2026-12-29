@@ -17,16 +17,24 @@ import org.apache.fineract.infrastructure.core.service.ThreadLocalContextUtil;
 import org.apache.fineract.onboarding.data.EnrollmentAgingData;
 import org.apache.fineract.onboarding.data.EnrollmentCaseData;
 import org.apache.fineract.onboarding.data.EnrollmentDashboardData;
+import org.apache.fineract.onboarding.data.EnrollmentDashboardData.C0441Data;
+import org.apache.fineract.onboarding.data.EnrollmentDashboardData.C0441Status;
 import org.apache.fineract.onboarding.data.EnrollmentDashboardData.DecisionData;
+import org.apache.fineract.onboarding.data.EnrollmentDashboardData.RetentionData;
+import org.apache.fineract.onboarding.data.EnrollmentDashboardData.RetentionStatus;
 import org.apache.fineract.onboarding.data.EnrollmentDashboardData.SourceStatus;
 import org.apache.fineract.onboarding.data.EnrollmentDashboardData.Stage;
 import org.apache.fineract.onboarding.data.EnrollmentDashboardData.StageData;
 import org.apache.fineract.onboarding.data.EnrollmentDashboardData.Status;
+import org.apache.fineract.onboarding.data.EnrollmentDashboardData.TimelineEventData;
+import org.apache.fineract.onboarding.service.EnrollmentProjectionReader.C0441;
 import org.apache.fineract.onboarding.service.EnrollmentProjectionReader.ClientScope;
 import org.apache.fineract.onboarding.service.EnrollmentProjectionReader.HumanDecision;
 import org.apache.fineract.onboarding.service.EnrollmentProjectionReader.PipelineState;
+import org.apache.fineract.onboarding.service.EnrollmentProjectionReader.Retention;
 import org.apache.fineract.onboarding.service.EnrollmentProjectionReader.Snapshot;
 import org.apache.fineract.onboarding.service.EnrollmentProjectionReader.StageEvidence;
+import org.apache.fineract.onboarding.service.EnrollmentProjectionReader.TimelineEvent;
 import org.apache.fineract.portfolio.client.domain.ClientStatus;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Component;
@@ -36,6 +44,13 @@ import org.springframework.stereotype.Component;
 class EnrollmentDashboardService {
 
   private static final Duration MAX_PROJECTION_AGE = Duration.ofMinutes(1);
+
+  /**
+   * A 128-bit digest in hexadecimal. Eight visible characters of anything shorter could identify
+   * the client, for example if the source sent an unhashed CURP (18 characters).
+   */
+  private static final int MIN_MASKABLE_ID_HASH_LENGTH = 32;
+
   private static final String TIMELINE_SOURCE = "TWENTY_CRM_TIMELINE";
   private static final EnrollmentAgingData UNKNOWN_AGING =
       new EnrollmentAgingData(null, "UNKNOWN", null);
@@ -103,7 +118,79 @@ class EnrollmentDashboardService {
         Arrays.stream(Stage.values())
             .map(stage -> stageData(stage, state, status, snapshot, now))
             .toList(),
-        decisions(snapshot.humanDecisions()));
+        decisions(snapshot.humanDecisions()),
+        snapshot.applicationId(),
+        maskIdHash(snapshot.idHash()),
+        timeline(snapshot.timeline()),
+        EnrollmentFileIndexAssembler.summary(snapshot),
+        retention(snapshot.retention()),
+        c0441(snapshot.c0441()));
+  }
+
+  static String maskIdHash(String idHash) {
+    final String value = StringUtils.trimToEmpty(idHash);
+    return value.length() < MIN_MASKABLE_ID_HASH_LENGTH
+        ? null
+        : value.substring(0, 4) + "…" + value.substring(value.length() - 4);
+  }
+
+  private static List<TimelineEventData> timeline(List<TimelineEvent> events) {
+    if (events == null) {
+      return null;
+    }
+    return events.stream()
+        .filter(event -> event.occurredAt() != null)
+        .sorted(Comparator.comparing(TimelineEvent::occurredAt).reversed())
+        .map(
+            event ->
+                new TimelineEventData(
+                    timestamp(event.occurredAt()),
+                    event.stage(),
+                    event.title(),
+                    event.actor(),
+                    event.humanDecision(),
+                    event.source()))
+        .toList();
+  }
+
+  /** The orchestrator calculates retainUntil; nothing is derived from the other dates here. */
+  private static RetentionData retention(Retention retention) {
+    if (retention == null) {
+      return null;
+    }
+    if (Boolean.FALSE.equals(retention.applicable())) {
+      return new RetentionData(RetentionStatus.NOT_APPLICABLE, null, null, null);
+    }
+    final RetentionStatus status;
+    if (retention.applicable() == null) {
+      status = RetentionStatus.UNKNOWN;
+    } else if (retention.obligationsCeasedOn() == null) {
+      status = RetentionStatus.NOT_STARTED;
+    } else if (retention.retainUntil() == null) {
+      status = RetentionStatus.UNKNOWN;
+    } else {
+      status = RetentionStatus.ACTIVE;
+    }
+    return new RetentionData(
+        status,
+        status == RetentionStatus.ACTIVE ? retention.retainUntil().toString() : null,
+        retention.extended(),
+        Boolean.TRUE.equals(retention.extended()) ? retention.extensionReason() : null);
+  }
+
+  private static C0441Data c0441(C0441 c0441) {
+    if (c0441 == null) {
+      return null;
+    }
+    final C0441Status status;
+    if (Boolean.FALSE.equals(c0441.applicable())) {
+      status = C0441Status.NOT_APPLICABLE;
+    } else if (c0441.applicable() == null || c0441.dataComplete() == null) {
+      status = C0441Status.UNKNOWN;
+    } else {
+      status = c0441.dataComplete() ? C0441Status.COMPLETE : C0441Status.INCOMPLETE;
+    }
+    return new C0441Data(status);
   }
 
   private static StageData stageData(
@@ -207,6 +294,12 @@ class EnrollmentDashboardService {
                         null,
                         UNKNOWN_AGING))
             .toList(),
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
         null);
   }
 

@@ -11,6 +11,7 @@ import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.everyItem;
+import static org.hamcrest.Matchers.hasEntry;
 import static org.hamcrest.Matchers.hasItems;
 import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.notNullValue;
@@ -242,14 +243,19 @@ class OnboardingCasesApiHttpIntegrationTest extends SavingsIntegrationTestBase {
             "pageItems[0].enrollmentDashboard.stages.aging.trafficLight",
             everyItem(equalTo("UNKNOWN")))
         .body("pageItems[0].enrollmentDashboard.humanDecisions", equalTo(null))
+        .body("pageItems[0].enrollmentDashboard", hasEntry("applicationId", null))
+        .body("pageItems[0].enrollmentDashboard", hasEntry("maskedIdHash", null))
+        .body("pageItems[0].enrollmentDashboard", hasEntry("timeline", null))
+        .body("pageItems[0].enrollmentDashboard", hasEntry("fileIndexSummary", null))
+        .body("pageItems[0].enrollmentDashboard", hasEntry("retention", null))
+        .body("pageItems[0].enrollmentDashboard", hasEntry("c0441", null))
         .body(not(containsString("1987-07-13")))
         .body(not(containsString("\"dateOfBirth\"")))
         .body(not(containsString("\"curp\"")))
         .body(not(containsString("\"rfc\"")))
         .body(not(containsString("\"documents\"")))
         .body(not(containsString("\"bankStatements\"")))
-        .body(not(containsString("\"idHash\"")))
-        .body(not(containsString("\"applicationId\"")));
+        .body(not(containsString("\"idHash\"")));
   }
 
   @Test
