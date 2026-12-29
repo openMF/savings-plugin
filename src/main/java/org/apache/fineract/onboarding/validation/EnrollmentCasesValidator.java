@@ -20,7 +20,7 @@ public class EnrollmentCasesValidator {
 
   public static final int DEFAULT_LIMIT = 50;
   public static final int MAX_LIMIT = 500;
-  private static final String SUPPORTED_VIEW = "enrollment";
+  public static final String SUPPORTED_VIEW = "enrollment";
 
   public EnrollmentCasesCriteria validate(final EnrollmentCasesRequest request) {
     if (request == null) {
@@ -49,8 +49,7 @@ public class EnrollmentCasesValidator {
       throw new PlatformApiDataValidationException(errors);
     }
 
-    return new EnrollmentCasesCriteria(
-        SUPPORTED_VIEW, request.getClientId(), limit, offset);
+    return new EnrollmentCasesCriteria(SUPPORTED_VIEW, request.getClientId(), limit, offset);
   }
 
   private void addError(

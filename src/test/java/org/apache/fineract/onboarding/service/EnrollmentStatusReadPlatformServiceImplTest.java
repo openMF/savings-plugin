@@ -18,6 +18,7 @@ import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import java.sql.Date;
@@ -27,15 +28,20 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import org.apache.fineract.infrastructure.core.service.Page;
 import org.apache.fineract.infrastructure.core.service.database.DatabaseSpecificSQLGenerator;
 import org.apache.fineract.infrastructure.security.service.PlatformSecurityContext;
 import org.apache.fineract.onboarding.data.EnrollmentAgingData;
 import org.apache.fineract.onboarding.data.EnrollmentCaseData;
 import org.apache.fineract.onboarding.data.EnrollmentCasesRequest;
+import org.apache.fineract.onboarding.data.EnrollmentFileIndexData.AccessData;
+import org.apache.fineract.onboarding.data.EnrollmentFileIndexData.FileResource;
 import org.apache.fineract.onboarding.data.EnrollmentStageData;
+import org.apache.fineract.onboarding.service.EnrollmentProjectionReader.PipelineState;
 import org.apache.fineract.onboarding.validation.EnrollmentCasesValidator;
 import org.apache.fineract.organisation.office.domain.Office;
+import org.apache.fineract.portfolio.client.exception.ClientNotFoundException;
 import org.apache.fineract.useradministration.domain.AppUser;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -48,6 +54,7 @@ class EnrollmentStatusReadPlatformServiceImplTest {
   private NamedParameterJdbcTemplate jdbcTemplate;
   private AppUser user;
   private EnrollmentDashboardService dashboard;
+  private EnrollmentFileAccessLog accessLog;
   private EnrollmentStatusReadPlatformServiceImpl service;
 
   @BeforeEach
@@ -56,6 +63,7 @@ class EnrollmentStatusReadPlatformServiceImplTest {
     final PlatformSecurityContext context = mock(PlatformSecurityContext.class);
     user = mock(AppUser.class);
     dashboard = mock(EnrollmentDashboardService.class);
+    accessLog = mock(EnrollmentFileAccessLog.class);
     final Office office = mock(Office.class);
     final DatabaseSpecificSQLGenerator sqlGenerator = mock(DatabaseSpecificSQLGenerator.class);
     when(context.authenticatedUser()).thenReturn(user);
@@ -67,7 +75,12 @@ class EnrollmentStatusReadPlatformServiceImplTest {
                 "LIMIT " + invocation.getArgument(0) + " OFFSET " + invocation.getArgument(1));
     service =
         new EnrollmentStatusReadPlatformServiceImpl(
-            jdbcTemplate, context, sqlGenerator, new EnrollmentCasesValidator(), dashboard);
+            jdbcTemplate,
+            context,
+            sqlGenerator,
+            new EnrollmentCasesValidator(),
+            dashboard,
+            accessLog);
   }
 
   @Test
@@ -113,6 +126,59 @@ class EnrollmentStatusReadPlatformServiceImplTest {
     assertTrue(dataSql.getValue().contains("AND newer.id > v.id"));
     assertTrue(dataSql.getValue().contains("AND c.id = :clientId"));
     assertEquals(11L, parameters.getValue().get("clientId"));
+  }
+
+  @Test
+  void aFileIndexIsReturnedWithTheAccessThatWasLogged() {
+    var access =
+        new AccessData("2026-12-16T12:00:00Z", "A. User", "Auditor", FileResource.FILE_INDEX);
+    when(jdbcTemplate.queryForObject(any(String.class), anyMap(), eq(Long.class))).thenReturn(1L);
+    when(dashboard.currentSnapshot(11L))
+        .thenReturn(
+            Optional.of(
+                EnrollmentSnapshotFixtures.snapshot(PipelineState.WON)
+                    .fileIndex(List.of())
+                    .build()));
+    when(accessLog.record(
+            user, 11L, EnrollmentSnapshotFixtures.APPLICATION_ID, FileResource.FILE_INDEX))
+        .thenReturn(List.of(access))
+        .thenThrow(new IllegalStateException("log unavailable"));
+
+    var index = service.retrieveFileIndex(11L);
+
+    assertEquals(List.of(), index.entries());
+    assertEquals(List.of(access), index.accessLog());
+    verify(user).validateHasReadPermission("CLIENT");
+    verify(user).validateHasReadPermission("ENROLLMENT_STATUS");
+    final ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
+    verify(jdbcTemplate).queryForObject(sql.capture(), anyMap(), eq(Long.class));
+    assertTrue(sql.getValue().contains("transfer_o.hierarchy LIKE :officeHierarchy"));
+    assertTrue(sql.getValue().contains("AND c.id = :clientId"));
+
+    assertThrows(IllegalStateException.class, () -> service.retrieveFileIndex(11L));
+  }
+
+  @Test
+  void withoutACurrentProjectionTheFileIndexIsUnknownAndNothingIsLogged() {
+    when(jdbcTemplate.queryForObject(any(String.class), anyMap(), eq(Long.class))).thenReturn(1L);
+    when(dashboard.currentSnapshot(11L)).thenReturn(Optional.empty());
+
+    assertEquals(EnrollmentFileIndexAssembler.UNKNOWN, service.retrieveFileIndex(11L));
+
+    verifyNoInteractions(accessLog);
+  }
+
+  @Test
+  void aFileIndexOutOfScopeOrForbiddenIsNeitherReadNorLogged() {
+    when(jdbcTemplate.queryForObject(any(String.class), anyMap(), eq(Long.class))).thenReturn(0L);
+    assertThrows(ClientNotFoundException.class, () -> service.retrieveFileIndex(11L));
+
+    for (String permission : List.of("ENROLLMENT_STATUS", "CLIENT")) {
+      doThrow(new SecurityException("denied")).when(user).validateHasReadPermission(permission);
+      assertThrows(SecurityException.class, () -> service.retrieveFileIndex(11L));
+    }
+
+    verifyNoInteractions(dashboard, accessLog);
   }
 
   @Test

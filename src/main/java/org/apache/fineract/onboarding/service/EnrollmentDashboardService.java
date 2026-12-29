@@ -11,22 +11,31 @@ import java.time.Instant;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.fineract.infrastructure.core.service.ThreadLocalContextUtil;
 import org.apache.fineract.onboarding.data.EnrollmentAgingData;
 import org.apache.fineract.onboarding.data.EnrollmentCaseData;
 import org.apache.fineract.onboarding.data.EnrollmentDashboardData;
+import org.apache.fineract.onboarding.data.EnrollmentDashboardData.C0441Data;
+import org.apache.fineract.onboarding.data.EnrollmentDashboardData.C0441Status;
 import org.apache.fineract.onboarding.data.EnrollmentDashboardData.DecisionData;
+import org.apache.fineract.onboarding.data.EnrollmentDashboardData.RetentionData;
+import org.apache.fineract.onboarding.data.EnrollmentDashboardData.RetentionStatus;
 import org.apache.fineract.onboarding.data.EnrollmentDashboardData.SourceStatus;
 import org.apache.fineract.onboarding.data.EnrollmentDashboardData.Stage;
 import org.apache.fineract.onboarding.data.EnrollmentDashboardData.StageData;
 import org.apache.fineract.onboarding.data.EnrollmentDashboardData.Status;
+import org.apache.fineract.onboarding.data.EnrollmentDashboardData.TimelineEventData;
+import org.apache.fineract.onboarding.service.EnrollmentProjectionReader.C0441;
 import org.apache.fineract.onboarding.service.EnrollmentProjectionReader.ClientScope;
 import org.apache.fineract.onboarding.service.EnrollmentProjectionReader.HumanDecision;
 import org.apache.fineract.onboarding.service.EnrollmentProjectionReader.PipelineState;
+import org.apache.fineract.onboarding.service.EnrollmentProjectionReader.Retention;
 import org.apache.fineract.onboarding.service.EnrollmentProjectionReader.Snapshot;
 import org.apache.fineract.onboarding.service.EnrollmentProjectionReader.StageEvidence;
+import org.apache.fineract.onboarding.service.EnrollmentProjectionReader.TimelineEvent;
 import org.apache.fineract.portfolio.client.domain.ClientStatus;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Component;
@@ -36,6 +45,13 @@ import org.springframework.stereotype.Component;
 class EnrollmentDashboardService {
 
   private static final Duration MAX_PROJECTION_AGE = Duration.ofMinutes(1);
+
+  /**
+   * A 128-bit digest in hexadecimal. Eight visible characters of anything shorter could identify
+   * the client, for example if the source sent an unhashed CURP (18 characters).
+   */
+  private static final int MIN_MASKABLE_ID_HASH_LENGTH = 32;
+
   private static final String TIMELINE_SOURCE = "TWENTY_CRM_TIMELINE";
   private static final EnrollmentAgingData UNKNOWN_AGING =
       new EnrollmentAgingData(null, "UNKNOWN", null);
@@ -43,16 +59,10 @@ class EnrollmentDashboardService {
   private final ObjectProvider<EnrollmentProjectionReader> readers;
 
   EnrollmentDashboardData retrieve(EnrollmentCaseData client) {
-    final var reader = readers.getIfAvailable();
-    final var tenant = ThreadLocalContextUtil.getTenant();
-    if (reader == null || tenant == null || StringUtils.isBlank(tenant.getTenantIdentifier())) {
-      return withoutProjection(client, SourceStatus.UNAVAILABLE, null);
-    }
-
-    final var scope = new ClientScope(tenant.getTenantIdentifier(), client.clientId());
+    final var scope = scope(client.clientId());
     final Snapshot snapshot;
     try {
-      snapshot = reader.find(scope).orElse(null);
+      snapshot = find(scope);
     } catch (EnrollmentProjectionReader.UnavailableException e) {
       return withoutProjection(client, SourceStatus.UNAVAILABLE, null);
     }
@@ -60,22 +70,57 @@ class EnrollmentDashboardService {
     return assemble(client, scope, snapshot, Instant.now());
   }
 
-  static EnrollmentDashboardData assemble(
-      EnrollmentCaseData client, ClientScope scope, Snapshot snapshot, Instant now) {
+  /** The snapshot that the dashboard would show as AVAILABLE, if there is one. */
+  Optional<Snapshot> currentSnapshot(Long clientId) {
+    final var scope = scope(clientId);
+    try {
+      return Optional.ofNullable(find(scope))
+          .filter(
+              snapshot ->
+                  assess(clientId, scope, snapshot, Instant.now()) == SourceStatus.AVAILABLE);
+    } catch (EnrollmentProjectionReader.UnavailableException e) {
+      return Optional.empty();
+    }
+  }
+
+  private static ClientScope scope(Long clientId) {
+    final var tenant = ThreadLocalContextUtil.getTenant();
+    return new ClientScope(tenant == null ? null : tenant.getTenantIdentifier(), clientId);
+  }
+
+  private Snapshot find(ClientScope scope) {
+    final var reader = readers.getIfAvailable();
+    if (reader == null || StringUtils.isBlank(scope.tenantIdentifier())) {
+      throw new EnrollmentProjectionReader.UnavailableException();
+    }
+    return reader.find(scope).orElse(null);
+  }
+
+  private static SourceStatus assess(
+      Long clientId, ClientScope scope, Snapshot snapshot, Instant now) {
     if (snapshot == null
         || !scope.equals(snapshot.client())
-        || !client.clientId().equals(scope.clientId())
-        || StringUtils.isBlank(snapshot.applicationId())
+        || !clientId.equals(scope.clientId())
+        || StringUtils.isAnyBlank(snapshot.applicationId(), snapshot.idHash())
         || (snapshot.linkedMifosClientId() != null
-            && !client.clientId().equals(snapshot.linkedMifosClientId()))) {
-      return withoutProjection(client, SourceStatus.MISSING, null);
+            && !clientId.equals(snapshot.linkedMifosClientId()))) {
+      return SourceStatus.MISSING;
     }
     final Instant observedAt = snapshot.observedAt();
     if (observedAt == null || observedAt.isAfter(now)) {
-      return withoutProjection(client, SourceStatus.UNAVAILABLE, null);
+      return SourceStatus.UNAVAILABLE;
     }
-    if (Duration.between(observedAt, now).compareTo(MAX_PROJECTION_AGE) > 0) {
-      return withoutProjection(client, SourceStatus.STALE, observedAt);
+    return Duration.between(observedAt, now).compareTo(MAX_PROJECTION_AGE) > 0
+        ? SourceStatus.STALE
+        : SourceStatus.AVAILABLE;
+  }
+
+  static EnrollmentDashboardData assemble(
+      EnrollmentCaseData client, ClientScope scope, Snapshot snapshot, Instant now) {
+    final SourceStatus sourceStatus = assess(client.clientId(), scope, snapshot, now);
+    if (sourceStatus != SourceStatus.AVAILABLE) {
+      return withoutProjection(
+          client, sourceStatus, sourceStatus == SourceStatus.STALE ? snapshot.observedAt() : null);
     }
 
     final var state = snapshot.state() == null ? PipelineState.UNKNOWN : snapshot.state();
@@ -94,7 +139,7 @@ class EnrollmentDashboardService {
         };
     return new EnrollmentDashboardData(
         SourceStatus.AVAILABLE,
-        timestamp(observedAt),
+        timestamp(snapshot.observedAt()),
         status,
         currentStage,
         state.name(),
@@ -103,7 +148,79 @@ class EnrollmentDashboardService {
         Arrays.stream(Stage.values())
             .map(stage -> stageData(stage, state, status, snapshot, now))
             .toList(),
-        decisions(snapshot.humanDecisions()));
+        decisions(snapshot.humanDecisions()),
+        snapshot.applicationId(),
+        maskIdHash(snapshot.idHash()),
+        timeline(snapshot.timeline()),
+        EnrollmentFileIndexAssembler.summary(snapshot),
+        retention(snapshot.retention()),
+        c0441(snapshot.c0441()));
+  }
+
+  static String maskIdHash(String idHash) {
+    final String value = StringUtils.trimToEmpty(idHash);
+    return value.length() < MIN_MASKABLE_ID_HASH_LENGTH
+        ? null
+        : value.substring(0, 4) + "…" + value.substring(value.length() - 4);
+  }
+
+  private static List<TimelineEventData> timeline(List<TimelineEvent> events) {
+    if (events == null) {
+      return null;
+    }
+    return events.stream()
+        .filter(event -> event.occurredAt() != null)
+        .sorted(Comparator.comparing(TimelineEvent::occurredAt).reversed())
+        .map(
+            event ->
+                new TimelineEventData(
+                    timestamp(event.occurredAt()),
+                    event.stage(),
+                    event.title(),
+                    event.actor(),
+                    event.humanDecision(),
+                    event.source()))
+        .toList();
+  }
+
+  /** The orchestrator calculates retainUntil; nothing is derived from the other dates here. */
+  private static RetentionData retention(Retention retention) {
+    if (retention == null) {
+      return null;
+    }
+    if (Boolean.FALSE.equals(retention.applicable())) {
+      return new RetentionData(RetentionStatus.NOT_APPLICABLE, null, null, null);
+    }
+    final RetentionStatus status;
+    if (retention.applicable() == null) {
+      status = RetentionStatus.UNKNOWN;
+    } else if (retention.obligationsCeasedOn() == null) {
+      status = RetentionStatus.NOT_STARTED;
+    } else if (retention.retainUntil() == null) {
+      status = RetentionStatus.UNKNOWN;
+    } else {
+      status = RetentionStatus.ACTIVE;
+    }
+    return new RetentionData(
+        status,
+        status == RetentionStatus.ACTIVE ? retention.retainUntil().toString() : null,
+        retention.extended(),
+        Boolean.TRUE.equals(retention.extended()) ? retention.extensionReason() : null);
+  }
+
+  private static C0441Data c0441(C0441 c0441) {
+    if (c0441 == null) {
+      return null;
+    }
+    final C0441Status status;
+    if (Boolean.FALSE.equals(c0441.applicable())) {
+      status = C0441Status.NOT_APPLICABLE;
+    } else if (c0441.applicable() == null || c0441.dataComplete() == null) {
+      status = C0441Status.UNKNOWN;
+    } else {
+      status = c0441.dataComplete() ? C0441Status.COMPLETE : C0441Status.INCOMPLETE;
+    }
+    return new C0441Data(status);
   }
 
   private static StageData stageData(
@@ -207,6 +324,12 @@ class EnrollmentDashboardService {
                         null,
                         UNKNOWN_AGING))
             .toList(),
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
         null);
   }
 

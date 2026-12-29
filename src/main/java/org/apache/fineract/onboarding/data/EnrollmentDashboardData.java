@@ -19,7 +19,13 @@ public record EnrollmentDashboardData(
     Long mifosClientId,
     boolean mifosClientActive,
     List<StageData> stages,
-    List<DecisionData> humanDecisions) {
+    List<DecisionData> humanDecisions,
+    String applicationId,
+    String maskedIdHash,
+    List<TimelineEventData> timeline,
+    FileIndexSummaryData fileIndexSummary,
+    RetentionData retention,
+    C0441Data c0441) {
 
   public enum SourceStatus {
     AVAILABLE,
@@ -67,4 +73,60 @@ public record EnrollmentDashboardData(
   @JsonInclude(JsonInclude.Include.ALWAYS)
   public record DecisionData(
       DecisionType type, String decision, String responsibleUser, String decidedAt) {}
+
+  public enum EventSource {
+    TWENTY_CRM,
+    MIFOS_X
+  }
+
+  @JsonInclude(JsonInclude.Include.ALWAYS)
+  public record TimelineEventData(
+      String occurredAt,
+      Stage stage,
+      String title,
+      String actor,
+      boolean humanDecision,
+      EventSource source) {}
+
+  public enum FileIndexStatus {
+    COMPLETE,
+    MISSING_ITEMS,
+    UNKNOWN
+  }
+
+  /** The counts are null while the status is UNKNOWN. */
+  @JsonInclude(JsonInclude.Include.ALWAYS)
+  public record FileIndexSummaryData(
+      FileIndexStatus status, Integer indexedCount, Integer requiredCount, Integer missingCount) {}
+
+  public enum RetentionStatus {
+    NOT_STARTED,
+    ACTIVE,
+    NOT_APPLICABLE,
+    UNKNOWN
+  }
+
+  public enum ExtensionReason {
+    AUDIT,
+    LITIGATION,
+    PROCEEDING
+  }
+
+  /** retainUntil is the calendar date calculated by the orchestrator. */
+  @JsonInclude(JsonInclude.Include.ALWAYS)
+  public record RetentionData(
+      RetentionStatus status,
+      String retainUntil,
+      Boolean extended,
+      ExtensionReason extensionReason) {}
+
+  public enum C0441Status {
+    COMPLETE,
+    INCOMPLETE,
+    NOT_APPLICABLE,
+    UNKNOWN
+  }
+
+  @JsonInclude(JsonInclude.Include.ALWAYS)
+  public record C0441Data(C0441Status status) {}
 }

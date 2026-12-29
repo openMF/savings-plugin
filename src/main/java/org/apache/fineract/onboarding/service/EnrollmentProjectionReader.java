@@ -7,13 +7,28 @@
 package org.apache.fineract.onboarding.service;
 
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import org.apache.fineract.onboarding.data.EnrollmentDashboardData.DecisionType;
+import org.apache.fineract.onboarding.data.EnrollmentDashboardData.EventSource;
+import org.apache.fineract.onboarding.data.EnrollmentDashboardData.ExtensionReason;
 import org.apache.fineract.onboarding.data.EnrollmentDashboardData.Stage;
+import org.apache.fineract.onboarding.data.EnrollmentFileIndexData.FileSystem;
 
-/** Internal read boundary for an approved enrollment projection adapter. */
+/**
+ * Internal read boundary for an approved enrollment projection adapter. Mifos ships no
+ * implementation: without one the dashboard reports the CRM source as UNAVAILABLE.
+ *
+ * <p>Every text returned here is shown to the users of the dashboard as supplied. Adapters may
+ * supply only approved display values, with document types and event titles from a controlled
+ * catalog. They never supply a CURP, the RFC of a natural person, a date of birth, a document or
+ * its URL, a bank statement, or the names or gender of shareholders, board members or executives.
+ *
+ * <p>In {@link Snapshot}, null means that the source did not supply a value; an empty list means
+ * that the source confirmed that there are none.
+ */
 public interface EnrollmentProjectionReader {
 
   /**
@@ -50,23 +65,33 @@ public interface EnrollmentProjectionReader {
   }
 
   /**
-   * The client and Application ID must identify the verified correlation. observedAt is the time
-   * through which the source was confirmed current, independent of the last timeline action.
+   * The client, Application ID and idHash must identify the verified correlation. The idHash is a
+   * digest and is only ever shown masked. observedAt is the time through which the source was
+   * confirmed current, independent of the last timeline action. Snapshots older than one minute are
+   * STALE; as the dashboard also refreshes only every 30 seconds, a transition is visible within
+   * one minute (SLA A3) only if the adapter reflects it in less than 30 seconds.
    */
   record Snapshot(
       ClientScope client,
       String applicationId,
+      String idHash,
       Long linkedMifosClientId,
       Instant observedAt,
       PipelineState state,
       Map<Stage, StageEvidence> stages,
       Integer kycLevel,
       String actionRequiredReason,
-      List<HumanDecision> humanDecisions) {
+      List<HumanDecision> humanDecisions,
+      List<TimelineEvent> timeline,
+      List<FileIndexEntry> fileIndex,
+      Retention retention,
+      C0441 c0441) {
 
     public Snapshot {
       stages = stages == null ? Map.of() : Map.copyOf(stages);
       humanDecisions = humanDecisions == null ? null : List.copyOf(humanDecisions);
+      timeline = timeline == null ? null : List.copyOf(timeline);
+      fileIndex = fileIndex == null ? null : List.copyOf(fileIndex);
     }
   }
 
@@ -87,6 +112,39 @@ public interface EnrollmentProjectionReader {
 
   record HumanDecision(
       DecisionType type, String decision, String responsibleUser, Instant decidedAt) {}
+
+  record TimelineEvent(
+      Instant occurredAt,
+      Stage stage,
+      String title,
+      String actor,
+      boolean humanDecision,
+      EventSource source) {}
+
+  /**
+   * One document that the file of this Opportunity needs, whether or not it is indexed already.
+   * requiredFrom is the first stage that needs it; a document without one is needed from the start.
+   */
+  record FileIndexEntry(
+      String documentType,
+      Stage requiredFrom,
+      FileSystem system,
+      String externalId,
+      String custodian) {}
+
+  /**
+   * Retention of the credit file as decided by the orchestrator. obligationsCeasedOn is null while
+   * the obligations are in force; retainUntil already includes any extension.
+   */
+  record Retention(
+      Boolean applicable,
+      LocalDate obligationsCeasedOn,
+      LocalDate retainUntil,
+      Boolean extended,
+      ExtensionReason extensionReason) {}
+
+  /** The flag of the C-0441 report only; its figures stay in the client's data table. */
+  record C0441(Boolean applicable, Boolean dataComplete) {}
 
   class UnavailableException extends RuntimeException {}
 }

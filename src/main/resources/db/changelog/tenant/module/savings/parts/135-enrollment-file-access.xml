@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+ Copyright since 2026 Mifos Initiative
+
+ This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy
+ of the MPL was not distributed with this file, You can obtain one at http://mozilla.org/MPL/2.0/.
+-->
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.3.xsd">
+    <!--
+     WEB-1837: who consulted the file of an enrollment Opportunity through Mifos, and when. Rows are
+     only ever inserted. user_name and role_names are what they were at that time.
+    -->
+    <!-- One DDL statement per changeset, so that an interrupted startup resumes on MySQL too. -->
+    <changeSet author="fineract" id="ss-135-1">
+        <createTable tableName="m_enrollment_file_access">
+            <column name="id" type="BIGINT" autoIncrement="true"><constraints nullable="false" primaryKey="true"/></column>
+            <!-- No foreign key: the log must outlive a pending client and must not prevent its deletion. -->
+            <column name="client_id" type="BIGINT"><constraints nullable="false"/></column>
+            <column name="application_id" type="VARCHAR(255)"><constraints nullable="false"/></column>
+            <column name="appuser_id" type="BIGINT"><constraints nullable="false" foreignKeyName="fk_efa_appuser" references="m_appuser(id)"/></column>
+            <column name="user_name" type="VARCHAR(255)"><constraints nullable="false"/></column>
+            <column name="role_names" type="TEXT"><constraints nullable="false"/></column>
+            <column name="resource" type="VARCHAR(50)"><constraints nullable="false"/></column>
+            <column name="accessed_at_utc" type="DATETIME(6)"><constraints nullable="false"/></column>
+        </createTable>
+    </changeSet>
+    <changeSet author="fineract" id="ss-135-2">
+        <createIndex tableName="m_enrollment_file_access" indexName="idx_efa_file"><column name="client_id"/><column name="application_id"/><column name="id"/></createIndex>
+    </changeSet>
+</databaseChangeLog>
