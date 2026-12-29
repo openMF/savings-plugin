@@ -65,7 +65,7 @@ class EnrollmentDashboardService {
     if (snapshot == null
         || !scope.equals(snapshot.client())
         || !client.clientId().equals(scope.clientId())
-        || StringUtils.isBlank(snapshot.applicationId())
+        || StringUtils.isAnyBlank(snapshot.applicationId(), snapshot.idHash())
         || (snapshot.linkedMifosClientId() != null
             && !client.clientId().equals(snapshot.linkedMifosClientId()))) {
       return withoutProjection(client, SourceStatus.MISSING, null);

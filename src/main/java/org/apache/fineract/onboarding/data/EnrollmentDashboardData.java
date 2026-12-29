@@ -67,4 +67,21 @@ public record EnrollmentDashboardData(
   @JsonInclude(JsonInclude.Include.ALWAYS)
   public record DecisionData(
       DecisionType type, String decision, String responsibleUser, String decidedAt) {}
+
+  public enum EventSource {
+    TWENTY_CRM,
+    MIFOS_X
+  }
+
+  public enum FileIndexStatus {
+    COMPLETE,
+    MISSING_ITEMS,
+    UNKNOWN
+  }
+
+  public enum ExtensionReason {
+    AUDIT,
+    LITIGATION,
+    PROCEEDING
+  }
 }

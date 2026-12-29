@@ -8,6 +8,10 @@ package org.apache.fineract.onboarding.service;
 
 import static org.apache.fineract.onboarding.service.EnrollmentDashboardService.aging;
 import static org.apache.fineract.onboarding.service.EnrollmentDashboardService.assemble;
+import static org.apache.fineract.onboarding.service.EnrollmentSnapshotFixtures.APPLICATION_ID;
+import static org.apache.fineract.onboarding.service.EnrollmentSnapshotFixtures.CLIENT_SCOPE;
+import static org.apache.fineract.onboarding.service.EnrollmentSnapshotFixtures.ID_HASH;
+import static org.apache.fineract.onboarding.service.EnrollmentSnapshotFixtures.NOW;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -44,8 +48,6 @@ import tools.jackson.databind.ObjectMapper;
 
 class EnrollmentDashboardServiceTest {
 
-  private static final Instant NOW = Instant.parse("2026-12-16T12:00:00Z");
-  private static final ClientScope CLIENT_SCOPE = new ClientScope("tenant-a", 123L);
   private static final EnrollmentCaseData PENDING = client("clientStatusType.pending");
   private static final EnrollmentCaseData ACTIVE = client("clientStatusType.active");
 
@@ -91,16 +93,11 @@ class EnrollmentDashboardServiceTest {
             "Compliance",
             List.of("Replacement identification proof"));
     var snapshot =
-        new Snapshot(
-            CLIENT_SCOPE,
-            "application",
-            null,
-            NOW,
-            PipelineState.ACTION_REQUIRED,
-            Map.of(Stage.BIOMETRICS_KYC, evidence),
-            level,
-            "Identification proof was rejected",
-            null);
+        EnrollmentSnapshotFixtures.snapshot(PipelineState.ACTION_REQUIRED)
+            .stages(Map.of(Stage.BIOMETRICS_KYC, evidence))
+            .kycLevel(level)
+            .actionRequiredReason("Identification proof was rejected")
+            .build();
 
     var result = stage(assemble(PENDING, CLIENT_SCOPE, snapshot, NOW), Stage.BIOMETRICS_KYC);
 
@@ -119,16 +116,10 @@ class EnrollmentDashboardServiceTest {
   @Test
   void skipsUnsupportedKycLevelsAndReasonsOutsideActionRequired() {
     var snapshot =
-        new Snapshot(
-            CLIENT_SCOPE,
-            "application",
-            null,
-            NOW,
-            PipelineState.VERIFIED,
-            Map.of(),
-            7,
-            "Earlier reason",
-            null);
+        EnrollmentSnapshotFixtures.snapshot(PipelineState.VERIFIED)
+            .kycLevel(7)
+            .actionRequiredReason("Earlier reason")
+            .build();
 
     var result = stage(assemble(PENDING, CLIENT_SCOPE, snapshot, NOW), Stage.BIOMETRICS_KYC);
 
@@ -152,16 +143,10 @@ class EnrollmentDashboardServiceTest {
                 DecisionType.ONBOARDING_APPROVAL, "Approved", "reviewer-4", first.plusSeconds(20)));
     var evidence = new StageEvidence(first, NOW, null, null, null, null, List.of());
     var snapshot =
-        new Snapshot(
-            CLIENT_SCOPE,
-            "application",
-            null,
-            NOW,
-            PipelineState.COMPLIANCE_REVIEW,
-            Map.of(Stage.COMMERCIAL_REGISTRATION, evidence),
-            null,
-            null,
-            humanDecisions);
+        EnrollmentSnapshotFixtures.snapshot(PipelineState.COMPLIANCE_REVIEW)
+            .stages(Map.of(Stage.COMMERCIAL_REGISTRATION, evidence))
+            .humanDecisions(humanDecisions)
+            .build();
 
     var dashboard = assemble(PENDING, CLIENT_SCOPE, snapshot, NOW);
 
@@ -244,26 +229,25 @@ class EnrollmentDashboardServiceTest {
       assertNull(dashboard.humanDecisions());
     }
 
-    var missingApplication =
-        new Snapshot(CLIENT_SCOPE, " ", 123L, NOW, PipelineState.WON, Map.of(), null, null, null);
-    assertEquals(
-        SourceStatus.MISSING,
-        assemble(ACTIVE, CLIENT_SCOPE, missingApplication, NOW).sourceStatus());
+    var won = EnrollmentSnapshotFixtures.snapshot(PipelineState.WON).linkedMifosClientId(123L);
+    for (String blank : new String[] {null, "", " "}) {
+      for (var uncorrelated :
+          List.of(
+              won.applicationId(blank).idHash(ID_HASH).build(),
+              won.applicationId(APPLICATION_ID).idHash(blank).build())) {
+        assertEquals(
+            SourceStatus.MISSING, assemble(ACTIVE, CLIENT_SCOPE, uncorrelated, NOW).sourceStatus());
+      }
+    }
   }
 
   @Test
   void aCorrelatedProjectionSerializesDashboardFieldsWithoutCorrelationKeys() {
     var snapshot =
-        new Snapshot(
-            CLIENT_SCOPE,
-            "internal-application-key",
-            123L,
-            NOW,
-            PipelineState.WON,
-            null,
-            null,
-            null,
-            List.of());
+        EnrollmentSnapshotFixtures.snapshot(PipelineState.WON)
+            .linkedMifosClientId(123L)
+            .humanDecisions(List.of())
+            .build();
     var dashboard = assemble(ACTIVE, CLIENT_SCOPE, snapshot, NOW);
     var json = new ObjectMapper().writeValueAsString(ACTIVE.withEnrollmentDashboard(dashboard));
 
@@ -271,8 +255,9 @@ class EnrollmentDashboardServiceTest {
     assertTrue(json.contains("\"humanDecisions\":[]"));
     for (String internal :
         List.of(
-            "internal-application-key",
+            APPLICATION_ID,
             "applicationId",
+            ID_HASH,
             "idHash",
             "tenantIdentifier",
             "linkedMifosClientId")) {
@@ -339,8 +324,10 @@ class EnrollmentDashboardServiceTest {
   }
 
   private static Snapshot snapshot(PipelineState state, Long mifosId, Instant observedAt) {
-    return new Snapshot(
-        CLIENT_SCOPE, "application", mifosId, observedAt, state, Map.of(), null, null, null);
+    return EnrollmentSnapshotFixtures.snapshot(state)
+        .linkedMifosClientId(mifosId)
+        .observedAt(observedAt)
+        .build();
   }
 
   private static StageData stage(EnrollmentDashboardData dashboard, Stage stage) {
