@@ -7,17 +7,30 @@
 package org.apache.fineract.onboarding.api;
 
 import static io.restassured.RestAssured.given;
+import static org.apache.fineract.onboarding.synthetic.SyntheticEnrollmentProjectionReader.ACTION_REQUIRED_CLIENT_ID;
+import static org.apache.fineract.onboarding.synthetic.SyntheticEnrollmentProjectionReader.ID_HASH;
+import static org.apache.fineract.onboarding.synthetic.SyntheticEnrollmentProjectionReader.STALE_CLIENT_ID;
+import static org.apache.fineract.onboarding.synthetic.SyntheticEnrollmentProjectionReader.WITHOUT_INDEX_CLIENT_ID;
+import static org.apache.fineract.onboarding.synthetic.SyntheticEnrollmentProjectionReader.WON_CLIENT_ID;
 import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.everyItem;
+import static org.hamcrest.Matchers.greaterThanOrEqualTo;
 import static org.hamcrest.Matchers.hasEntry;
 import static org.hamcrest.Matchers.hasItems;
 import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.notNullValue;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.restassured.http.ContentType;
+import io.restassured.http.Method;
+import io.restassured.response.ValidatableResponse;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.List;
 import org.apache.fineract.testing.support.SavingsIntegrationTestBase;
 import org.apache.fineract.testing.support.SavingsTestUtils;
 import org.junit.jupiter.api.BeforeAll;
@@ -76,7 +89,20 @@ class OnboardingCasesApiHttpIntegrationTest extends SavingsIntegrationTestBase {
           CURRENT_TIMESTAMP, 1, CURRENT_TIMESTAMP, 1
         )
         ON CONFLICT (id) DO NOTHING;
-        UPDATE m_client SET date_of_birth = DATE '1987-07-13' WHERE id = 9105601;
+
+        INSERT INTO m_client (
+          id, account_no, status_enum, office_id, firstname, lastname, display_name,
+          submittedon_date, activation_date, activatedon_userid, legal_form_enum,
+          created_on_utc, created_by, last_modified_on_utc, last_modified_by
+        )
+        SELECT id, CAST(id AS VARCHAR), CASE WHEN id = 9183702 THEN 300 ELSE 100 END, 9105600,
+          'Synthetic', 'Enrollment', 'Synthetic Enrollment', DATE '2026-09-01',
+          CASE WHEN id = 9183702 THEN DATE '2026-09-06' END, CASE WHEN id = 9183702 THEN 1 END, 1,
+          CURRENT_TIMESTAMP, 1, CURRENT_TIMESTAMP, 1
+        FROM generate_series(9183701, 9183704) AS id
+        ON CONFLICT (id) DO NOTHING;
+        UPDATE m_client SET date_of_birth = DATE '1987-07-13'
+          WHERE id = 9105601 OR id BETWEEN 9183701 AND 9183704;
 
         INSERT INTO m_client_kyc_verification (
           id, client_id, session_id, workflow_id, workflow_version, webhook_type, kyc_status,
@@ -259,6 +285,202 @@ class OnboardingCasesApiHttpIntegrationTest extends SavingsIntegrationTestBase {
   }
 
   @Test
+  void dashboardShowsTheV13FieldsWithoutTheFullIdHashAndIsNotAFileAccess() {
+    final long logged = loggedAccesses(ACTION_REQUIRED_CLIENT_ID);
+    for (int refresh = 0; refresh < 3; refresh++) {
+      dashboard(ACTION_REQUIRED_CLIENT_ID)
+          .body("applicationId", equalTo("SOL-" + ACTION_REQUIRED_CLIENT_ID))
+          .body("maskedIdHash", equalTo("7c1e…a93f"))
+          .body("timeline.title", contains("Proof of address rejected", "In verification"))
+          .body("timeline[0].source", equalTo("TWENTY_CRM"))
+          .body("fileIndexSummary.status", equalTo("MISSING_ITEMS"))
+          .body("fileIndexSummary.indexedCount", equalTo(1))
+          .body("fileIndexSummary.requiredCount", equalTo(2))
+          .body("fileIndexSummary.missingCount", equalTo(1))
+          .body("retention.status", equalTo("NOT_STARTED"))
+          .body("retention", hasEntry("retainUntil", null))
+          .body("c0441.status", equalTo("NOT_APPLICABLE"))
+          .body("stages.find { it.name == 'BIOMETRICS_KYC' }.aging.days", equalTo(12))
+          .body("stages.find { it.name == 'BIOMETRICS_KYC' }.aging.trafficLight", equalTo("RED"));
+    }
+    dashboard(WON_CLIENT_ID)
+        .body("status", equalTo("COMPLETED"))
+        .body("timeline", equalTo(List.of()))
+        .body("fileIndexSummary.status", equalTo("COMPLETE"))
+        .body("retention.status", equalTo("ACTIVE"))
+        .body("retention.retainUntil", equalTo("2042-06-30"))
+        .body("retention.extensionReason", equalTo("AUDIT"))
+        .body("c0441.status", equalTo("COMPLETE"));
+    dashboard(STALE_CLIENT_ID)
+        .body("sourceStatus", equalTo("STALE"))
+        .body("", hasEntry("applicationId", null))
+        .body("", hasEntry("fileIndexSummary", null));
+
+    assertEquals(logged, loggedAccesses(ACTION_REQUIRED_CLIENT_ID));
+  }
+
+  @Test
+  void eachFileIndexReadIsReturnedWithExactlyOneNewLogEntry() {
+    final long logged = loggedAccesses(ACTION_REQUIRED_CLIENT_ID);
+
+    final var first =
+        fileIndex(ACTION_REQUIRED_CLIENT_ID, SCOPED_USERNAME)
+            .statusCode(200)
+            .body("status", equalTo("MISSING_ITEMS"))
+            .body("indexedCount", equalTo(1))
+            .body("requiredCount", equalTo(2))
+            .body("missingCount", equalTo(1))
+            .body(
+                "entries.documentType",
+                contains("Official identification", "Proof of address", "AML opinion"))
+            .body("entries.status", contains("INDEXED", "MISSING", "NOT_YET_REQUIRED"))
+            .body("entries[0].stage", equalTo("COMMERCIAL_REGISTRATION"))
+            .body("entries[0].system", equalTo("DIDIT"))
+            .body("entries[0].externalId", equalTo("did_1"))
+            .body("entries[0].custodian", equalTo("Compliance"))
+            .body("entries[1]", hasEntry("externalId", null))
+            .body("accessLog[0].user", equalTo("WEB Scoped"))
+            .body("accessLog[0].role", equalTo("WEB-1056 scoped enrollment"))
+            .body("accessLog[0].resource", equalTo("FILE_INDEX"))
+            .body(not(containsString(ID_HASH)))
+            .body(not(containsString("1987-07-13")))
+            .extract()
+            .jsonPath();
+
+    assertEquals(logged + 1, loggedAccesses(ACTION_REQUIRED_CLIENT_ID));
+    final Instant accessedAt = Instant.parse(first.getString("accessLog[0].accessedAt"));
+    assertTrue(Duration.between(accessedAt, Instant.now()).abs().toMinutes() < 5);
+    assertEquals(
+        "SOL-" + ACTION_REQUIRED_CLIENT_ID + "|" + SCOPED_USERNAME,
+        querySingleValueInDefaultTenant(
+            "SELECT a.application_id || '|' || u.username FROM m_enrollment_file_access a"
+                + " JOIN m_appuser u ON u.id = a.appuser_id WHERE a.client_id = "
+                + ACTION_REQUIRED_CLIENT_ID
+                + " ORDER BY a.id DESC LIMIT 1"));
+
+    final var second =
+        fileIndex(ACTION_REQUIRED_CLIENT_ID, "mifos").statusCode(200).extract().jsonPath();
+    assertEquals(logged + 2, loggedAccesses(ACTION_REQUIRED_CLIENT_ID));
+    assertNotEquals("WEB Scoped", second.getString("accessLog[0].user"));
+    assertEquals("WEB Scoped", second.getString("accessLog[1].user"));
+  }
+
+  @Test
+  void aWonFileListsSystemExternalIdAndCustodianOfEveryDocument() {
+    fileIndex(WON_CLIENT_ID, SCOPED_USERNAME)
+        .statusCode(200)
+        .body("status", equalTo("COMPLETE"))
+        .body("requiredCount", equalTo(3))
+        .body("entries.status", everyItem(equalTo("INDEXED")))
+        .body("entries.system", everyItem(notNullValue()))
+        .body("entries.externalId", everyItem(notNullValue()))
+        .body("entries.custodian", everyItem(notNullValue()));
+  }
+
+  @Test
+  void aFileIndexThatIsNotCurrentOrNotSuppliedIsNeverComplete() {
+    for (long clientId : new long[] {VISIBLE_CLIENT_ID, STALE_CLIENT_ID}) {
+      fileIndex(clientId, SCOPED_USERNAME)
+          .statusCode(200)
+          .body("status", equalTo("UNKNOWN"))
+          .body("", hasEntry("requiredCount", null))
+          .body("", hasEntry("entries", null))
+          .body("", hasEntry("accessLog", null));
+      assertEquals(0, loggedAccesses(clientId));
+    }
+
+    fileIndex(WITHOUT_INDEX_CLIENT_ID, SCOPED_USERNAME)
+        .statusCode(200)
+        .body("status", equalTo("UNKNOWN"))
+        .body("", hasEntry("entries", null))
+        .body("accessLog.size()", equalTo(1));
+  }
+
+  @Test
+  void aFileIndexIsNotReturnedWhenItsAccessCannotBeLogged() {
+    executeSqlInDefaultTenant(
+        "ALTER TABLE m_enrollment_file_access RENAME TO m_enrollment_file_access_offline;");
+    try {
+      fileIndex(WON_CLIENT_ID, SCOPED_USERNAME)
+          .statusCode(greaterThanOrEqualTo(400))
+          .body(not(containsString("did_1")))
+          .body(not(containsString("entries")));
+    } finally {
+      executeSqlInDefaultTenant(
+          "ALTER TABLE m_enrollment_file_access_offline RENAME TO m_enrollment_file_access;");
+    }
+  }
+
+  @Test
+  void forbiddenAndOutOfScopeFileIndexReadsReturnAndLogNothing() {
+    fileIndex(ACTION_REQUIRED_CLIENT_ID, NO_ENROLLMENT_PERMISSION_USERNAME)
+        .statusCode(403)
+        .body(not(containsString("did_1")));
+
+    final String hidden =
+        fileIndex(HIDDEN_CLIENT_ID, SCOPED_USERNAME)
+            .statusCode(404)
+            .body(not(containsString("hidden-external-id")))
+            .extract()
+            .asString();
+    final long unknownClientId = 9_183_799L;
+    final String unknown =
+        fileIndex(unknownClientId, SCOPED_USERNAME).statusCode(404).extract().asString();
+    assertEquals(
+        unknown.replace(String.valueOf(unknownClientId), ""),
+        hidden.replace(String.valueOf(HIDDEN_CLIENT_ID), ""));
+
+    assertEquals(0, loggedAccesses(HIDDEN_CLIENT_ID));
+    assertEquals(
+        "0",
+        querySingleValueInDefaultTenant(
+            "SELECT COUNT(*) FROM m_enrollment_file_access a JOIN m_appuser u"
+                + " ON u.id = a.appuser_id WHERE u.username = '"
+                + NO_ENROLLMENT_PERMISSION_USERNAME
+                + "'"));
+  }
+
+  @Test
+  void enrollmentResourcesOfferNoWriteOperation() {
+    for (String path :
+        List.of(
+            ONBOARDING_CASES_PATH,
+            ONBOARDING_CASES_PATH + "/" + ACTION_REQUIRED_CLIENT_ID + "/file-index")) {
+      for (Method method : List.of(Method.POST, Method.PUT, Method.PATCH, Method.DELETE)) {
+        SavingsTestUtils.requestSpecWithAuth(getFineractPort(), "mifos", "password")
+            .body("{\"crmState\":\"WON\"}")
+            .request(method, path)
+            .then()
+            .statusCode(405);
+      }
+    }
+    dashboard(ACTION_REQUIRED_CLIENT_ID).body("crmState", equalTo("ACTION_REQUIRED"));
+  }
+
+  private static ValidatableResponse fileIndex(long clientId, String username) {
+    return SavingsTestUtils.requestSpecWithAuth(getFineractPort(), username, "password")
+        .get(ONBOARDING_CASES_PATH + "/" + clientId + "/file-index")
+        .then();
+  }
+
+  private static ValidatableResponse dashboard(long clientId) {
+    return SavingsTestUtils.requestSpecWithAuth(getFineractPort(), SCOPED_USERNAME, "password")
+        .queryParam("clientId", clientId)
+        .get(ONBOARDING_CASES_PATH)
+        .then()
+        .statusCode(200)
+        .body(not(containsString(ID_HASH)))
+        .body(not(containsString("1987-07-13")))
+        .rootPath("pageItems[0].enrollmentDashboard");
+  }
+
+  private static long loggedAccesses(long clientId) {
+    return Long.parseLong(
+        querySingleValueInDefaultTenant(
+            "SELECT COUNT(*) FROM m_enrollment_file_access WHERE client_id = " + clientId));
+  }
+
+  @Test
   void matchingClientIdsAreIsolatedAcrossTenantDatabases() throws Exception {
     final long accountId = createAcquisitionAccount();
     final String boardPath =
@@ -341,6 +563,26 @@ class OnboardingCasesApiHttpIntegrationTest extends SavingsIntegrationTestBase {
         .body("pageItems[0].enrollmentDashboard.mifosClientActive", equalTo(true))
         .body("pageItems[0].enrollmentDashboard.status", equalTo("UNKNOWN"));
 
+    // The other tenant started as a copy, so compare how many accesses each read adds.
+    final String countAccesses =
+        "SELECT COUNT(*) FROM m_enrollment_file_access WHERE client_id = " + WON_CLIENT_ID;
+    final long loggedHere = loggedAccesses(WON_CLIENT_ID);
+    final long loggedThere = Long.parseLong(psql("fineract_web1667", countAccesses));
+    given()
+        .relaxedHTTPSValidation()
+        .baseUri("https://localhost")
+        .port(getFineractPort())
+        .header("Authorization", SavingsTestUtils.basicAuthHeader("mifos", "password"))
+        .header("Fineract-Platform-TenantId", SECOND_TENANT)
+        .get(ONBOARDING_CASES_PATH + "/" + WON_CLIENT_ID + "/file-index")
+        .then()
+        .statusCode(200)
+        .body("accessLog.size()", equalTo((int) loggedThere + 1));
+    assertEquals(loggedHere, loggedAccesses(WON_CLIENT_ID));
+    fileIndex(WON_CLIENT_ID, "mifos").statusCode(200);
+    assertEquals(loggedHere + 1, loggedAccesses(WON_CLIENT_ID));
+    assertEquals(loggedThere + 1, Long.parseLong(psql("fineract_web1667", countAccesses)));
+
     SavingsTestUtils.requestSpecWithAuth(
             getFineractPort(), NO_ENROLLMENT_PERMISSION_USERNAME, "password")
         .get(boardPath)
@@ -395,6 +637,12 @@ class OnboardingCasesApiHttpIntegrationTest extends SavingsIntegrationTestBase {
         .extract()
         .jsonPath()
         .getLong("resourceId");
+  }
+
+  private static String psql(String database, String query) throws Exception {
+    var result = postgres.execInContainer("psql", "-U", "postgres", "-d", database, "-tAc", query);
+    assertEquals(0, result.getExitCode(), result.getStderr());
+    return result.getStdout().trim();
   }
 
   private static void postgresCommand(String... command) throws Exception {

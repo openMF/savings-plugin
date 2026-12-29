@@ -154,6 +154,10 @@ public abstract class SavingsIntegrationTestBase {
                 MountableFile.forHostPath(
                     Path.of("target/test-classes/org/apache/fineract/treasury/stp/synthetic")),
                 "/app/test-fixtures/org/apache/fineract/treasury/stp/synthetic")
+            .withCopyFileToContainer(
+                MountableFile.forHostPath(
+                    Path.of("target/test-classes/org/apache/fineract/onboarding/synthetic")),
+                "/app/test-fixtures/org/apache/fineract/onboarding/synthetic")
             // Prepend the plugin JAR to the JIB container's classpath.
             .withCreateContainerCmdModifier(
                 cmd -> {
