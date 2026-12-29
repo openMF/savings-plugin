@@ -9,8 +9,12 @@ package org.apache.fineract.onboarding.service;
 import org.apache.fineract.infrastructure.core.service.Page;
 import org.apache.fineract.onboarding.data.EnrollmentCaseData;
 import org.apache.fineract.onboarding.data.EnrollmentCasesRequest;
+import org.apache.fineract.onboarding.data.EnrollmentFileIndexData;
 
 public interface EnrollmentStatusReadPlatformService {
 
   Page<EnrollmentCaseData> retrieveEnrollmentCases(EnrollmentCasesRequest request);
+
+  /** Returns the file index of the client and logs the access, or fails without returning it. */
+  EnrollmentFileIndexData retrieveFileIndex(Long clientId);
 }

@@ -18,6 +18,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.reset;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
@@ -455,6 +456,19 @@ class EnrollmentDashboardServiceTest {
       assertEquals(SourceStatus.MISSING, service.retrieve(PENDING).sourceStatus());
       assertEquals(Stage.BIOMETRICS_KYC, service.retrieve(PENDING).currentStage());
       assertEquals(SourceStatus.UNAVAILABLE, service.retrieve(PENDING).sourceStatus());
+
+      var current = snapshot(PipelineState.UNDER_VERIFICATION, null, Instant.now());
+      var stale = snapshot(PipelineState.UNDER_VERIFICATION, null, Instant.now().minusSeconds(120));
+      reset(reader);
+      when(reader.find(CLIENT_SCOPE))
+          .thenReturn(Optional.of(current))
+          .thenReturn(Optional.of(stale))
+          .thenReturn(Optional.empty())
+          .thenThrow(new EnrollmentProjectionReader.UnavailableException());
+      assertEquals(Optional.of(current), service.currentSnapshot(123L));
+      assertEquals(Optional.empty(), service.currentSnapshot(123L));
+      assertEquals(Optional.empty(), service.currentSnapshot(123L));
+      assertEquals(Optional.empty(), service.currentSnapshot(123L));
     } finally {
       ThreadLocalContextUtil.setTenant(previous);
     }

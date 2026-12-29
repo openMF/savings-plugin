@@ -22,15 +22,18 @@ import org.apache.fineract.infrastructure.security.service.PlatformSecurityConte
 import org.apache.fineract.onboarding.data.EnrollmentCaseData;
 import org.apache.fineract.onboarding.data.EnrollmentCasesCriteria;
 import org.apache.fineract.onboarding.data.EnrollmentCasesRequest;
+import org.apache.fineract.onboarding.data.EnrollmentFileIndexData;
+import org.apache.fineract.onboarding.data.EnrollmentFileIndexData.FileResource;
 import org.apache.fineract.onboarding.data.EnrollmentStageData;
 import org.apache.fineract.onboarding.data.KycEvidenceData;
 import org.apache.fineract.onboarding.validation.EnrollmentCasesValidator;
-import org.apache.fineract.organisation.office.domain.Office;
 import org.apache.fineract.portfolio.client.domain.ClientStatus;
+import org.apache.fineract.portfolio.client.exception.ClientNotFoundException;
 import org.apache.fineract.useradministration.domain.AppUser;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
@@ -47,26 +50,16 @@ public class EnrollmentStatusReadPlatformServiceImpl
   private final DatabaseSpecificSQLGenerator sqlGenerator;
   private final EnrollmentCasesValidator validator;
   private final EnrollmentDashboardService dashboardService;
+  private final EnrollmentFileAccessLog fileAccessLog;
 
   @Override
   public Page<EnrollmentCaseData> retrieveEnrollmentCases(final EnrollmentCasesRequest request) {
-    final AppUser currentUser = context.authenticatedUser();
-    currentUser.validateHasReadPermission(READ_PERMISSION_RESOURCE);
-    currentUser.validateHasReadPermission(READ_ENROLLMENT_STATUS_PERMISSION_RESOURCE);
+    final AppUser currentUser = authorizedUser();
     final EnrollmentCasesCriteria criteria = validator.validate(request);
-
-    final Office userOffice = currentUser.getOffice();
-    final Map<String, Object> parameters = new HashMap<>();
-    parameters.put("officeHierarchy", userOffice.getHierarchy() + "%");
-    if (criteria.clientId() != null) {
-      parameters.put("clientId", criteria.clientId());
-    }
-
+    final Map<String, Object> parameters = parameters(currentUser, criteria);
     final String fromAndWhere = buildFromAndWhere(criteria);
-    final Long count =
-        namedParameterJdbcTemplate.queryForObject(
-            "SELECT COUNT(DISTINCT c.id) " + fromAndWhere, parameters, Long.class);
-    if (count == null || count == 0) {
+    final long count = count(fromAndWhere, parameters);
+    if (count == 0) {
       return new Page<>(List.of(), 0);
     }
 
@@ -86,6 +79,55 @@ public class EnrollmentStatusReadPlatformServiceImpl
             .map(client -> client.withEnrollmentDashboard(dashboardService.retrieve(client)))
             .toList(),
         Math.toIntExact(count));
+  }
+
+  /** Not in the read-only transaction of this class: every query of a file is logged. */
+  @Override
+  @Transactional(propagation = Propagation.NOT_SUPPORTED)
+  public EnrollmentFileIndexData retrieveFileIndex(final Long clientId) {
+    final AppUser currentUser = authorizedUser();
+    final EnrollmentCasesCriteria criteria =
+        new EnrollmentCasesCriteria(EnrollmentCasesValidator.SUPPORTED_VIEW, clientId, 1, 0);
+    if (count(buildFromAndWhere(criteria), parameters(currentUser, criteria)) == 0) {
+      throw new ClientNotFoundException(clientId);
+    }
+    // Without a current, correlated Opportunity there is no file to consult, so nothing is logged.
+    return dashboardService
+        .currentSnapshot(clientId)
+        .map(
+            snapshot ->
+                EnrollmentFileIndexAssembler.assemble(snapshot)
+                    .withAccessLog(
+                        fileAccessLog.record(
+                            currentUser,
+                            clientId,
+                            snapshot.applicationId(),
+                            FileResource.FILE_INDEX)))
+        .orElse(EnrollmentFileIndexAssembler.UNKNOWN);
+  }
+
+  private AppUser authorizedUser() {
+    final AppUser currentUser = context.authenticatedUser();
+    currentUser.validateHasReadPermission(READ_PERMISSION_RESOURCE);
+    currentUser.validateHasReadPermission(READ_ENROLLMENT_STATUS_PERMISSION_RESOURCE);
+    return currentUser;
+  }
+
+  private static Map<String, Object> parameters(
+      final AppUser currentUser, final EnrollmentCasesCriteria criteria) {
+    final Map<String, Object> parameters = new HashMap<>();
+    parameters.put("officeHierarchy", currentUser.getOffice().getHierarchy() + "%");
+    if (criteria.clientId() != null) {
+      parameters.put("clientId", criteria.clientId());
+    }
+    return parameters;
+  }
+
+  private long count(final String fromAndWhere, final Map<String, Object> parameters) {
+    final Long count =
+        namedParameterJdbcTemplate.queryForObject(
+            "SELECT COUNT(DISTINCT c.id) " + fromAndWhere, parameters, Long.class);
+    return count == null ? 0 : count;
   }
 
   private String buildFromAndWhere(final EnrollmentCasesCriteria criteria) {
@@ -171,12 +213,7 @@ public class EnrollmentStatusReadPlatformServiceImpl
         final LocalDate submittedOnDate) {
       final String submitted = submittedOnDate == null ? null : submittedOnDate.toString();
       return new EnrollmentStageData(
-          "COMMERCIAL_REGISTRATION",
-          "UNKNOWN",
-          submitted,
-          null,
-          "m_client.submittedon_date",
-          null);
+          "COMMERCIAL_REGISTRATION", "UNKNOWN", submitted, null, "m_client.submittedon_date", null);
     }
 
     private static EnrollmentStageData activationStage(
@@ -215,22 +252,8 @@ public class EnrollmentStatusReadPlatformServiceImpl
       final Long verificationId = nullableLong(rs, "verification_id");
       if (verificationId == null) {
         return new KycEvidenceData(
-            null,
-            null,
-            null,
-            null,
-            null,
-            null,
-            null,
-            false,
-            "UNKNOWN",
-            false,
-            false,
-            "UNKNOWN",
-            false,
-            false,
-            "UNKNOWN",
-            false);
+            null, null, null, null, null, null, null, false, "UNKNOWN", false, false, "UNKNOWN",
+            false, false, "UNKNOWN", false);
       }
       return new KycEvidenceData(
           verificationId,

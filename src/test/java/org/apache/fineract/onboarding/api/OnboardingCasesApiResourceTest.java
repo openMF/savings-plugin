@@ -41,6 +41,23 @@ class OnboardingCasesApiResourceTest {
   }
 
   @Test
+  void retrieveFileIndexRequiresReadClientAndEnrollmentStatusPermissionsAndDelegates() {
+    final PlatformSecurityContext context = mock(PlatformSecurityContext.class);
+    final AppUser user = mock(AppUser.class);
+    final EnrollmentStatusReadPlatformService service =
+        mock(EnrollmentStatusReadPlatformService.class);
+    when(context.authenticatedUser()).thenReturn(user);
+
+    new OnboardingCasesApiResource(
+            context, service, mock(AcquisitionBoardReadPlatformService.class))
+        .retrieveFileIndex(17L);
+
+    verify(user).validateHasReadPermission("CLIENT");
+    verify(user).validateHasReadPermission("ENROLLMENT_STATUS");
+    verify(service).retrieveFileIndex(17L);
+  }
+
+  @Test
   void retrieveAcquisitionBoardRequiresAllReadPermissionsAndDelegates() {
     final PlatformSecurityContext context = mock(PlatformSecurityContext.class);
     final AppUser user = mock(AppUser.class);

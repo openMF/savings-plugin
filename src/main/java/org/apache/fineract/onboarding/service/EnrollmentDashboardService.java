@@ -11,6 +11,7 @@ import java.time.Instant;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.fineract.infrastructure.core.service.ThreadLocalContextUtil;
@@ -58,16 +59,10 @@ class EnrollmentDashboardService {
   private final ObjectProvider<EnrollmentProjectionReader> readers;
 
   EnrollmentDashboardData retrieve(EnrollmentCaseData client) {
-    final var reader = readers.getIfAvailable();
-    final var tenant = ThreadLocalContextUtil.getTenant();
-    if (reader == null || tenant == null || StringUtils.isBlank(tenant.getTenantIdentifier())) {
-      return withoutProjection(client, SourceStatus.UNAVAILABLE, null);
-    }
-
-    final var scope = new ClientScope(tenant.getTenantIdentifier(), client.clientId());
+    final var scope = scope(client.clientId());
     final Snapshot snapshot;
     try {
-      snapshot = reader.find(scope).orElse(null);
+      snapshot = find(scope);
     } catch (EnrollmentProjectionReader.UnavailableException e) {
       return withoutProjection(client, SourceStatus.UNAVAILABLE, null);
     }
@@ -75,22 +70,57 @@ class EnrollmentDashboardService {
     return assemble(client, scope, snapshot, Instant.now());
   }
 
-  static EnrollmentDashboardData assemble(
-      EnrollmentCaseData client, ClientScope scope, Snapshot snapshot, Instant now) {
+  /** The snapshot that the dashboard would show as AVAILABLE, if there is one. */
+  Optional<Snapshot> currentSnapshot(Long clientId) {
+    final var scope = scope(clientId);
+    try {
+      return Optional.ofNullable(find(scope))
+          .filter(
+              snapshot ->
+                  assess(clientId, scope, snapshot, Instant.now()) == SourceStatus.AVAILABLE);
+    } catch (EnrollmentProjectionReader.UnavailableException e) {
+      return Optional.empty();
+    }
+  }
+
+  private static ClientScope scope(Long clientId) {
+    final var tenant = ThreadLocalContextUtil.getTenant();
+    return new ClientScope(tenant == null ? null : tenant.getTenantIdentifier(), clientId);
+  }
+
+  private Snapshot find(ClientScope scope) {
+    final var reader = readers.getIfAvailable();
+    if (reader == null || StringUtils.isBlank(scope.tenantIdentifier())) {
+      throw new EnrollmentProjectionReader.UnavailableException();
+    }
+    return reader.find(scope).orElse(null);
+  }
+
+  private static SourceStatus assess(
+      Long clientId, ClientScope scope, Snapshot snapshot, Instant now) {
     if (snapshot == null
         || !scope.equals(snapshot.client())
-        || !client.clientId().equals(scope.clientId())
+        || !clientId.equals(scope.clientId())
         || StringUtils.isAnyBlank(snapshot.applicationId(), snapshot.idHash())
         || (snapshot.linkedMifosClientId() != null
-            && !client.clientId().equals(snapshot.linkedMifosClientId()))) {
-      return withoutProjection(client, SourceStatus.MISSING, null);
+            && !clientId.equals(snapshot.linkedMifosClientId()))) {
+      return SourceStatus.MISSING;
     }
     final Instant observedAt = snapshot.observedAt();
     if (observedAt == null || observedAt.isAfter(now)) {
-      return withoutProjection(client, SourceStatus.UNAVAILABLE, null);
+      return SourceStatus.UNAVAILABLE;
     }
-    if (Duration.between(observedAt, now).compareTo(MAX_PROJECTION_AGE) > 0) {
-      return withoutProjection(client, SourceStatus.STALE, observedAt);
+    return Duration.between(observedAt, now).compareTo(MAX_PROJECTION_AGE) > 0
+        ? SourceStatus.STALE
+        : SourceStatus.AVAILABLE;
+  }
+
+  static EnrollmentDashboardData assemble(
+      EnrollmentCaseData client, ClientScope scope, Snapshot snapshot, Instant now) {
+    final SourceStatus sourceStatus = assess(client.clientId(), scope, snapshot, now);
+    if (sourceStatus != SourceStatus.AVAILABLE) {
+      return withoutProjection(
+          client, sourceStatus, sourceStatus == SourceStatus.STALE ? snapshot.observedAt() : null);
     }
 
     final var state = snapshot.state() == null ? PipelineState.UNKNOWN : snapshot.state();
@@ -109,7 +139,7 @@ class EnrollmentDashboardService {
         };
     return new EnrollmentDashboardData(
         SourceStatus.AVAILABLE,
-        timestamp(observedAt),
+        timestamp(snapshot.observedAt()),
         status,
         currentStage,
         state.name(),
