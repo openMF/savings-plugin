@@ -88,7 +88,9 @@ public class OnboardingCasesApiResource {
               + " hierarchy. Completion values use UTC timestamps for prospect events and calendar"
               + " dates for account lifecycle and transactions. A completed stage may have no"
               + " recorded completion date. Transaction details include the numeric amount,"
-              + " its exact decimal representation (amountExact), and the account currency.")
+              + " its exact decimal representation (amountExact), and the account currency."
+              + " If the client has more than one prospect registration, the stages that depend on"
+              + " it have the status AMBIGUOUS.")
   public AcquisitionBoardData retrieveAcquisitionBoard(
       @PathParam("clientId") final Long clientId,
       @PathParam("savingsAccountId") final Long savingsAccountId) {

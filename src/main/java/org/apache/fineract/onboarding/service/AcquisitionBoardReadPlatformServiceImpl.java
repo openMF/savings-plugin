@@ -76,7 +76,7 @@ public class AcquisitionBoardReadPlatformServiceImpl
     final StageEvidence compliance = explicitEvents.get(AcquisitionStageCode.COMPLIANCE);
     stages.put(
         AcquisitionStageCode.COMPLIANCE,
-        compliance == null ? missingEvent(AcquisitionStageCode.COMPLIANCE) : compliance);
+        compliance == null ? missingEvent(AcquisitionStageCode.COMPLIANCE, prospect) : compliance);
     stages.put(
         AcquisitionStageCode.APPROVAL,
         approvalEvidence(explicitEvents.get(AcquisitionStageCode.APPROVAL), account));
@@ -149,6 +149,9 @@ public class AcquisitionBoardReadPlatformServiceImpl
     return accounts.get(0);
   }
 
+  /**
+   * Never chooses between several registrations of the client: they may belong to other accounts.
+   */
   private ProspectRegistration retrieveProspect(final Long clientId) {
     final List<ProspectRegistration> prospects =
         jdbcTemplate.query(
@@ -158,10 +161,7 @@ public class AcquisitionBoardReadPlatformServiceImpl
             (rs, rowNumber) ->
                 new ProspectRegistration(rs.getLong("id"), rs.getString("registration_status")));
     if (prospects.size() > 1) {
-      throw new GeneralPlatformDomainRuleException(
-          "error.msg.acquisition.board.prospect.ambiguous",
-          "More than one prospect registration is linked to the client; acquisition data is"
-              + " ambiguous.");
+      return ProspectRegistration.AMBIGUOUS;
     }
     return prospects.isEmpty() ? null : prospects.get(0);
   }
@@ -171,8 +171,8 @@ public class AcquisitionBoardReadPlatformServiceImpl
     if (explicitEvent != null) {
       return explicitEvent;
     }
-    if (prospect == null) {
-      return missingEvent(AcquisitionStageCode.ONBOARDING);
+    if (prospect == null || prospect == ProspectRegistration.AMBIGUOUS) {
+      return missingEvent(AcquisitionStageCode.ONBOARDING, prospect);
     }
     final boolean completed = COMPLETED.equalsIgnoreCase(prospect.status());
     return new StageEvidence(
@@ -243,7 +243,7 @@ public class AcquisitionBoardReadPlatformServiceImpl
 
   private Map<AcquisitionStageCode, StageEvidence> retrieveExplicitEvents(
       final ProspectRegistration prospect) {
-    if (prospect == null) {
+    if (prospect == null || prospect == ProspectRegistration.AMBIGUOUS) {
       return Map.of();
     }
     final List<ProspectStageEvent> events =
@@ -356,14 +356,17 @@ public class AcquisitionBoardReadPlatformServiceImpl
             null));
   }
 
-  private StageEvidence missingEvent(final AcquisitionStageCode stage) {
+  private StageEvidence missingEvent(
+      final AcquisitionStageCode stage, final ProspectRegistration prospect) {
+    final String sourceStatus =
+        prospect == ProspectRegistration.AMBIGUOUS ? prospect.status() : "NOT_RECORDED";
     return new StageEvidence(
         false,
         null,
-        "NOT_RECORDED",
+        sourceStatus,
         new AcquisitionStageDetailsData(
             "m_prospect_stage_event",
-            "NOT_RECORDED",
+            sourceStatus,
             null,
             null,
             stage.name(),
@@ -396,11 +399,12 @@ public class AcquisitionBoardReadPlatformServiceImpl
     return status.isApproved() || isAtLeastActivated(status);
   }
 
-  private static boolean isAtLeastActivated(final SavingsAccountStatusType status) {
+  /** Not isClosed(), which is also true for the accounts rejected or withdrawn before approval. */
+  static boolean isAtLeastActivated(final SavingsAccountStatusType status) {
     return status.isActive()
         || status.isTransferInProgress()
         || status.isTransferOnHold()
-        || status.isClosed()
+        || status == SavingsAccountStatusType.CLOSED
         || status.isPreMatureClosure()
         || status.isMatured();
   }
@@ -431,7 +435,9 @@ public class AcquisitionBoardReadPlatformServiceImpl
       Long activatedById,
       String activatedBy) {}
 
-  private record ProspectRegistration(Long id, String status) {}
+  private record ProspectRegistration(Long id, String status) {
+    static final ProspectRegistration AMBIGUOUS = new ProspectRegistration(null, "AMBIGUOUS");
+  }
 
   private record ProspectStageEvent(
       String stageCode,

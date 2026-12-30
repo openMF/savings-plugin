@@ -28,6 +28,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.ResourceLock;
 import org.junit.jupiter.api.parallel.Resources;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
@@ -218,6 +220,18 @@ class AcquisitionBoardReadPlatformServiceIntegrationTest {
     assertEquals("PENDING", stage(board, "APPROVAL").status());
   }
 
+  @ParameterizedTest
+  @CsvSource({"400,WITHDRAWN", "500,REJECTED"})
+  void anApplicationThatEndedBeforeItsApprovalWasNeitherApprovedNorActivated(
+      final int status, final String expected) {
+    updateAccountLifecycle(20L, status, null, null, null, null);
+
+    final AcquisitionBoardData board = service.retrieve(10L, 20L);
+
+    assertEquals(expected, stage(board, "APPROVAL").status());
+    assertEquals("PENDING", stage(board, "ACTIVATION").status());
+  }
+
   @Test
   void invalidMissingMismatchedAndOutOfHierarchyIdentifiersFail() {
     assertThrows(GeneralPlatformDomainRuleException.class, () -> service.retrieve(0L, 20L));
@@ -232,7 +246,14 @@ class AcquisitionBoardReadPlatformServiceIntegrationTest {
     insertProspect(30L, 10L, "COMPLETED", "2026-09-01 08:00:00", 7L);
     insertProspect(31L, 10L, "IN_PROGRESS", "2026-09-02 08:00:00", 7L);
 
-    assertThrows(GeneralPlatformDomainRuleException.class, () -> service.retrieve(10L, 20L));
+    final AcquisitionBoardData board = service.retrieve(10L, 20L);
+
+    assertNull(board.prospectId());
+    assertEquals("AMBIGUOUS", stage(board, "ONBOARDING").status());
+    assertEquals("AMBIGUOUS", stage(board, "COMPLIANCE").status());
+    assertNull(stage(board, "ONBOARDING").completedOn());
+    // The transactions of the account do not depend on the prospect.
+    assertEquals("PENDING", stage(board, "DEPOSIT").status());
   }
 
   private void insertAccount(
