@@ -6,7 +6,6 @@
  */
 package org.apache.fineract.onboarding.service;
 
-import java.math.BigDecimal;
 import java.sql.Date;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -14,7 +13,6 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.EnumMap;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -25,8 +23,9 @@ import org.apache.fineract.onboarding.data.AcquisitionBoardData;
 import org.apache.fineract.onboarding.data.AcquisitionStageCode;
 import org.apache.fineract.onboarding.data.AcquisitionStageDetailsData;
 import org.apache.fineract.onboarding.service.AcquisitionBoardAssembler.StageEvidence;
+import org.apache.fineract.onboarding.service.AcquisitionTransactionReader.Transaction;
+import org.apache.fineract.onboarding.service.AcquisitionTransactionReader.Transactions;
 import org.apache.fineract.portfolio.client.exception.ClientNotFoundException;
-import org.apache.fineract.portfolio.savings.SavingsAccountTransactionType;
 import org.apache.fineract.portfolio.savings.domain.SavingsAccountStatusType;
 import org.apache.fineract.portfolio.savings.exception.SavingsAccountNotFoundException;
 import org.apache.fineract.useradministration.domain.AppUser;
@@ -47,6 +46,7 @@ public class AcquisitionBoardReadPlatformServiceImpl
 
   private final NamedParameterJdbcTemplate jdbcTemplate;
   private final PlatformSecurityContext context;
+  private final AcquisitionTransactionReader transactionReader;
 
   @Override
   public AcquisitionBoardData retrieve(final Long clientId, final Long savingsAccountId) {
@@ -81,7 +81,13 @@ public class AcquisitionBoardReadPlatformServiceImpl
         AcquisitionStageCode.APPROVAL,
         approvalEvidence(explicitEvents.get(AcquisitionStageCode.APPROVAL), account));
     stages.put(AcquisitionStageCode.ACTIVATION, activationEvidence(account));
-    stages.putAll(transactionEvidence(savingsAccountId, account.currencyCode()));
+    final Transactions transactions = transactionReader.read(savingsAccountId);
+    stages.put(
+        AcquisitionStageCode.DEPOSIT,
+        transactionStage(transactions.firstDeposit(), "DEPOSIT", account.currencyCode()));
+    stages.put(
+        AcquisitionStageCode.WITHDRAWAL,
+        transactionStage(transactions.firstWithdrawal(), "WITHDRAWAL", account.currencyCode()));
 
     return AcquisitionBoardAssembler.assemble(
         clientId, savingsAccountId, prospect == null ? null : prospect.id(), stages);
@@ -301,47 +307,14 @@ public class AcquisitionBoardReadPlatformServiceImpl
         : AcquisitionStageCode.valueOf(normalized);
   }
 
-  private Map<AcquisitionStageCode, StageEvidence> transactionEvidence(
-      final Long savingsAccountId, final String currencyCode) {
-    final Map<String, Object> parameters = new HashMap<>();
-    parameters.put("accountId", savingsAccountId);
-    parameters.put("depositType", SavingsAccountTransactionType.DEPOSIT.getValue());
-    parameters.put("withdrawalType", SavingsAccountTransactionType.WITHDRAWAL.getValue());
-    final List<SavingsMilestoneTransaction> transactions =
-        jdbcTemplate.query(
-            "SELECT t.id, t.transaction_type_enum, t.transaction_date, t.amount"
-                + " FROM m_savings_account_transaction t"
-                + " WHERE t.savings_account_id = :accountId AND t.is_reversed = false"
-                + " AND t.is_reversal = false"
-                + " AND t.transaction_type_enum IN (:depositType, :withdrawalType)"
-                + " ORDER BY t.transaction_date, t.id",
-            parameters,
-            (rs, rowNumber) ->
-                new SavingsMilestoneTransaction(
-                    rs.getLong("id"),
-                    rs.getInt("transaction_type_enum"),
-                    localDate(rs, "transaction_date"),
-                    rs.getBigDecimal("amount")));
-
-    final Map<AcquisitionStageCode, StageEvidence> evidence =
-        new EnumMap<>(AcquisitionStageCode.class);
-    for (SavingsMilestoneTransaction transaction : transactions) {
-      final AcquisitionStageCode stage =
-          transaction.type() == SavingsAccountTransactionType.DEPOSIT.getValue()
-              ? AcquisitionStageCode.DEPOSIT
-              : AcquisitionStageCode.WITHDRAWAL;
-      evidence.putIfAbsent(stage, transactionStage(transaction, currencyCode));
-    }
-    evidence.putIfAbsent(AcquisitionStageCode.DEPOSIT, missingTransaction("DEPOSIT"));
-    evidence.putIfAbsent(AcquisitionStageCode.WITHDRAWAL, missingTransaction("WITHDRAWAL"));
-    return evidence;
-  }
-
   private StageEvidence transactionStage(
-      final SavingsMilestoneTransaction transaction, final String currencyCode) {
+      final Transaction transaction, final String transactionType, final String currencyCode) {
+    if (transaction == null) {
+      return missingTransaction(transactionType);
+    }
     return new StageEvidence(
         true,
-        transaction.transactionDate().toString(),
+        transaction.date().toString(),
         "POSTED",
         new AcquisitionStageDetailsData(
             "m_savings_account_transaction",
@@ -448,7 +421,4 @@ public class AcquisitionBoardReadPlatformServiceImpl
       String source,
       String sourceReference,
       String reason) {}
-
-  private record SavingsMilestoneTransaction(
-      Long id, int type, LocalDate transactionDate, BigDecimal amount) {}
 }

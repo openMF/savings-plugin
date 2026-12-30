@@ -29,8 +29,7 @@ class AcquisitionBoardReadPlatformServiceImplTest {
     doThrow(new RuntimeException("missing permission"))
         .when(user)
         .validateHasReadPermission("ENROLLMENT_STATUS");
-    final AcquisitionBoardReadPlatformService service =
-        new AcquisitionBoardReadPlatformServiceImpl(jdbcTemplate, context);
+    final AcquisitionBoardReadPlatformService service = service(jdbcTemplate, context);
 
     assertThrows(RuntimeException.class, () -> service.retrieve(1L, 2L));
 
@@ -45,12 +44,17 @@ class AcquisitionBoardReadPlatformServiceImplTest {
     final NamedParameterJdbcTemplate jdbcTemplate = mock(NamedParameterJdbcTemplate.class);
     final PlatformSecurityContext context = mock(PlatformSecurityContext.class);
     when(context.authenticatedUser()).thenReturn(mock(AppUser.class));
-    final AcquisitionBoardReadPlatformService service =
-        new AcquisitionBoardReadPlatformServiceImpl(jdbcTemplate, context);
+    final AcquisitionBoardReadPlatformService service = service(jdbcTemplate, context);
 
     assertThrows(RuntimeException.class, () -> service.retrieve(0L, 2L));
     assertThrows(RuntimeException.class, () -> service.retrieve(1L, -2L));
 
     verifyNoInteractions(jdbcTemplate);
+  }
+
+  private static AcquisitionBoardReadPlatformService service(
+      final NamedParameterJdbcTemplate jdbcTemplate, final PlatformSecurityContext context) {
+    return new AcquisitionBoardReadPlatformServiceImpl(
+        jdbcTemplate, context, new AcquisitionTransactionReader(jdbcTemplate));
   }
 }

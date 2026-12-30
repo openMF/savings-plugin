@@ -55,7 +55,9 @@ class AcquisitionBoardReadPlatformServiceIntegrationTest {
         new DriverManagerDataSource(
             POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword());
     jdbc = new JdbcTemplate(dataSource);
-    jdbc.execute("CREATE TABLE m_office (id BIGINT PRIMARY KEY, hierarchy VARCHAR(100) NOT NULL)");
+    jdbc.execute(
+        "CREATE TABLE m_office (id BIGINT PRIMARY KEY, hierarchy VARCHAR(100) NOT NULL,"
+            + " name VARCHAR(100))");
     jdbc.execute("CREATE TABLE m_appuser (id BIGINT PRIMARY KEY, username VARCHAR(100))");
     jdbc.execute(
         "CREATE TABLE m_client (id BIGINT PRIMARY KEY, office_id BIGINT NOT NULL,"
@@ -64,6 +66,26 @@ class AcquisitionBoardReadPlatformServiceIntegrationTest {
         "CREATE TABLE m_savings_account (id BIGINT PRIMARY KEY, client_id BIGINT,"
             + " status_enum INTEGER NOT NULL, currency_code VARCHAR(3), approvedon_date DATE,"
             + " approvedon_userid BIGINT, activatedon_date DATE, activatedon_userid BIGINT)");
+    jdbc.execute("CREATE TABLE m_tellers (id BIGINT PRIMARY KEY, name VARCHAR(100))");
+    jdbc.execute("CREATE TABLE m_staff (id BIGINT PRIMARY KEY, display_name VARCHAR(100))");
+    jdbc.execute("CREATE TABLE m_cashiers (id BIGINT PRIMARY KEY, staff_id BIGINT)");
+    jdbc.execute("CREATE TABLE m_payment_type (id BIGINT PRIMARY KEY, value VARCHAR(100))");
+    jdbc.execute("CREATE TABLE m_payment_detail (id BIGINT PRIMARY KEY, payment_type_id BIGINT)");
+    jdbc.execute(
+        "CREATE TABLE m_account_transfer_transaction (id BIGINT PRIMARY KEY,"
+            + " from_savings_transaction_id BIGINT, to_savings_transaction_id BIGINT)");
+    final String operation =
+        " (id BIGINT PRIMARY KEY, %s BIGINT, %s BIGINT, teller_id BIGINT, cashier_id BIGINT,"
+            + " office_id BIGINT)";
+    jdbc.execute(
+        "CREATE TABLE m_base_teller_deposit"
+            + operation.formatted("savings_transaction_id", "savings_account_id"));
+    jdbc.execute(
+        "CREATE TABLE m_base_teller_savings_opening"
+            + operation.formatted("initial_deposit_transaction_id", "savings_account_id"));
+    jdbc.execute(
+        "CREATE TABLE m_base_teller_withdrawal"
+            + operation.formatted("savings_transaction_id", "account_id"));
     jdbc.execute(
         "CREATE TABLE m_prospect_registration (id BIGINT PRIMARY KEY, client_id BIGINT,"
             + " registration_status VARCHAR(50) NOT NULL, created_on_utc TIMESTAMP NOT NULL,"
@@ -80,6 +102,7 @@ class AcquisitionBoardReadPlatformServiceIntegrationTest {
             + " transaction_type_enum INTEGER NOT NULL,"
             + " transaction_date DATE NOT NULL, amount DECIMAL(19,6) NOT NULL,"
             + " is_reversed BOOLEAN NOT NULL, is_reversal BOOLEAN NOT NULL DEFAULT false,"
+            + " payment_detail_id BIGINT, running_balance_derived DECIMAL(19,6),"
             + " created_date TIMESTAMP NOT NULL,"
             + " submitted_on_date DATE NOT NULL, created_by BIGINT NOT NULL,"
             + " last_modified_by BIGINT NOT NULL, created_on_utc TIMESTAMP WITH TIME ZONE NOT NULL,"
@@ -95,10 +118,10 @@ class AcquisitionBoardReadPlatformServiceIntegrationTest {
     jdbc.execute(
         "TRUNCATE m_savings_account_transaction, m_prospect_stage_event,"
             + " m_prospect_registration, m_savings_account, m_client, m_appuser, m_office");
-    jdbc.update("INSERT INTO m_office VALUES (?, ?)", 1L, ".");
-    jdbc.update("INSERT INTO m_office VALUES (?, ?)", 2L, ".1.");
-    jdbc.update("INSERT INTO m_office VALUES (?, ?)", 3L, ".1.2.");
-    jdbc.update("INSERT INTO m_office VALUES (?, ?)", 9L, ".9.");
+    jdbc.update("INSERT INTO m_office (id, hierarchy) VALUES (?, ?)", 1L, ".");
+    jdbc.update("INSERT INTO m_office (id, hierarchy) VALUES (?, ?)", 2L, ".1.");
+    jdbc.update("INSERT INTO m_office (id, hierarchy) VALUES (?, ?)", 3L, ".1.2.");
+    jdbc.update("INSERT INTO m_office (id, hierarchy) VALUES (?, ?)", 9L, ".9.");
     jdbc.update("INSERT INTO m_appuser VALUES (?, ?)", TEST_APP_USER_ID, "commercial.user");
     jdbc.update("INSERT INTO m_appuser VALUES (?, ?)", 8L, "compliance.user");
     jdbc.update("INSERT INTO m_client VALUES (?, ?, ?)", 10L, 2L, null);
@@ -114,8 +137,10 @@ class AcquisitionBoardReadPlatformServiceIntegrationTest {
     when(context.authenticatedUser()).thenReturn(user);
     when(user.getOffice()).thenReturn(office);
     when(office.getHierarchy()).thenReturn(".1.");
+    final NamedParameterJdbcTemplate named = new NamedParameterJdbcTemplate(jdbc);
     service =
-        new AcquisitionBoardReadPlatformServiceImpl(new NamedParameterJdbcTemplate(jdbc), context);
+        new AcquisitionBoardReadPlatformServiceImpl(
+            named, context, new AcquisitionTransactionReader(named));
   }
 
   @Test
