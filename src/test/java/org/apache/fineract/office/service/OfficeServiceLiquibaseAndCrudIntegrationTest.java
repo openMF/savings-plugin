@@ -114,6 +114,30 @@ class OfficeServiceLiquibaseAndCrudIntegrationTest {
     }
   }
 
+  @Test
+  void conflictingCodesStopUpgradeWithoutChangingServices() throws Exception {
+    String migration = "db/changelog/tenant/module/savings/parts/137-service-catalog-code-case.xml";
+    String insert =
+        "INSERT INTO m_service_catalog (code, name, created_by, updated_by)"
+            + " VALUES (?, 'Service', 'test', 'test')";
+    jdbcTemplate.update(insert, "Transfer");
+    jdbcTemplate.update(insert, "TRANSFER");
+    assertThrows(liquibase.exception.LiquibaseException.class, () -> migrate(migration));
+    assertEquals(
+        java.util.List.of("TRANSFER", "Transfer"),
+        jdbcTemplate.queryForList(
+            "SELECT code FROM m_service_catalog ORDER BY id DESC", String.class));
+
+    jdbcTemplate.update("UPDATE m_service_catalog SET code='Other' WHERE code='TRANSFER'");
+    migrate(migration);
+    migrate(migration);
+    assertThrows(
+        org.springframework.dao.DuplicateKeyException.class,
+        () -> jdbcTemplate.update(insert, "transfer"));
+    jdbcTemplate.update("UPDATE m_service_catalog SET deleted_on=NOW() WHERE code='Transfer'");
+    assertEquals(1, jdbcTemplate.update(insert, "transfer"));
+  }
+
   private static void migrate(String changelog) throws Exception {
     try (Connection connection =
         DriverManager.getConnection(

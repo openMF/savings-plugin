@@ -299,6 +299,26 @@ class ServiceCatalogApiHttpIntegrationTest extends SavingsIntegrationTestBase {
     requestAs(reader, "DELETE", item, null, 403);
   }
 
+  @Test
+  void catalogCodesIgnoreCaseForCreateAndUpdateUntilDeleted() {
+    String path =
+        CATALOG + "/" + id(post(CATALOG, Map.of("code", "Mx745", "name", "Domestic"), 200));
+    String other =
+        CATALOG + "/" + id(post(CATALOG, Map.of("code", "MX745_OTHER", "name", "Other"), 200));
+    post(CATALOG, Map.of("code", "mx745", "name", "International"), 400)
+        .then()
+        .body("userMessageGlobalisationCode", equalTo("error.msg.service.catalog.code.duplicate"));
+    post(path + "?command=deactivate", null, 200);
+    request("PUT", other, Map.of("code", "MX745"), 400)
+        .then()
+        .body("userMessageGlobalisationCode", equalTo("error.msg.service.catalog.code.duplicate"));
+    request("GET", other, null, 200).then().body("code", equalTo("MX745_OTHER"));
+    request("GET", path, null, 200).then().body("code", equalTo("Mx745"));
+    request("DELETE", path, null, 200);
+    request("PUT", other, Map.of("code", "MX745"), 200);
+    request("GET", other, null, 200).then().body("code", equalTo("MX745"));
+  }
+
   private static long office() {
     return id(
         post(

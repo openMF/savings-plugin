@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+ Copyright since 2026 Mifos Initiative
+
+ <p>This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy
+ of the MPL was not distributed with this file, You can obtain one at http://mozilla.org/MPL/2.0/.
+-->
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.3.xsd">
+    <changeSet author="fineract" id="137-service-catalog-code-case" dbms="postgresql,mysql,mariadb">
+        <preConditions onFail="HALT" onFailMessage="Resolve duplicate non-deleted service codes grouped by LOWER(code) before retrying. See docs/MX-743-service-catalog.md.">
+            <sqlCheck expectedResult="0">
+                SELECT COUNT(*) FROM (
+                    SELECT LOWER(code) FROM m_service_catalog
+                    WHERE deleted_on IS NULL GROUP BY LOWER(code) HAVING COUNT(*) &gt; 1
+                ) conflicts
+            </sqlCheck>
+        </preConditions>
+        <!-- Match Self Service lookups without changing the stored display code. -->
+        <sql dbms="postgresql">
+            CREATE UNIQUE INDEX uq_service_catalog_code_lower
+                ON m_service_catalog (LOWER(code)) WHERE deleted_on IS NULL;
+            DROP INDEX uq_service_catalog_code;
+        </sql>
+        <sql dbms="mysql,mariadb">
+            ALTER TABLE m_service_catalog
+                MODIFY COLUMN live_code varchar(100)
+                    GENERATED ALWAYS AS (CASE WHEN deleted_on IS NULL THEN LOWER(code) ELSE NULL END) STORED
+        </sql>
+    </changeSet>
+</databaseChangeLog>
