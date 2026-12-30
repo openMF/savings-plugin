@@ -18,6 +18,7 @@ import lombok.RequiredArgsConstructor;
 import org.apache.fineract.infrastructure.core.service.Page;
 import org.apache.fineract.infrastructure.security.service.PlatformSecurityContext;
 import org.apache.fineract.onboarding.data.AcquisitionBoardData;
+import org.apache.fineract.onboarding.data.AcquisitionFileIndexData;
 import org.apache.fineract.onboarding.data.EnrollmentCaseData;
 import org.apache.fineract.onboarding.data.EnrollmentCasesRequest;
 import org.apache.fineract.onboarding.data.EnrollmentFileIndexData;
@@ -90,7 +91,12 @@ public class OnboardingCasesApiResource {
               + " recorded completion date. Transaction details include the numeric amount,"
               + " its exact decimal representation (amountExact), and the account currency."
               + " If the client has more than one prospect registration, the stages that depend on"
-              + " it have the status AMBIGUOUS.")
+              + " it have the status AMBIGUOUS. The dashboard object holds the v1.3 journey of this"
+              + " account. There, stages 1 to 3 come only from the Twenty CRM Opportunity linked to"
+              + " the account, so the approval of the savings account does not complete the internal"
+              + " control approval, and activation also needs the Opportunity to be Won. Its"
+              + " sourceStatus tells whether that Opportunity is current. The status of the file"
+              + " index is a summary only, so this request is not logged as an access to the file.")
   public AcquisitionBoardData retrieveAcquisitionBoard(
       @PathParam("clientId") final Long clientId,
       @PathParam("savingsAccountId") final Long savingsAccountId) {
@@ -98,5 +104,29 @@ public class OnboardingCasesApiResource {
     context.authenticatedUser().validateHasReadPermission("savingsaccount");
     context.authenticatedUser().validateHasReadPermission(ENROLLMENT_STATUS_RESOURCE_NAME);
     return acquisitionBoardReadPlatformService.retrieve(clientId, savingsAccountId);
+  }
+
+  @GET
+  @Path("/{clientId}/accounts/{savingsAccountId}/acquisition-board/file-index")
+  @Produces(MediaType.APPLICATION_JSON)
+  @Operation(
+      summary = "Retrieve the file index of a deposit account",
+      description =
+          "Returns, for each document of the Opportunity linked to this account, the system where it"
+              + " resides, its external ID and its custodian, but never the document. Every document"
+              + " of the deposit file is listed, also when the source left it out. The counts cover"
+              + " the documents needed at the current stage for the legal form of the client. Every"
+              + " successful request is logged with its user, role, account and UTC time, and the"
+              + " latest entries of that log for this account are returned. Without a current CRM"
+              + " projection the status is UNKNOWN, entries and accessLog are null, and nothing is"
+              + " logged. The account must belong to the client and to the office hierarchy of the"
+              + " user.")
+  public AcquisitionFileIndexData retrieveAcquisitionFileIndex(
+      @PathParam("clientId") final Long clientId,
+      @PathParam("savingsAccountId") final Long savingsAccountId) {
+    context.authenticatedUser().validateHasReadPermission(RESOURCE_NAME_FOR_PERMISSIONS);
+    context.authenticatedUser().validateHasReadPermission("savingsaccount");
+    context.authenticatedUser().validateHasReadPermission(ENROLLMENT_STATUS_RESOURCE_NAME);
+    return acquisitionBoardReadPlatformService.retrieveFileIndex(clientId, savingsAccountId);
   }
 }

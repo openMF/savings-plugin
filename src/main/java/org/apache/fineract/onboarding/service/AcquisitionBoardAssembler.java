@@ -60,7 +60,8 @@ final class AcquisitionBoardAssembler {
         accountId,
         prospectId,
         currentStage == null ? null : currentStage.name(),
-        List.copyOf(stages));
+        List.copyOf(stages),
+        null);
   }
 
   private static String boardStatus(

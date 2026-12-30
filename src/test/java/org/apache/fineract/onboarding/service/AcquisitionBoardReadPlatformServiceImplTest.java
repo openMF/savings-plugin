@@ -9,6 +9,7 @@ package org.apache.fineract.onboarding.service;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -32,10 +33,11 @@ class AcquisitionBoardReadPlatformServiceImplTest {
     final AcquisitionBoardReadPlatformService service = service(jdbcTemplate, context);
 
     assertThrows(RuntimeException.class, () -> service.retrieve(1L, 2L));
+    assertThrows(RuntimeException.class, () -> service.retrieveFileIndex(1L, 2L));
 
-    verify(user).validateHasReadPermission("CLIENT");
-    verify(user).validateHasReadPermission("savingsaccount");
-    verify(user).validateHasReadPermission("ENROLLMENT_STATUS");
+    verify(user, times(2)).validateHasReadPermission("CLIENT");
+    verify(user, times(2)).validateHasReadPermission("savingsaccount");
+    verify(user, times(2)).validateHasReadPermission("ENROLLMENT_STATUS");
     verifyNoInteractions(jdbcTemplate);
   }
 
@@ -48,6 +50,7 @@ class AcquisitionBoardReadPlatformServiceImplTest {
 
     assertThrows(RuntimeException.class, () -> service.retrieve(0L, 2L));
     assertThrows(RuntimeException.class, () -> service.retrieve(1L, -2L));
+    assertThrows(RuntimeException.class, () -> service.retrieveFileIndex(1L, null));
 
     verifyNoInteractions(jdbcTemplate);
   }
@@ -55,6 +58,10 @@ class AcquisitionBoardReadPlatformServiceImplTest {
   private static AcquisitionBoardReadPlatformService service(
       final NamedParameterJdbcTemplate jdbcTemplate, final PlatformSecurityContext context) {
     return new AcquisitionBoardReadPlatformServiceImpl(
-        jdbcTemplate, context, new AcquisitionTransactionReader(jdbcTemplate));
+        jdbcTemplate,
+        context,
+        new AcquisitionTransactionReader(jdbcTemplate),
+        mock(AcquisitionProjectionService.class),
+        mock(EnrollmentFileAccessLog.class));
   }
 }
