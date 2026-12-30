@@ -52,9 +52,8 @@ class EnrollmentDashboardService {
    */
   private static final int MIN_MASKABLE_ID_HASH_LENGTH = 32;
 
-  private static final String TIMELINE_SOURCE = "TWENTY_CRM_TIMELINE";
-  private static final EnrollmentAgingData UNKNOWN_AGING =
-      new EnrollmentAgingData(null, "UNKNOWN", null);
+  static final String TIMELINE_SOURCE = "TWENTY_CRM_TIMELINE";
+  static final EnrollmentAgingData UNKNOWN_AGING = new EnrollmentAgingData(null, "UNKNOWN", null);
 
   private final ObjectProvider<EnrollmentProjectionReader> readers;
 
@@ -110,9 +109,11 @@ class EnrollmentDashboardService {
     if (observedAt == null || observedAt.isAfter(now)) {
       return SourceStatus.UNAVAILABLE;
     }
-    return Duration.between(observedAt, now).compareTo(MAX_PROJECTION_AGE) > 0
-        ? SourceStatus.STALE
-        : SourceStatus.AVAILABLE;
+    return stale(observedAt, now) ? SourceStatus.STALE : SourceStatus.AVAILABLE;
+  }
+
+  static boolean stale(Instant observedAt, Instant now) {
+    return Duration.between(observedAt, now).compareTo(MAX_PROJECTION_AGE) > 0;
   }
 
   static EnrollmentDashboardData assemble(
@@ -284,17 +285,17 @@ class EnrollmentDashboardService {
       return UNKNOWN_AGING;
     }
     final int days = Math.toIntExact(Duration.between(lastActionAt, now).toDays());
-    final String trafficLight;
+    return new EnrollmentAgingData(days, trafficLight(days), TIMELINE_SOURCE);
+  }
+
+  static String trafficLight(int days) {
     if (days == 0) {
-      trafficLight = "NONE";
-    } else if (days <= 5) {
-      trafficLight = "YELLOW";
-    } else if (days <= 10) {
-      trafficLight = "ORANGE";
-    } else {
-      trafficLight = "RED";
+      return "NONE";
     }
-    return new EnrollmentAgingData(days, trafficLight, TIMELINE_SOURCE);
+    if (days <= 5) {
+      return "YELLOW";
+    }
+    return days <= 10 ? "ORANGE" : "RED";
   }
 
   private static EnrollmentDashboardData withoutProjection(
