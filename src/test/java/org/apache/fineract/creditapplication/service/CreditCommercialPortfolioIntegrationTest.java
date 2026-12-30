@@ -41,6 +41,7 @@ import org.apache.fineract.infrastructure.core.exception.PlatformServiceUnavaila
 import org.apache.fineract.infrastructure.core.service.ThreadLocalContextUtil;
 import org.apache.fineract.infrastructure.security.exception.NoAuthorizationException;
 import org.apache.fineract.infrastructure.security.service.PlatformSecurityContext;
+import org.apache.fineract.onboarding.service.EnrollmentFileAccessLog;
 import org.apache.fineract.portfolio.loanaccount.exception.LoanNotFoundException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
@@ -206,7 +207,10 @@ class CreditCommercialPortfolioIntegrationTest {
   void applicationsAgreeWithTheirIndividualOriginationBoards() {
     final CreditOriginationBoardReadPlatformService boards =
         new CreditOriginationBoardReadPlatformServiceImpl(
-            named, user(".1."), CreditOriginationCrmFixtures.service(reader));
+            named,
+            user(".1."),
+            CreditOriginationCrmFixtures.service(reader),
+            new EnrollmentFileAccessLog(jdbc));
 
     for (Application application : portfolio(request -> {}).applications().getPageItems()) {
       assertEquals("CREDIT_APPLICATION", application.board().type());

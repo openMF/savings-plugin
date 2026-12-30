@@ -46,6 +46,7 @@ import org.apache.fineract.infrastructure.core.exception.GeneralPlatformDomainRu
 import org.apache.fineract.infrastructure.core.exception.PlatformServiceUnavailableException;
 import org.apache.fineract.infrastructure.core.service.ThreadLocalContextUtil;
 import org.apache.fineract.infrastructure.security.service.PlatformSecurityContext;
+import org.apache.fineract.onboarding.service.EnrollmentFileAccessLog;
 import org.apache.fineract.portfolio.loanaccount.exception.LoanNotFoundException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
@@ -114,7 +115,10 @@ class CreditOriginationBoardIntegrationTest {
         .thenReturn(Optional.empty());
     boardService =
         new CreditOriginationBoardReadPlatformServiceImpl(
-            named, context, CreditOriginationCrmFixtures.service(reader));
+            named,
+            context,
+            CreditOriginationCrmFixtures.service(reader),
+            new EnrollmentFileAccessLog(jdbc));
     eventService = new CreditOriginationStageEventServiceImpl(named, context);
   }
 

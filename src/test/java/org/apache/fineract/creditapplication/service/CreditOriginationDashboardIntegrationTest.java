@@ -32,6 +32,7 @@ import org.apache.fineract.infrastructure.core.domain.FineractPlatformTenant;
 import org.apache.fineract.infrastructure.core.exception.PlatformApiDataValidationException;
 import org.apache.fineract.infrastructure.core.service.ThreadLocalContextUtil;
 import org.apache.fineract.infrastructure.security.service.PlatformSecurityContext;
+import org.apache.fineract.onboarding.service.EnrollmentFileAccessLog;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -220,7 +221,10 @@ class CreditOriginationDashboardIntegrationTest {
   void dashboardEntriesAgreeWithTheIndividualBoard() {
     final CreditOriginationBoardReadPlatformService board =
         new CreditOriginationBoardReadPlatformServiceImpl(
-            named, user(".1."), CreditOriginationCrmFixtures.service(null));
+            named,
+            user(".1."),
+            CreditOriginationCrmFixtures.service(null),
+            new EnrollmentFileAccessLog(jdbc));
 
     for (StalledApplication stalled :
         dashboard(null, null, 0, 50).stalledApplications().getPageItems()) {

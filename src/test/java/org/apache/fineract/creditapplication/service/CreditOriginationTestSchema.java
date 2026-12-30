@@ -43,6 +43,15 @@ final class CreditOriginationTestSchema {
             + " account_no VARCHAR(20), is_topup BOOLEAN DEFAULT FALSE,"
             + " expected_disbursedon_date DATE)");
     jdbc.execute(
+        "CREATE TABLE m_loan_topup (id BIGSERIAL PRIMARY KEY, loan_id BIGINT,"
+            + " closure_loan_id BIGINT)");
+    jdbc.execute(
+        "CREATE TABLE m_enrollment_file_access (id BIGSERIAL PRIMARY KEY, client_id BIGINT,"
+            + " savings_account_id BIGINT, loan_id BIGINT, file_scope VARCHAR(30),"
+            + " application_id VARCHAR(100) NOT NULL, appuser_id BIGINT NOT NULL,"
+            + " user_name VARCHAR(255) NOT NULL, role_names TEXT, resource VARCHAR(30) NOT NULL,"
+            + " accessed_at_utc TIMESTAMP(6) NOT NULL)");
+    jdbc.execute(
         "CREATE TABLE m_prospect_registration (id BIGINT PRIMARY KEY, client_id BIGINT,"
             + " registration_status VARCHAR(50), created_on_utc TIMESTAMP,"
             + " last_modified_on_utc TIMESTAMP)");
@@ -76,7 +85,8 @@ final class CreditOriginationTestSchema {
 
   static void truncate(final JdbcTemplate jdbc) {
     jdbc.execute(
-        "TRUNCATE m_credit_origination_stage_event, m_loan_transaction,"
+        "TRUNCATE m_enrollment_file_access, m_loan_topup, m_credit_origination_stage_event,"
+            + " m_loan_transaction,"
             + " m_client_kyc_decision, m_client_kyc_verification, m_prospect_registration,"
             + " m_loan, m_client, m_product_loan, m_staff, m_appuser, m_office RESTART IDENTITY");
   }

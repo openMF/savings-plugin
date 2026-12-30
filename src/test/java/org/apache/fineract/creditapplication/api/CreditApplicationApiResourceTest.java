@@ -9,10 +9,12 @@ package org.apache.fineract.creditapplication.api;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import java.util.List;
@@ -21,10 +23,12 @@ import org.apache.fineract.creditapplication.data.CreditApplicationSearchRequest
 import org.apache.fineract.creditapplication.data.CreditOriginationBoardData;
 import org.apache.fineract.creditapplication.data.CreditOriginationDashboardData;
 import org.apache.fineract.creditapplication.data.CreditOriginationDashboardRequest;
+import org.apache.fineract.creditapplication.data.CreditOriginationFileIndexData;
 import org.apache.fineract.creditapplication.service.CreditApplicationReadPlatformService;
 import org.apache.fineract.creditapplication.service.CreditOriginationBoardReadPlatformService;
 import org.apache.fineract.creditapplication.service.CreditOriginationDashboardReadPlatformService;
 import org.apache.fineract.infrastructure.core.service.Page;
+import org.apache.fineract.infrastructure.security.exception.NoAuthorizationException;
 import org.apache.fineract.infrastructure.security.service.PlatformSecurityContext;
 import org.apache.fineract.useradministration.domain.AppUser;
 import org.junit.jupiter.api.Test;
@@ -146,6 +150,34 @@ class CreditApplicationApiResourceTest {
     doThrow(new SecurityException("denied")).when(user).validateHasReadPermission("LOAN");
     assertThrows(SecurityException.class, () -> resource.retrieveProspectOriginationBoard("SOL-1"));
     verify(boardService, never()).retrieveProspect("SOL-1");
+  }
+
+  @Test
+  void fileIndexesRequireLoanReadPermissionBeforeDelegating() {
+    final PlatformSecurityContext context = mock(PlatformSecurityContext.class);
+    final AppUser user = mock(AppUser.class);
+    final CreditOriginationBoardReadPlatformService boardService =
+        mock(CreditOriginationBoardReadPlatformService.class);
+    final CreditOriginationFileIndexData index =
+        new CreditOriginationFileIndexData(7L, null, null, null, null, null, null, null, null);
+    when(context.authenticatedUser()).thenReturn(user);
+    when(boardService.retrieveFileIndex(7L)).thenReturn(index);
+    when(boardService.retrieveProspectFileIndex("SYN-1")).thenReturn(index);
+    final CreditApplicationApiResource resource =
+        new CreditApplicationApiResource(
+            context,
+            mock(CreditApplicationReadPlatformService.class),
+            boardService,
+            mock(CreditOriginationDashboardReadPlatformService.class));
+
+    assertSame(index, resource.retrieveFileIndex(7L));
+    assertSame(index, resource.retrieveProspectFileIndex("SYN-1"));
+
+    clearInvocations(boardService);
+    doThrow(new NoAuthorizationException("READ_LOAN")).when(user).validateHasReadPermission("LOAN");
+    assertThrows(NoAuthorizationException.class, () -> resource.retrieveFileIndex(7L));
+    assertThrows(NoAuthorizationException.class, () -> resource.retrieveProspectFileIndex("SYN-1"));
+    verifyNoInteractions(boardService);
   }
 
   @Test
