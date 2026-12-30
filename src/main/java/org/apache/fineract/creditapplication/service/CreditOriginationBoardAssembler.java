@@ -8,8 +8,6 @@ package org.apache.fineract.creditapplication.service;
 
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
-import java.time.ZoneOffset;
-import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.List;
@@ -371,8 +369,8 @@ final class CreditOriginationBoardAssembler {
     if (current == null) {
       return null;
     }
-    final Long daysInStage = daysUntil(entry.on(), businessDate);
-    final Long idle = daysUntil(lastAction.on(), businessDate);
+    final Long daysInStage = TenantDays.between(entry.on(), businessDate);
+    final Long idle = TenantDays.between(lastAction.on(), businessDate);
     final String status;
     final String light;
     if (current == CreditOriginationStageCode.RECOVERY
@@ -411,15 +409,6 @@ final class CreditOriginationBoardAssembler {
       return LIGHT_YELLOW;
     }
     return days <= INACTIVE_THRESHOLD_DAYS ? LIGHT_ORANGE : LIGHT_RED;
-  }
-
-  /** Calendar days from a UTC timestamp's date to the business date; null if unknown or future. */
-  private static Long daysUntil(final OffsetDateTime from, final LocalDate businessDate) {
-    if (from == null || businessDate == null) {
-      return null;
-    }
-    final LocalDate date = from.withOffsetSameInstant(ZoneOffset.UTC).toLocalDate();
-    return date.isAfter(businessDate) ? null : ChronoUnit.DAYS.between(date, businessDate);
   }
 
   private static List<CreditOriginationScoreComponentData> scoreComponents(

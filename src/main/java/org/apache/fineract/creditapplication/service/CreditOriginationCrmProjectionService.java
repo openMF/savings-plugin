@@ -199,7 +199,7 @@ class CreditOriginationCrmProjectionService {
     }
     for (var stage : snapshot.stages().values()) {
       if (stage != null) {
-        lastAction = latest(lastAction, stage.enteredAt());
+        // Entering a stage is not an action on the application, so it never hides its inactivity.
         lastAction = latest(lastAction, stage.completedAt());
         lastAction = latest(lastAction, stage.lastActionAt());
       }
