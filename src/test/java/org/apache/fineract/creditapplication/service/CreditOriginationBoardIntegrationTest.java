@@ -27,13 +27,17 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import org.apache.fineract.creditapplication.data.CreditApplicationType;
 import org.apache.fineract.creditapplication.data.CreditOriginationBoardData;
+import org.apache.fineract.creditapplication.data.CreditOriginationRegulatoryData.UpdatedBureauStatus;
 import org.apache.fineract.creditapplication.data.CreditOriginationScoreComponent;
 import org.apache.fineract.creditapplication.data.CreditOriginationScoreComponentEventCommand;
 import org.apache.fineract.creditapplication.data.CreditOriginationStageCode;
 import org.apache.fineract.creditapplication.data.CreditOriginationStageData;
 import org.apache.fineract.creditapplication.data.CreditOriginationStageEventCommand;
 import org.apache.fineract.creditapplication.exception.CreditOriginationProspectNotFoundException;
+import org.apache.fineract.creditapplication.service.CreditOriginationProjectionReader.ApplicationEvidence;
+import org.apache.fineract.creditapplication.service.CreditOriginationProjectionReader.BureauConsultation;
 import org.apache.fineract.creditapplication.service.CreditOriginationProjectionReader.DecisionType;
 import org.apache.fineract.creditapplication.service.CreditOriginationProjectionReader.HumanDecision;
 import org.apache.fineract.creditapplication.service.CreditOriginationProjectionReader.PipelineStatus;
@@ -560,6 +564,130 @@ class CreditOriginationBoardIntegrationTest {
         () -> boardService.retrieveProspect("100"));
     assertThrows(
         GeneralPlatformDomainRuleException.class, () -> boardService.retrieveProspect(" "));
+  }
+
+  @Test
+  void aTopUpLoanNeedsAnAuthorizedBureauQueryOfItsOwnToCompleteTheScore() {
+    jdbc.update(
+        "UPDATE m_loan SET is_topup = TRUE, submittedon_date = DATE '2026-01-04' WHERE id = 100");
+    publishMandatoryEvidence();
+
+    // The query is recent enough, but nobody recorded who authorized it.
+    CreditOriginationBoardData board = boardService.retrieve(100L);
+    assertEquals("RENEWAL", board.application().type());
+    assertEquals(
+        UpdatedBureauStatus.MISSING_AUTHORIZATION, board.regulatory().updatedBureau().status());
+    assertEquals("PROPOSAL", board.regulatory().updatedBureau().blocks());
+    assertNull(board.parametricScore().finalScore());
+    assertEquals(60, board.parametricScore().provisionalPoints());
+    final GeneralPlatformDomainRuleException missing =
+        assertThrows(
+            GeneralPlatformDomainRuleException.class,
+            () -> record(CreditOriginationStageCode.PARAMETRIC_SCORE, "score-1"));
+    assertEquals(
+        List.of("UPDATED_BUREAU", "CREDIT_BUREAU"),
+        Arrays.asList(missing.getDefaultUserMessageArgs()));
+
+    assertThrows(
+        GeneralPlatformDomainRuleException.class,
+        () -> eventService.recordScoreComponentEvent(bureau("bureau-2", "Maria Lopez", null)));
+    assertTrue(
+        eventService.recordScoreComponentEvent(
+            bureau("bureau-2", "Maria Lopez", EVIDENCE_ON.plusMinutes(1))));
+
+    board = boardService.retrieve(100L);
+    final var rule = board.regulatory().updatedBureau();
+    assertEquals(UpdatedBureauStatus.SATISFIED, rule.status());
+    assertEquals("Maria Lopez", rule.authorizedBy());
+    assertEquals(EVIDENCE_ON.plusMinutes(1), rule.authorizedOn());
+    assertNull(rule.blocks());
+    assertEquals(100, board.parametricScore().finalScore());
+    assertTrue(record(CreditOriginationStageCode.PARAMETRIC_SCORE, "score-1"));
+
+    // The same evidence is obsolete for an application submitted after it.
+    jdbc.update("UPDATE m_loan SET submittedon_date = DATE '2026-01-05' WHERE id = 100");
+    board = boardService.retrieve(100L);
+    assertEquals(
+        UpdatedBureauStatus.MISSING_CONSULTATION, board.regulatory().updatedBureau().status());
+    assertNull(board.parametricScore().finalScore());
+  }
+
+  private static CreditOriginationScoreComponentEventCommand bureau(
+      final String key, final String authorizedBy, final OffsetDateTime authorizedOn) {
+    return new CreditOriginationScoreComponentEventCommand(
+        100L,
+        10L,
+        CreditOriginationScoreComponent.CREDIT_BUREAU,
+        "COMPLETED",
+        EVIDENCE_ON.plusMinutes(5),
+        5L,
+        "SCORING_INTEGRATION",
+        key,
+        key,
+        null,
+        BigDecimal.ONE,
+        null,
+        null,
+        null,
+        null,
+        null,
+        authorizedBy,
+        authorizedOn);
+  }
+
+  @Test
+  void aCrmRenewalWithTheBureauQueryOfThePreviousCreditCannotReachTheProposal() {
+    final Instant actionAt = Instant.parse("2026-01-18T10:05:00Z");
+    final Instant submittedAt = Instant.parse("2026-01-15T09:00:00Z");
+    when(reader.findByApplicationId(CreditOriginationCrmFixtures.TENANT, "SOL-R"))
+        .thenReturn(
+            Optional.of(renewal(actionAt, submittedAt, Instant.parse("2025-06-01T00:00:00Z"))));
+
+    CreditOriginationBoardData board = boardService.retrieveProspect("SOL-R");
+
+    var rule = board.regulatory().updatedBureau();
+    assertEquals(UpdatedBureauStatus.MISSING_CONSULTATION, rule.status());
+    assertEquals("CONSULTED_BEFORE_APPLICATION", rule.reason());
+    assertEquals(OffsetDateTime.parse("2025-06-01T00:00:00Z"), rule.consultedOn());
+    assertEquals(OffsetDateTime.parse("2026-01-15T09:00:00Z"), rule.applicationSubmittedOn());
+    assertEquals("Carlos Ramirez", rule.responsibleOfficer());
+    assertEquals("PROPOSAL", rule.blocks());
+    assertNull(board.parametricScore().finalScore());
+    assertNull(board.parametricScore().accumulatedPoints());
+    assertEquals(60, board.parametricScore().provisionalPoints());
+    assertEquals(
+        List.of(100, 90, 70, 60),
+        board.parametricScore().projection().scenarios().stream().map(s -> s.points()).toList());
+    assertTrue(board.parametricScore().projection().provisional());
+    assertEquals("UPDATED_BUREAU", board.stages().get(2).pendingRequirements().getFirst());
+
+    when(reader.findByApplicationId(CreditOriginationCrmFixtures.TENANT, "SOL-R"))
+        .thenReturn(
+            Optional.of(renewal(actionAt, submittedAt, Instant.parse("2026-01-16T00:00:00Z"))));
+    board = boardService.retrieveProspect("SOL-R");
+    rule = board.regulatory().updatedBureau();
+    assertEquals(UpdatedBureauStatus.SATISFIED, rule.status());
+    assertNull(rule.blocks());
+    assertEquals(100, board.parametricScore().finalScore());
+  }
+
+  private static CreditOriginationProjectionReader.Snapshot renewal(
+      final Instant actionAt, final Instant submittedAt, final Instant consultedAt) {
+    return CreditOriginationCrmFixtures.prospect("SOL-R", PipelineStatus.SCORE_EVALUATION)
+        .lastAction(CreditOriginationStageCode.PARAMETRIC_SCORE, actionAt)
+        .components(CreditOriginationCrmFixtures.perfectScore(actionAt))
+        .application(
+            new ApplicationEvidence(
+                CreditApplicationType.RENEWAL,
+                submittedAt,
+                null,
+                null,
+                null,
+                new BureauConsultation(consultedAt, "SOL-R", "cb-1", "Maria Lopez", consultedAt),
+                null,
+                null,
+                null))
+        .build();
   }
 
   @Test

@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+ Copyright since 2026 Mifos Initiative
+
+ This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy
+ of the MPL was not distributed with this file, You can obtain one at http://mozilla.org/MPL/2.0/.
+-->
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.3.xsd">
+    <!--
+     WEB-1839: a renewal or restructuring needs a Credit Bureau query made after the application was
+     submitted and authorized for it. Who authorized the query and when is recorded with the
+     CREDIT_BUREAU evidence. NULL in existing rows: no authorization was recorded with them.
+    -->
+    <changeSet author="fineract" id="ss-138-1">
+        <addColumn tableName="m_credit_origination_stage_event">
+            <column name="authorized_by" type="VARCHAR(100)"/>
+        </addColumn>
+    </changeSet>
+    <changeSet author="fineract" id="ss-138-2">
+        <addColumn tableName="m_credit_origination_stage_event">
+            <column name="authorized_on_utc" type="DATETIME(6)"/>
+        </addColumn>
+    </changeSet>
+</databaseChangeLog>

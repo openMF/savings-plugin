@@ -40,7 +40,8 @@ final class CreditOriginationTestSchema {
             + " loan_status_id INT, currency_code VARCHAR(3), approvedon_date DATE,"
             + " approvedon_userid BIGINT, disbursedon_date DATE, disbursedon_userid BIGINT,"
             + " closedon_date DATE, loan_officer_id BIGINT, submittedon_date DATE,"
-            + " account_no VARCHAR(20))");
+            + " account_no VARCHAR(20), is_topup BOOLEAN DEFAULT FALSE,"
+            + " expected_disbursedon_date DATE)");
     jdbc.execute(
         "CREATE TABLE m_prospect_registration (id BIGINT PRIMARY KEY, client_id BIGINT,"
             + " registration_status VARCHAR(50), created_on_utc TIMESTAMP,"
@@ -66,6 +67,7 @@ final class CreditOriginationTestSchema {
             + " measured_value DECIMAL(19,6), result_code VARCHAR(30),"
             + " payment_amount DECIMAL(19,6), income_amount DECIMAL(19,6),"
             + " commitments_amount DECIMAL(19,6), reported_points INT,"
+            + " authorized_by VARCHAR(100), authorized_on_utc TIMESTAMP,"
             + " CONSTRAINT ck_credit_stage_event_component CHECK (component_code IS NULL"
             + " OR (stage_code = 'PARAMETRIC_SCORE'"
             + " AND component_code IN ('IDENTITY', 'BANK_STATEMENTS', 'LEGAL_DOCUMENTATION',"

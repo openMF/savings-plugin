@@ -16,6 +16,11 @@ import java.util.List;
  * 80-100) are only set once every applicable filter is satisfied and all four blocks are evaluated.
  * projectedOutcome is set when the remaining blocks can no longer change the outcome. PRE_APPROVED
  * is neither a committee approval nor a disbursement.
+ *
+ * <p>For a renewal or restructuring, the updated Credit Bureau query (UPDATED_BUREAU) counts as one
+ * more mandatory filter. provisionalPoints is the sum of the evaluated blocks while a filter keeps
+ * accumulatedPoints withheld, and projection what the score can still become; both are null once
+ * the score is final or paused.
  */
 public record CreditParametricScoreData(
     String state,
@@ -34,4 +39,6 @@ public record CreditParametricScoreData(
     boolean progressionPaused,
     String pauseReason,
     CreditOriginationOfferEventData depositOfferEvent,
-    List<String> pendingRequirements) {}
+    List<String> pendingRequirements,
+    Integer provisionalPoints,
+    CreditScoreProjectionData projection) {}

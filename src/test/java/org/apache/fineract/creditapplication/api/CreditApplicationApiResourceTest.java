@@ -83,6 +83,9 @@ class CreditApplicationApiResourceTest {
             null,
             null,
             null,
+            null,
+            null,
+            null,
             null);
     when(context.authenticatedUser()).thenReturn(user);
     when(boardService.retrieve(7L)).thenReturn(board);
@@ -119,6 +122,9 @@ class CreditApplicationApiResourceTest {
             null,
             null,
             "SOL-26-04847",
+            null,
+            null,
+            null,
             null,
             null,
             null,

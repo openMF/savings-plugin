@@ -31,10 +31,12 @@ import org.apache.fineract.creditapplication.data.CreditOriginationScoreComponen
 import org.apache.fineract.creditapplication.data.CreditOriginationStageCode;
 import org.apache.fineract.creditapplication.data.CreditOriginationStageDetailsData;
 import org.apache.fineract.creditapplication.data.CreditOriginationSyncData;
+import org.apache.fineract.creditapplication.service.CreditBureauFreshness.Consultation;
 import org.apache.fineract.creditapplication.service.CreditOriginationBoardAssembler.ComponentEvidence;
 import org.apache.fineract.creditapplication.service.CreditOriginationBoardAssembler.CrmProjection;
 import org.apache.fineract.creditapplication.service.CreditOriginationBoardAssembler.OfferEvidence;
 import org.apache.fineract.creditapplication.service.CreditOriginationBoardAssembler.StageEvidence;
+import org.apache.fineract.creditapplication.service.CreditOriginationProjectionReader.BureauConsultation;
 import org.apache.fineract.creditapplication.service.CreditOriginationProjectionReader.HumanDecision;
 import org.apache.fineract.creditapplication.service.CreditOriginationProjectionReader.PipelineStatus;
 import org.apache.fineract.creditapplication.service.CreditOriginationProjectionReader.ProductKind;
@@ -195,7 +197,8 @@ class CreditOriginationCrmProjectionService {
                   item.paymentAmount(),
                   item.incomeAmount(),
                   item.commitmentsAmount(),
-                  item.reportedPoints())));
+                  item.reportedPoints()),
+              null));
       lastAction = latest(lastAction, item.occurredAt());
     }
     for (var stage : snapshot.stages().values()) {
@@ -242,7 +245,25 @@ class CreditOriginationCrmProjectionService {
             .reversed()
             .thenComparing(CreditOriginationDecisionData::type));
     return new CrmProjection(
-        snapshot, stages, components, offerEvidence, List.copyOf(decisions), utc(lastAction));
+        snapshot,
+        stages,
+        components,
+        offerEvidence,
+        List.copyOf(decisions),
+        utc(lastAction),
+        consultation(snapshot));
+  }
+
+  private static Consultation consultation(final Snapshot snapshot) {
+    final BureauConsultation item = snapshot.application().bureauConsultation();
+    return item == null || item.consultedAt() == null
+        ? null
+        : new Consultation(
+            utc(item.consultedAt()),
+            snapshot.applicationId().equals(item.applicationId()),
+            text(item.reference()),
+            StringUtils.trimToNull(item.authorizedBy()),
+            utc(item.authorizedAt()));
   }
 
   /** Free text of the CRM, which must not hold personal identifiers but is masked anyway. */
