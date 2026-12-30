@@ -163,4 +163,5 @@
   <include file="parts/133-banorte-statement-entry.xml" relativeToChangelogFile="true"/>
   <include file="parts/133-treasury-reconciliation.xml" relativeToChangelogFile="true"/>
   <include file="parts/135-enrollment-file-access.xml" relativeToChangelogFile="true"/>
+  <include file="parts/136-acquisition-file-access.xml" relativeToChangelogFile="true"/>
 </databaseChangeLog>

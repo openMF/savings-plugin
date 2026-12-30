@@ -8,9 +8,17 @@ package org.apache.fineract.onboarding.data;
 
 import java.util.List;
 
+/** The v1.2 board, plus the v1.3 journey in dashboard. */
 public record AcquisitionBoardData(
     Long clientId,
     Long accountId,
     Long prospectId,
     String currentStage,
-    List<AcquisitionStageData> stages) {}
+    List<AcquisitionStageData> stages,
+    AcquisitionDashboardData dashboard) {
+
+  public AcquisitionBoardData withDashboard(final AcquisitionDashboardData newDashboard) {
+    return new AcquisitionBoardData(
+        clientId, accountId, prospectId, currentStage, stages, newDashboard);
+  }
+}

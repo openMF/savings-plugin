@@ -101,6 +101,7 @@ public class EnrollmentStatusReadPlatformServiceImpl
                         fileAccessLog.record(
                             currentUser,
                             clientId,
+                            null,
                             snapshot.applicationId(),
                             FileResource.FILE_INDEX)))
         .orElse(EnrollmentFileIndexAssembler.UNKNOWN);

@@ -35,17 +35,24 @@ class EnrollmentFileAccessLog {
   private final JdbcTemplate jdbc;
 
   /**
-   * Logs this access and returns the latest ones, newest first and including this one. The caller
-   * must not return the file when this fails.
+   * Logs this access and returns the latest ones to the same file, newest first and including this
+   * one. savingsAccountId is null for the enrollment file of the client; the accesses to the file
+   * of a deposit account are listed only for that account. The caller must not return the file when
+   * this fails.
    */
   @Transactional(propagation = Propagation.REQUIRES_NEW)
   public List<AccessData> record(
-      AppUser user, Long clientId, String applicationId, FileResource resource) {
+      AppUser user,
+      Long clientId,
+      Long savingsAccountId,
+      String applicationId,
+      FileResource resource) {
     jdbc.update(
         "INSERT INTO m_enrollment_file_access"
-            + " (client_id, application_id, appuser_id, user_name, role_names, resource,"
-            + " accessed_at_utc) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            + " (client_id, savings_account_id, application_id, appuser_id, user_name, role_names,"
+            + " resource, accessed_at_utc) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
         clientId,
+        savingsAccountId,
         applicationId,
         user.getId(),
         user.getDisplayName(),
@@ -54,7 +61,10 @@ class EnrollmentFileAccessLog {
         DateUtils.getAuditLocalDateTime().truncatedTo(ChronoUnit.MICROS));
     return jdbc.query(
         "SELECT user_name, role_names, resource, accessed_at_utc FROM m_enrollment_file_access"
-            + " WHERE client_id = ? AND application_id = ? ORDER BY id DESC LIMIT ?",
+            + " WHERE client_id = ? AND application_id = ? AND "
+            + (savingsAccountId == null ? "savings_account_id IS NULL" : "savings_account_id = ?")
+            + " ORDER BY id DESC LIMIT "
+            + MAX_ENTRIES,
         (rs, row) ->
             new AccessData(
                 rs.getObject("accessed_at_utc", LocalDateTime.class)
@@ -63,8 +73,8 @@ class EnrollmentFileAccessLog {
                 rs.getString("user_name"),
                 rs.getString("role_names"),
                 FileResource.valueOf(rs.getString("resource"))),
-        clientId,
-        applicationId,
-        MAX_ENTRIES);
+        savingsAccountId == null
+            ? new Object[] {clientId, applicationId}
+            : new Object[] {clientId, applicationId, savingsAccountId});
   }
 }

@@ -10,28 +10,36 @@ import java.math.BigDecimal;
 import java.sql.Date;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.EnumMap;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import org.apache.fineract.infrastructure.core.exception.GeneralPlatformDomainRuleException;
+import org.apache.fineract.infrastructure.core.service.DateUtils;
 import org.apache.fineract.infrastructure.security.service.PlatformSecurityContext;
 import org.apache.fineract.onboarding.data.AcquisitionBoardData;
+import org.apache.fineract.onboarding.data.AcquisitionDashboardData.AccountData;
+import org.apache.fineract.onboarding.data.AcquisitionFileIndexData;
 import org.apache.fineract.onboarding.data.AcquisitionStageCode;
 import org.apache.fineract.onboarding.data.AcquisitionStageDetailsData;
+import org.apache.fineract.onboarding.data.EnrollmentFileIndexData.FileResource;
 import org.apache.fineract.onboarding.service.AcquisitionBoardAssembler.StageEvidence;
+import org.apache.fineract.onboarding.service.AcquisitionDashboardAssembler.Account;
+import org.apache.fineract.onboarding.service.AcquisitionProjectionReader.Snapshot;
+import org.apache.fineract.onboarding.service.AcquisitionTransactionReader.Transaction;
+import org.apache.fineract.onboarding.service.AcquisitionTransactionReader.Transactions;
 import org.apache.fineract.portfolio.client.exception.ClientNotFoundException;
-import org.apache.fineract.portfolio.savings.SavingsAccountTransactionType;
 import org.apache.fineract.portfolio.savings.domain.SavingsAccountStatusType;
 import org.apache.fineract.portfolio.savings.exception.SavingsAccountNotFoundException;
 import org.apache.fineract.useradministration.domain.AppUser;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
@@ -47,15 +55,59 @@ public class AcquisitionBoardReadPlatformServiceImpl
 
   private final NamedParameterJdbcTemplate jdbcTemplate;
   private final PlatformSecurityContext context;
+  private final AcquisitionTransactionReader transactionReader;
+  private final AcquisitionProjectionService projectionService;
+  private final EnrollmentFileAccessLog fileAccessLog;
 
   @Override
   public AcquisitionBoardData retrieve(final Long clientId, final Long savingsAccountId) {
+    final AccountLifecycle account =
+        authorizedAccount(authorizedUser(), clientId, savingsAccountId);
+    final Transactions transactions = transactionReader.read(savingsAccountId);
+    return board(clientId, savingsAccountId, account, transactions)
+        .withDashboard(
+            AcquisitionDashboardAssembler.assemble(
+                projectionService.retrieve(clientId, savingsAccountId),
+                account.dashboardAccount(),
+                transactions,
+                DateUtils.getDateTimeZoneOfTenant(),
+                Instant.now()));
+  }
+
+  /** Not in the read-only transaction of this class: every query of a file is logged. */
+  @Override
+  @Transactional(propagation = Propagation.NOT_SUPPORTED)
+  public AcquisitionFileIndexData retrieveFileIndex(
+      final Long clientId, final Long savingsAccountId) {
+    final AppUser user = authorizedUser();
+    final AccountLifecycle account = authorizedAccount(user, clientId, savingsAccountId);
+    final Snapshot snapshot = projectionService.retrieve(clientId, savingsAccountId).snapshot();
+    // Without a current, correlated Opportunity there is no file to consult, so nothing is logged.
+    if (snapshot == null) {
+      return AcquisitionFileIndexAssembler.UNKNOWN;
+    }
+    return AcquisitionFileIndexAssembler.assemble(
+            snapshot, account.dashboardAccount().data().legalForm())
+        .withAccessLog(
+            fileAccessLog.record(
+                user,
+                clientId,
+                savingsAccountId,
+                snapshot.applicationId(),
+                FileResource.FILE_INDEX));
+  }
+
+  private AppUser authorizedUser() {
     final AppUser user = context.authenticatedUser();
     user.validateHasReadPermission(CLIENT_RESOURCE);
     user.validateHasReadPermission(SAVINGS_ACCOUNT_RESOURCE);
     user.validateHasReadPermission(ENROLLMENT_STATUS_RESOURCE);
-    validateIdentifiers(clientId, savingsAccountId);
+    return user;
+  }
 
+  private AccountLifecycle authorizedAccount(
+      final AppUser user, final Long clientId, final Long savingsAccountId) {
+    validateIdentifiers(clientId, savingsAccountId);
     final String officeHierarchy = user.getOffice().getHierarchy() + "%";
     validateVisibleClient(clientId, officeHierarchy);
     final AccountLifecycle account = retrieveAccount(savingsAccountId, officeHierarchy);
@@ -64,7 +116,15 @@ public class AcquisitionBoardReadPlatformServiceImpl
           "error.msg.acquisition.board.account.client.mismatch",
           "Savings account does not belong to the supplied client.");
     }
+    return account;
+  }
 
+  /** The v1.2 board, unchanged for the clients that still read it. */
+  private AcquisitionBoardData board(
+      final Long clientId,
+      final Long savingsAccountId,
+      final AccountLifecycle account,
+      final Transactions transactions) {
     final ProspectRegistration prospect = retrieveProspect(clientId);
     final Map<AcquisitionStageCode, StageEvidence> explicitEvents =
         retrieveExplicitEvents(prospect);
@@ -76,12 +136,17 @@ public class AcquisitionBoardReadPlatformServiceImpl
     final StageEvidence compliance = explicitEvents.get(AcquisitionStageCode.COMPLIANCE);
     stages.put(
         AcquisitionStageCode.COMPLIANCE,
-        compliance == null ? missingEvent(AcquisitionStageCode.COMPLIANCE) : compliance);
+        compliance == null ? missingEvent(AcquisitionStageCode.COMPLIANCE, prospect) : compliance);
     stages.put(
         AcquisitionStageCode.APPROVAL,
         approvalEvidence(explicitEvents.get(AcquisitionStageCode.APPROVAL), account));
     stages.put(AcquisitionStageCode.ACTIVATION, activationEvidence(account));
-    stages.putAll(transactionEvidence(savingsAccountId, account.currencyCode()));
+    stages.put(
+        AcquisitionStageCode.DEPOSIT,
+        transactionStage(transactions.firstDeposit(), "DEPOSIT", account.currencyCode()));
+    stages.put(
+        AcquisitionStageCode.WITHDRAWAL,
+        transactionStage(transactions.firstWithdrawal(), "WITHDRAWAL", account.currencyCode()));
 
     return AcquisitionBoardAssembler.assemble(
         clientId, savingsAccountId, prospect == null ? null : prospect.id(), stages);
@@ -121,8 +186,14 @@ public class AcquisitionBoardReadPlatformServiceImpl
         jdbcTemplate.query(
             "SELECT sa.id, sa.client_id, sa.status_enum, sa.currency_code,"
                 + " sa.approvedon_date, sa.approvedon_userid, approved.username approved_by,"
-                + " sa.activatedon_date, sa.activatedon_userid, activated.username activated_by"
+                + " sa.activatedon_date, sa.activatedon_userid, activated.username activated_by,"
+                + " sa.account_no, sa.deposit_type_enum, sa.account_balance_derived,"
+                + " sa.on_hold_funds_derived, sa.total_savings_amount_on_hold,"
+                + " c.legal_form_enum, o.name branch, product.name product_name,"
+                + " officer.display_name officer_name"
                 + " FROM m_savings_account sa"
+                + " LEFT JOIN m_savings_product product ON product.id = sa.product_id"
+                + " LEFT JOIN m_staff officer ON officer.id = sa.field_officer_id"
                 + " JOIN m_client c ON c.id = sa.client_id"
                 + " JOIN m_office o ON o.id = c.office_id"
                 + " LEFT JOIN m_office transfer_o ON transfer_o.id = c.transfer_to_office_id"
@@ -142,13 +213,47 @@ public class AcquisitionBoardReadPlatformServiceImpl
                     rs.getString("approved_by"),
                     localDate(rs, "activatedon_date"),
                     nullableLong(rs, "activatedon_userid"),
-                    rs.getString("activated_by")));
+                    rs.getString("activated_by"),
+                    accountData(rs)));
     if (accounts.isEmpty()) {
       throw new SavingsAccountNotFoundException(savingsAccountId);
     }
     return accounts.get(0);
   }
 
+  private static AccountData accountData(final ResultSet rs) throws SQLException {
+    final LocalDate activatedOn = localDate(rs, "activatedon_date");
+    final BigDecimal balance = rs.getBigDecimal("account_balance_derived");
+    // The available balance as the savings account of Mifos X itself calculates it.
+    final BigDecimal available =
+        balance == null
+            ? null
+            : balance
+                .subtract(onHold(rs, "on_hold_funds_derived"))
+                .subtract(onHold(rs, "total_savings_amount_on_hold"));
+    return new AccountData(
+        rs.getString("account_no"),
+        rs.getString("product_name"),
+        Account.depositType(rs.getInt("deposit_type_enum")),
+        SavingsAccountStatusType.fromInt(rs.getInt("status_enum")).name(),
+        activatedOn == null ? null : activatedOn.toString(),
+        rs.getString("activated_by"),
+        rs.getString("branch"),
+        rs.getString("officer_name"),
+        Account.legalForm(rs.getInt("legal_form_enum")),
+        rs.getString("currency_code"),
+        balance == null ? null : balance.toPlainString(),
+        available == null ? null : available.toPlainString());
+  }
+
+  private static BigDecimal onHold(final ResultSet rs, final String column) throws SQLException {
+    final BigDecimal value = rs.getBigDecimal(column);
+    return value == null ? BigDecimal.ZERO : value;
+  }
+
+  /**
+   * Never chooses between several registrations of the client: they may belong to other accounts.
+   */
   private ProspectRegistration retrieveProspect(final Long clientId) {
     final List<ProspectRegistration> prospects =
         jdbcTemplate.query(
@@ -158,10 +263,7 @@ public class AcquisitionBoardReadPlatformServiceImpl
             (rs, rowNumber) ->
                 new ProspectRegistration(rs.getLong("id"), rs.getString("registration_status")));
     if (prospects.size() > 1) {
-      throw new GeneralPlatformDomainRuleException(
-          "error.msg.acquisition.board.prospect.ambiguous",
-          "More than one prospect registration is linked to the client; acquisition data is"
-              + " ambiguous.");
+      return ProspectRegistration.AMBIGUOUS;
     }
     return prospects.isEmpty() ? null : prospects.get(0);
   }
@@ -171,8 +273,8 @@ public class AcquisitionBoardReadPlatformServiceImpl
     if (explicitEvent != null) {
       return explicitEvent;
     }
-    if (prospect == null) {
-      return missingEvent(AcquisitionStageCode.ONBOARDING);
+    if (prospect == null || prospect == ProspectRegistration.AMBIGUOUS) {
+      return missingEvent(AcquisitionStageCode.ONBOARDING, prospect);
     }
     final boolean completed = COMPLETED.equalsIgnoreCase(prospect.status());
     return new StageEvidence(
@@ -243,7 +345,7 @@ public class AcquisitionBoardReadPlatformServiceImpl
 
   private Map<AcquisitionStageCode, StageEvidence> retrieveExplicitEvents(
       final ProspectRegistration prospect) {
-    if (prospect == null) {
+    if (prospect == null || prospect == ProspectRegistration.AMBIGUOUS) {
       return Map.of();
     }
     final List<ProspectStageEvent> events =
@@ -301,47 +403,14 @@ public class AcquisitionBoardReadPlatformServiceImpl
         : AcquisitionStageCode.valueOf(normalized);
   }
 
-  private Map<AcquisitionStageCode, StageEvidence> transactionEvidence(
-      final Long savingsAccountId, final String currencyCode) {
-    final Map<String, Object> parameters = new HashMap<>();
-    parameters.put("accountId", savingsAccountId);
-    parameters.put("depositType", SavingsAccountTransactionType.DEPOSIT.getValue());
-    parameters.put("withdrawalType", SavingsAccountTransactionType.WITHDRAWAL.getValue());
-    final List<SavingsMilestoneTransaction> transactions =
-        jdbcTemplate.query(
-            "SELECT t.id, t.transaction_type_enum, t.transaction_date, t.amount"
-                + " FROM m_savings_account_transaction t"
-                + " WHERE t.savings_account_id = :accountId AND t.is_reversed = false"
-                + " AND t.is_reversal = false"
-                + " AND t.transaction_type_enum IN (:depositType, :withdrawalType)"
-                + " ORDER BY t.transaction_date, t.id",
-            parameters,
-            (rs, rowNumber) ->
-                new SavingsMilestoneTransaction(
-                    rs.getLong("id"),
-                    rs.getInt("transaction_type_enum"),
-                    localDate(rs, "transaction_date"),
-                    rs.getBigDecimal("amount")));
-
-    final Map<AcquisitionStageCode, StageEvidence> evidence =
-        new EnumMap<>(AcquisitionStageCode.class);
-    for (SavingsMilestoneTransaction transaction : transactions) {
-      final AcquisitionStageCode stage =
-          transaction.type() == SavingsAccountTransactionType.DEPOSIT.getValue()
-              ? AcquisitionStageCode.DEPOSIT
-              : AcquisitionStageCode.WITHDRAWAL;
-      evidence.putIfAbsent(stage, transactionStage(transaction, currencyCode));
-    }
-    evidence.putIfAbsent(AcquisitionStageCode.DEPOSIT, missingTransaction("DEPOSIT"));
-    evidence.putIfAbsent(AcquisitionStageCode.WITHDRAWAL, missingTransaction("WITHDRAWAL"));
-    return evidence;
-  }
-
   private StageEvidence transactionStage(
-      final SavingsMilestoneTransaction transaction, final String currencyCode) {
+      final Transaction transaction, final String transactionType, final String currencyCode) {
+    if (transaction == null) {
+      return missingTransaction(transactionType);
+    }
     return new StageEvidence(
         true,
-        transaction.transactionDate().toString(),
+        transaction.date().toString(),
         "POSTED",
         new AcquisitionStageDetailsData(
             "m_savings_account_transaction",
@@ -356,14 +425,17 @@ public class AcquisitionBoardReadPlatformServiceImpl
             null));
   }
 
-  private StageEvidence missingEvent(final AcquisitionStageCode stage) {
+  private StageEvidence missingEvent(
+      final AcquisitionStageCode stage, final ProspectRegistration prospect) {
+    final String sourceStatus =
+        prospect == ProspectRegistration.AMBIGUOUS ? prospect.status() : "NOT_RECORDED";
     return new StageEvidence(
         false,
         null,
-        "NOT_RECORDED",
+        sourceStatus,
         new AcquisitionStageDetailsData(
             "m_prospect_stage_event",
-            "NOT_RECORDED",
+            sourceStatus,
             null,
             null,
             stage.name(),
@@ -396,11 +468,12 @@ public class AcquisitionBoardReadPlatformServiceImpl
     return status.isApproved() || isAtLeastActivated(status);
   }
 
-  private static boolean isAtLeastActivated(final SavingsAccountStatusType status) {
+  /** Not isClosed(), which is also true for the accounts rejected or withdrawn before approval. */
+  static boolean isAtLeastActivated(final SavingsAccountStatusType status) {
     return status.isActive()
         || status.isTransferInProgress()
         || status.isTransferOnHold()
-        || status.isClosed()
+        || status == SavingsAccountStatusType.CLOSED
         || status.isPreMatureClosure()
         || status.isMatured();
   }
@@ -429,9 +502,17 @@ public class AcquisitionBoardReadPlatformServiceImpl
       String approvedBy,
       LocalDate activatedOn,
       Long activatedById,
-      String activatedBy) {}
+      String activatedBy,
+      AccountData data) {
 
-  private record ProspectRegistration(Long id, String status) {}
+    Account dashboardAccount() {
+      return new Account(data, status, activatedOn);
+    }
+  }
+
+  private record ProspectRegistration(Long id, String status) {
+    static final ProspectRegistration AMBIGUOUS = new ProspectRegistration(null, "AMBIGUOUS");
+  }
 
   private record ProspectStageEvent(
       String stageCode,
@@ -442,7 +523,4 @@ public class AcquisitionBoardReadPlatformServiceImpl
       String source,
       String sourceReference,
       String reason) {}
-
-  private record SavingsMilestoneTransaction(
-      Long id, int type, LocalDate transactionDate, BigDecimal amount) {}
 }

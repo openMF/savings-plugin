@@ -7,8 +7,12 @@
 package org.apache.fineract.onboarding.service;
 
 import org.apache.fineract.onboarding.data.AcquisitionBoardData;
+import org.apache.fineract.onboarding.data.AcquisitionFileIndexData;
 
 public interface AcquisitionBoardReadPlatformService {
 
   AcquisitionBoardData retrieve(Long clientId, Long savingsAccountId);
+
+  /** Logs the access of the current user; fails without returning the index if it cannot. */
+  AcquisitionFileIndexData retrieveFileIndex(Long clientId, Long savingsAccountId);
 }

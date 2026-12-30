@@ -19,8 +19,11 @@ import org.apache.fineract.onboarding.data.AcquisitionStageDetailsData;
 
 final class AcquisitionBoardAssembler {
 
-  private static final Set<String> TERMINAL_STATUSES =
-      Set.of("BLOCKED", "CANCELLED", "CLOSED", "FAILED", "REJECTED", "WITHDRAWN");
+  /**
+   * Statuses shown as they are; clients present AMBIGUOUS, which they do not know, as unavailable.
+   */
+  private static final Set<String> PRESERVED_STATUSES =
+      Set.of("AMBIGUOUS", "BLOCKED", "CANCELLED", "CLOSED", "FAILED", "REJECTED", "WITHDRAWN");
 
   private AcquisitionBoardAssembler() {}
 
@@ -57,7 +60,8 @@ final class AcquisitionBoardAssembler {
         accountId,
         prospectId,
         currentStage == null ? null : currentStage.name(),
-        List.copyOf(stages));
+        List.copyOf(stages),
+        null);
   }
 
   private static String boardStatus(
@@ -68,7 +72,7 @@ final class AcquisitionBoardAssembler {
       return "COMPLETED";
     }
     final String sourceStatus = normalize(evidence.sourceStatus());
-    if (TERMINAL_STATUSES.contains(sourceStatus)) {
+    if (PRESERVED_STATUSES.contains(sourceStatus)) {
       return sourceStatus;
     }
     return code == currentStage ? "CURRENT" : "PENDING";
