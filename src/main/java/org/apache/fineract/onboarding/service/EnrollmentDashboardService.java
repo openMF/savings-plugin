@@ -46,12 +46,6 @@ class EnrollmentDashboardService {
 
   private static final Duration MAX_PROJECTION_AGE = Duration.ofMinutes(1);
 
-  /**
-   * A 128-bit digest in hexadecimal. Eight visible characters of anything shorter could identify
-   * the client, for example if the source sent an unhashed CURP (18 characters).
-   */
-  private static final int MIN_MASKABLE_ID_HASH_LENGTH = 32;
-
   static final String TIMELINE_SOURCE = "TWENTY_CRM_TIMELINE";
   static final EnrollmentAgingData UNKNOWN_AGING = new EnrollmentAgingData(null, "UNKNOWN", null);
 
@@ -151,18 +145,11 @@ class EnrollmentDashboardService {
             .toList(),
         decisions(snapshot.humanDecisions()),
         snapshot.applicationId(),
-        maskIdHash(snapshot.idHash()),
+        PersonalIdentifiers.maskIdHash(snapshot.idHash()),
         timeline(snapshot.timeline()),
         EnrollmentFileIndexAssembler.summary(snapshot),
         retention(snapshot.retention()),
         c0441(snapshot.c0441()));
-  }
-
-  static String maskIdHash(String idHash) {
-    final String value = StringUtils.trimToEmpty(idHash);
-    return value.length() < MIN_MASKABLE_ID_HASH_LENGTH
-        ? null
-        : value.substring(0, 4) + "…" + value.substring(value.length() - 4);
   }
 
   private static List<TimelineEventData> timeline(List<TimelineEvent> events) {
