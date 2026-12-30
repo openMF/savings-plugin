@@ -10,11 +10,14 @@ import java.time.OffsetDateTime;
 
 /**
  * A human decision in the origination timeline (human review, bureau authorization, AML/CFT
- * opinion, onboarding approval or committee decision) with its responsible user and time.
+ * opinion, onboarding approval or committee decision) with its responsible user, time and recorded
+ * reason. stage is the origination stage the decision belongs to.
  */
 public record CreditOriginationDecisionData(
     String type,
     String decision,
     String responsibleUser,
     OffsetDateTime decidedAt,
-    String source) {}
+    String source,
+    String stage,
+    String reason) {}

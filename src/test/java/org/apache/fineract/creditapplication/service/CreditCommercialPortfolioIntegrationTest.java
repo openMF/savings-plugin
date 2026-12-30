@@ -443,8 +443,12 @@ class CreditCommercialPortfolioIntegrationTest {
     final Event decision = history.events().get(2);
     assertEquals("HUMAN_REVIEW", decision.subject());
     assertEquals("Laura Credit", decision.actorName());
+    assertEquals("CREDIT_ANALYSIS", decision.stage());
+    assertEquals("Income of \u2026 verified", decision.reason());
     assertEquals(1, history.humanDecisions().size());
     assertEquals("Laura Credit", history.humanDecisions().getFirst().responsibleUser());
+    assertEquals("CREDIT_ANALYSIS", history.humanDecisions().getFirst().stage());
+    assertEquals("Income of \u2026 verified", history.humanDecisions().getFirst().reason());
   }
 
   @Test
@@ -523,7 +527,8 @@ class CreditCommercialPortfolioIntegrationTest {
                     DecisionType.HUMAN_REVIEW,
                     "APPROVED",
                     "Laura Credit",
-                    Instant.parse("2026-01-19T08:00:00Z"))))
+                    Instant.parse("2026-01-19T08:00:00Z"),
+                    "Income of PEGJ850101HDFRRN09 verified")))
         .build();
   }
 

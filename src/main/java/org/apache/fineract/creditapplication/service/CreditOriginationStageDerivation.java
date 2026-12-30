@@ -30,6 +30,7 @@ import org.apache.fineract.creditapplication.service.CreditOriginationBoardAssem
 import org.apache.fineract.creditapplication.service.CreditOriginationBoardAssembler.StageEvidence;
 import org.apache.fineract.creditapplication.service.CreditOriginationProjectionReader.Snapshot;
 import org.apache.fineract.creditapplication.service.CreditParametricScoreEvaluator.Measurement;
+import org.apache.fineract.onboarding.service.PersonalIdentifiers;
 import org.apache.fineract.portfolio.client.domain.ClientStatus;
 import org.apache.fineract.portfolio.loanaccount.domain.LoanStatus;
 
@@ -216,8 +217,8 @@ final class CreditOriginationStageDerivation {
             nullableLong(rs, "event_actor_id"),
             rs.getString("event_actor_name"),
             rs.getString("event_source"),
-            rs.getString("event_source_reference"),
-            rs.getString("event_reason"),
+            PersonalIdentifiers.mask(rs.getString("event_source_reference")),
+            PersonalIdentifiers.mask(rs.getString("event_reason")),
             new Measurement(
                 rs.getBigDecimal("event_measured_value"),
                 rs.getString("event_result_code"),

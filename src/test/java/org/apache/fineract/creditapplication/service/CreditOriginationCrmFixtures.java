@@ -19,6 +19,7 @@ import java.util.Map;
 import org.apache.fineract.creditapplication.data.CreditCustomerProfile;
 import org.apache.fineract.creditapplication.data.CreditOriginationScoreComponent;
 import org.apache.fineract.creditapplication.data.CreditOriginationStageCode;
+import org.apache.fineract.creditapplication.service.CreditOriginationProjectionReader.ApplicationEvidence;
 import org.apache.fineract.creditapplication.service.CreditOriginationProjectionReader.ComponentEvidence;
 import org.apache.fineract.creditapplication.service.CreditOriginationProjectionReader.HumanDecision;
 import org.apache.fineract.creditapplication.service.CreditOriginationProjectionReader.OfferEvent;
@@ -132,6 +133,7 @@ final class CreditOriginationCrmFixtures {
     private Map<CreditOriginationScoreComponent, ComponentEvidence> components = Map.of();
     private OfferEvent offer;
     private List<HumanDecision> decisions = List.of();
+    private ApplicationEvidence application;
 
     private Builder(final String applicationId, final PipelineStatus status) {
       this.applicationId = applicationId;
@@ -210,6 +212,11 @@ final class CreditOriginationCrmFixtures {
       return this;
     }
 
+    Builder application(final ApplicationEvidence value) {
+      application = value;
+      return this;
+    }
+
     Snapshot build() {
       return new Snapshot(
           tenant,
@@ -228,7 +235,8 @@ final class CreditOriginationCrmFixtures {
           stages,
           components,
           offer,
-          decisions);
+          decisions,
+          application);
     }
   }
 }

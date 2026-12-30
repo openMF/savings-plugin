@@ -42,6 +42,7 @@ import org.apache.fineract.creditapplication.service.CreditOriginationProjection
 import org.apache.fineract.creditapplication.service.CreditOriginationProjectionReader.TenantScope;
 import org.apache.fineract.creditapplication.service.CreditParametricScoreEvaluator.Measurement;
 import org.apache.fineract.infrastructure.core.service.ThreadLocalContextUtil;
+import org.apache.fineract.onboarding.service.PersonalIdentifiers;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Component;
 
@@ -186,8 +187,8 @@ class CreditOriginationCrmProjectionService {
               utc(item.occurredAt()),
               utc(snapshot.observedAt()),
               SOURCE,
-              StringUtils.trimToNull(item.sourceReference()),
-              StringUtils.trimToNull(item.reason()),
+              text(item.sourceReference()),
+              text(item.reason()),
               new Measurement(
                   item.measuredValue(),
                   StringUtils.trimToNull(item.resultCode()),
@@ -211,8 +212,8 @@ class CreditOriginationCrmProjectionService {
           new OfferEvidence(
               utc(offer.occurredAt()),
               SOURCE,
-              StringUtils.trimToNull(offer.reference()),
-              StringUtils.trimToNull(offer.offerType()),
+              text(offer.reference()),
+              text(offer.offerType()),
               null,
               StringUtils.trimToNull(offer.responsibleUser()));
       lastAction = latest(lastAction, offer.occurredAt());
@@ -228,10 +229,12 @@ class CreditOriginationCrmProjectionService {
       decisions.add(
           new CreditOriginationDecisionData(
               decision.type().name(),
-              StringUtils.trimToNull(decision.decision()),
+              text(decision.decision()),
               decision.responsibleUser().trim(),
               utc(decision.decidedAt()),
-              SOURCE));
+              SOURCE,
+              decision.type().stage().name(),
+              text(decision.reason())));
       lastAction = latest(lastAction, decision.decidedAt());
     }
     decisions.sort(
@@ -240,6 +243,11 @@ class CreditOriginationCrmProjectionService {
             .thenComparing(CreditOriginationDecisionData::type));
     return new CrmProjection(
         snapshot, stages, components, offerEvidence, List.copyOf(decisions), utc(lastAction));
+  }
+
+  /** Free text of the CRM, which must not hold personal identifiers but is masked anyway. */
+  static String text(final String value) {
+    return PersonalIdentifiers.mask(StringUtils.trimToNull(value));
   }
 
   /**
@@ -325,7 +333,7 @@ class CreditOriginationCrmProjectionService {
             null,
             officer,
             snapshot.applicationId(),
-            item == null ? null : StringUtils.trimToNull(item.lastAction()),
+            item == null ? null : text(item.lastAction()),
             null,
             null,
             null,

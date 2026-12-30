@@ -317,7 +317,7 @@ public class CreditOriginationHistoryReadPlatformServiceImpl
                   code.name(),
                   item.lastActionAt(),
                   item,
-                  StringUtils.trimToNull(item.lastAction()));
+                  CreditOriginationCrmProjectionService.text(item.lastAction()));
             });
     snapshot
         .scoreComponents()
@@ -336,14 +336,14 @@ public class CreditOriginationHistoryReadPlatformServiceImpl
           new Event(
               utc(decision.decidedAt()),
               "CRM_HUMAN_DECISION",
-              null,
+              decision.type().stage().name(),
               decision.type().name(),
-              StringUtils.trimToNull(decision.decision()),
+              CreditOriginationCrmProjectionService.text(decision.decision()),
               null,
               StringUtils.trimToNull(decision.responsibleUser()),
               CRM_SOURCE,
               snapshot.applicationId(),
-              null));
+              CreditOriginationCrmProjectionService.text(decision.reason())));
     }
     final OfferEvent offer = snapshot.depositOffer();
     if (offer != null && offer.occurredAt() != null) {
@@ -352,12 +352,12 @@ public class CreditOriginationHistoryReadPlatformServiceImpl
               utc(offer.occurredAt()),
               "CRM_DEPOSIT_OFFER",
               "PARAMETRIC_SCORE",
-              StringUtils.trimToNull(offer.offerType()),
+              CreditOriginationCrmProjectionService.text(offer.offerType()),
               CreditOriginationBoardAssembler.PAUSED,
               null,
               StringUtils.trimToNull(offer.responsibleUser()),
               CRM_SOURCE,
-              StringUtils.trimToNull(offer.reference()),
+              CreditOriginationCrmProjectionService.text(offer.reference()),
               CreditParametricScoreEvaluator.PAUSE_REASON));
     }
   }
@@ -397,8 +397,8 @@ public class CreditOriginationHistoryReadPlatformServiceImpl
         null,
         null,
         CRM_SOURCE,
-        StringUtils.trimToNull(item.sourceReference()),
-        StringUtils.trimToNull(item.reason()));
+        CreditOriginationCrmProjectionService.text(item.sourceReference()),
+        CreditOriginationCrmProjectionService.text(item.reason()));
   }
 
   private static OffsetDateTime utc(final Instant instant) {
