@@ -140,7 +140,7 @@ class EnrollmentStatusReadPlatformServiceImplTest {
                     .fileIndex(List.of())
                     .build()));
     when(accessLog.record(
-            user, 11L, EnrollmentSnapshotFixtures.APPLICATION_ID, FileResource.FILE_INDEX))
+            user, 11L, null, EnrollmentSnapshotFixtures.APPLICATION_ID, FileResource.FILE_INDEX))
         .thenReturn(List.of(access))
         .thenThrow(new IllegalStateException("log unavailable"));
 

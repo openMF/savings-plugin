@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+ Copyright since 2026 Mifos Initiative
+
+ This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy
+ of the MPL was not distributed with this file, You can obtain one at http://mozilla.org/MPL/2.0/.
+-->
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.3.xsd">
+    <!--
+     WEB-1838: the log of the enrollment files also records the accesses to the file of one deposit
+     account. NULL is the enrollment file of the client, as in every row written before. There is no
+     foreign key, as for client_id: the log must outlive a pending account and not prevent its deletion.
+    -->
+    <changeSet author="fineract" id="ss-136-1">
+        <addColumn tableName="m_enrollment_file_access">
+            <column name="savings_account_id" type="BIGINT"/>
+        </addColumn>
+    </changeSet>
+</databaseChangeLog>
