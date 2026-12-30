@@ -348,6 +348,38 @@ class CreditOriginationDashboardIntegrationTest {
   }
 
   @Test
+  void correlatedCrmAndFineractApplicationsAreCountedOnce() {
+    final CreditOriginationDashboardData before = dashboard(null, null, 0, 50);
+    final Instant older = CreditOriginationCrmFixtures.NOW.minusSeconds(50);
+    when(reader.findCreditPipeline(CreditOriginationCrmFixtures.TENANT))
+        .thenReturn(
+            List.of(
+                // The same application, observed twice.
+                CreditOriginationCrmFixtures.prospect("SOL-A", PipelineStatus.NEW)
+                    .observedAt(older)
+                    .build(),
+                CreditOriginationCrmFixtures.prospect("SOL-A", PipelineStatus.DATA_CAPTURED)
+                    .build(),
+                // An application already written back with loan 140.
+                CreditOriginationCrmFixtures.prospect("SOL-D", PipelineStatus.HUMAN_REVIEW)
+                    .observedAt(older)
+                    .build(),
+                CreditOriginationCrmFixtures.prospect("SOL-D", PipelineStatus.HUMAN_REVIEW)
+                    .linked(14L, 140L)
+                    .build(),
+                // A second application of the client of loan 140, known by its idHash.
+                CreditOriginationCrmFixtures.prospect("SOL-E", PipelineStatus.NEW)
+                    .idHash("hash-SOL-D")
+                    .build()));
+
+    final CreditOriginationDashboardData dashboard = dashboard(null, null, 0, 50);
+
+    assertEquals(
+        before.summary().activeApplications() + 2, dashboard.summary().activeApplications());
+    assertEquals(before.summary().activeProspects() + 1, dashboard.summary().activeProspects());
+  }
+
+  @Test
   void unauthorizedOfficesAreExcludedFromAggregatesAndList() {
     final CreditOriginationDashboardData branch =
         new CreditOriginationDashboardReadPlatformServiceImpl(

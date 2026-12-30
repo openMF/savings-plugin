@@ -12,9 +12,12 @@ import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.EnumMap;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -396,6 +399,41 @@ class CreditOriginationCrmProjectionService {
 
     Pipeline(final CreditOriginationSyncData sync, final List<CrmProjection> projections) {
       this(sync, projections, Set.of());
+    }
+
+    /** The newest projection written back with each Fineract loan. */
+    Map<Long, CrmProjection> byLoan() {
+      final Map<Long, CrmProjection> loans = new HashMap<>();
+      for (CrmProjection projection : projections) {
+        final Long loanId = projection.snapshot().linkedLoanId();
+        if (loanId != null) {
+          loans.merge(loanId, projection, Pipeline::newer);
+        }
+      }
+      return loans;
+    }
+
+    /**
+     * The applications without a loan, once per Application ID. One that another projection already
+     * links to a loan is that loan, not a prospect.
+     */
+    Collection<CrmProjection> prospects() {
+      final Map<String, CrmProjection> prospects = new LinkedHashMap<>();
+      for (CrmProjection projection : projections) {
+        if (projection.snapshot().linkedLoanId() == null) {
+          prospects.merge(projection.snapshot().applicationId(), projection, Pipeline::newer);
+        }
+      }
+      for (CrmProjection projection : projections) {
+        if (projection.snapshot().linkedLoanId() != null) {
+          prospects.remove(projection.snapshot().applicationId());
+        }
+      }
+      return prospects.values();
+    }
+
+    static CrmProjection newer(final CrmProjection a, final CrmProjection b) {
+      return b.snapshot().observedAt().isAfter(a.snapshot().observedAt()) ? b : a;
     }
   }
 }
