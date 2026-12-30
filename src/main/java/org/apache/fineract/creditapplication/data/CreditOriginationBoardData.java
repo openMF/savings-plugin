@@ -14,6 +14,10 @@ import java.util.List;
  * also describe a Twenty CRM prospect that has no Fineract loan yet: creditApplicationId and loanId
  * are then null and applicationId (the CRM Opportunity Application ID, never a loan ID) identifies
  * it. responsibleParty is the CRM responsible officer when Fineract has no loan officer.
+ *
+ * <p>Since v1.4, application, regulatory and fileIndexSummary complete the board. fileIndexSummary
+ * and most of regulatory are only set on the individual board, and the file index itself has its
+ * own endpoint because each query of it is logged.
  */
 public record CreditOriginationBoardData(
     Long creditApplicationId,
@@ -33,4 +37,37 @@ public record CreditOriginationBoardData(
     String responsibleParty,
     CreditParametricScoreData parametricScore,
     List<CreditOriginationDecisionData> humanDecisions,
-    CreditOriginationSyncData crmSync) {}
+    CreditOriginationSyncData crmSync,
+    CreditOriginationApplicationData application,
+    CreditOriginationRegulatoryData regulatory,
+    CreditOriginationFileIndexData.Summary fileIndexSummary) {
+
+  /** The same board with the values only the individual board resolves. */
+  public CreditOriginationBoardData withFile(
+      final CreditOriginationApplicationData newApplication,
+      final CreditOriginationRegulatoryData newRegulatory,
+      final CreditOriginationFileIndexData.Summary newFileIndexSummary) {
+    return new CreditOriginationBoardData(
+        creditApplicationId,
+        clientId,
+        loanId,
+        prospectId,
+        currentStage,
+        stages,
+        officeId,
+        productId,
+        responsibleStaffId,
+        responsibleStaffName,
+        currentStageAging,
+        applicationId,
+        customerName,
+        customerProfile,
+        responsibleParty,
+        parametricScore,
+        humanDecisions,
+        crmSync,
+        newApplication,
+        newRegulatory,
+        newFileIndexSummary);
+  }
+}

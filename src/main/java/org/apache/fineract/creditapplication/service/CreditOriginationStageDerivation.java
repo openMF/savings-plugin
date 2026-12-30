@@ -20,16 +20,20 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.EnumMap;
 import java.util.Map;
+import org.apache.fineract.creditapplication.data.CreditApplicationType;
 import org.apache.fineract.creditapplication.data.CreditCustomerProfile;
 import org.apache.fineract.creditapplication.data.CreditOriginationStageCode;
 import org.apache.fineract.creditapplication.data.CreditOriginationStageDetailsData;
 import org.apache.fineract.creditapplication.service.CreditOriginationBoardAssembler.ApplicationContext;
+import org.apache.fineract.creditapplication.service.CreditOriginationBoardAssembler.Authorization;
 import org.apache.fineract.creditapplication.service.CreditOriginationBoardAssembler.CrmProjection;
 import org.apache.fineract.creditapplication.service.CreditOriginationBoardAssembler.EventHistory;
 import org.apache.fineract.creditapplication.service.CreditOriginationBoardAssembler.EventRow;
+import org.apache.fineract.creditapplication.service.CreditOriginationBoardAssembler.Origin;
 import org.apache.fineract.creditapplication.service.CreditOriginationBoardAssembler.StageEvidence;
 import org.apache.fineract.creditapplication.service.CreditOriginationProjectionReader.Snapshot;
 import org.apache.fineract.creditapplication.service.CreditParametricScoreEvaluator.Measurement;
+import org.apache.fineract.onboarding.service.PersonalIdentifiers;
 import org.apache.fineract.portfolio.client.domain.ClientStatus;
 import org.apache.fineract.portfolio.loanaccount.domain.LoanStatus;
 
@@ -48,7 +52,7 @@ final class CreditOriginationStageDerivation {
           + " disbursed.username AS disbursed_by, l.closedon_date,"
           + " c.status_enum AS client_status, c.activation_date,"
           + " l.loan_officer_id, staff.display_name AS loan_officer_name,"
-          + " c.legal_form_enum, l.submittedon_date";
+          + " c.legal_form_enum, l.submittedon_date, l.is_topup, l.expected_disbursedon_date";
 
   /** Joins required by {@link #LOAN_COLUMNS} plus the office-hierarchy scope predicate. */
   static final String LOAN_JOINS =
@@ -72,10 +76,15 @@ final class CreditOriginationStageDerivation {
           + " e.measured_value AS event_measured_value, e.result_code AS event_result_code,"
           + " e.payment_amount AS event_payment_amount, e.income_amount AS event_income_amount,"
           + " e.commitments_amount AS event_commitments_amount,"
-          + " e.reported_points AS event_reported_points";
+          + " e.reported_points AS event_reported_points,"
+          + " e.authorized_by AS event_authorized_by,"
+          + " e.authorized_on_utc AS event_authorized_on";
 
   /** Deterministic newest-first order required by {@link EventHistory}. */
   static final String EVENT_ORDER = "e.occurred_on_utc DESC, e.id DESC";
+
+  static final String CRM_TYPE_SOURCE = "TWENTY_CRM";
+  static final String TOP_UP_SOURCE = "m_loan.is_topup";
 
   private CreditOriginationStageDerivation() {}
 
@@ -124,7 +133,39 @@ final class CreditOriginationStageDerivation {
         clientName != null ? clientName : snapshot == null ? null : snapshot.customerName(),
         CreditCustomerProfile.resolve(crmProfile, loan.legalForm()),
         CreditCustomerProfile.scoringProfile(crmProfile, loan.legalForm()),
-        atStartOfDay(loan.submittedOn()));
+        atStartOfDay(loan.submittedOn()),
+        origin(loan, snapshot));
+  }
+
+  /**
+   * The CRM knows what the application asks for. Without its value, a Fineract top-up loan closes a
+   * previous one and is a renewal; any other loan does not tell. The loan is only created once the
+   * Opportunity is won, so its date never replaces the submission of a CRM application.
+   */
+  private static Origin origin(final LoanLifecycle loan, final Snapshot snapshot) {
+    final CreditApplicationType crmType = snapshot == null ? null : snapshot.application().type();
+    final OffsetDateTime submittedOn =
+        snapshot != null
+            ? utc(snapshot.application().submittedAt())
+            : TenantDays.startOf(loan.submittedOn());
+    if (crmType != null) {
+      return new Origin(crmType, CRM_TYPE_SOURCE, submittedOn);
+    }
+    return loan.topUp()
+        ? new Origin(CreditApplicationType.RENEWAL, TOP_UP_SOURCE, submittedOn)
+        : new Origin(null, null, submittedOn);
+  }
+
+  /** The renewal a top-up loan is, for evidence published without a CRM projection. */
+  static Origin nativeOrigin(final boolean topUp, final LocalDate submittedOn) {
+    return new Origin(
+        topUp ? CreditApplicationType.RENEWAL : null,
+        topUp ? TOP_UP_SOURCE : null,
+        TenantDays.startOf(submittedOn));
+  }
+
+  private static OffsetDateTime utc(final Instant instant) {
+    return instant == null ? null : instant.atOffset(ZoneOffset.UTC);
   }
 
   /**
@@ -147,7 +188,11 @@ final class CreditOriginationStageDerivation {
         snapshot.customerName(),
         CreditCustomerProfile.resolve(snapshot.customerProfile(), legalForm),
         CreditCustomerProfile.scoringProfile(snapshot.customerProfile(), legalForm),
-        null);
+        null,
+        new Origin(
+            snapshot.application().type(),
+            snapshot.application().type() == null ? null : CRM_TYPE_SOURCE,
+            utc(snapshot.application().submittedAt())));
   }
 
   static LoanLifecycle readLoan(final ResultSet rs) throws SQLException {
@@ -170,7 +215,9 @@ final class CreditOriginationStageDerivation {
         nullableLong(rs, "loan_officer_id"),
         rs.getString("loan_officer_name"),
         nullableInt(rs, "legal_form_enum"),
-        localDate(rs, "submittedon_date"));
+        localDate(rs, "submittedon_date"),
+        rs.getBoolean("is_topup"),
+        localDate(rs, "expected_disbursedon_date"));
   }
 
   /** Reads prospect_id, prospect_status, prospect_created_on and prospect_modified_on. */
@@ -216,15 +263,17 @@ final class CreditOriginationStageDerivation {
             nullableLong(rs, "event_actor_id"),
             rs.getString("event_actor_name"),
             rs.getString("event_source"),
-            rs.getString("event_source_reference"),
-            rs.getString("event_reason"),
+            PersonalIdentifiers.mask(rs.getString("event_source_reference")),
+            PersonalIdentifiers.mask(rs.getString("event_reason")),
             new Measurement(
                 rs.getBigDecimal("event_measured_value"),
                 rs.getString("event_result_code"),
                 rs.getBigDecimal("event_payment_amount"),
                 rs.getBigDecimal("event_income_amount"),
                 rs.getBigDecimal("event_commitments_amount"),
-                nullableInt(rs, "event_reported_points")));
+                nullableInt(rs, "event_reported_points")),
+            new Authorization(
+                rs.getString("event_authorized_by"), offsetDateTime(rs, "event_authorized_on")));
   }
 
   static Long nullableLong(final ResultSet rs, final String column) throws SQLException {
@@ -481,7 +530,9 @@ final class CreditOriginationStageDerivation {
       Long loanOfficerId,
       String loanOfficerName,
       Integer legalForm,
-      LocalDate submittedOn) {}
+      LocalDate submittedOn,
+      boolean topUp,
+      LocalDate expectedDisbursementOn) {}
 
   record ProspectRegistration(
       Long id, String status, OffsetDateTime createdOn, OffsetDateTime modifiedOn) {}

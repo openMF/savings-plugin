@@ -17,6 +17,7 @@ import static org.mockito.Mockito.when;
 
 import org.apache.fineract.infrastructure.core.exception.GeneralPlatformDomainRuleException;
 import org.apache.fineract.infrastructure.security.service.PlatformSecurityContext;
+import org.apache.fineract.onboarding.service.EnrollmentFileAccessLog;
 import org.apache.fineract.useradministration.domain.AppUser;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -37,7 +38,10 @@ class CreditOriginationBoardReadPlatformServiceImplTest {
     when(context.authenticatedUser()).thenReturn(user);
     service =
         new CreditOriginationBoardReadPlatformServiceImpl(
-            jdbcTemplate, context, CreditOriginationCrmFixtures.service(null));
+            jdbcTemplate,
+            context,
+            CreditOriginationCrmFixtures.service(null),
+            mock(EnrollmentFileAccessLog.class));
   }
 
   @Test

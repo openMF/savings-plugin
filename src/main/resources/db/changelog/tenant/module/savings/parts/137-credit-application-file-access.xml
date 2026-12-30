@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+ Copyright since 2026 Mifos Initiative
+
+ This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy
+ of the MPL was not distributed with this file, You can obtain one at http://mozilla.org/MPL/2.0/.
+-->
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.3.xsd">
+    <!--
+     WEB-1839: the log of the enrollment and deposit account files also records the queries of the file
+     of one credit application, including a Twenty CRM prospect that has no client in Mifos X yet.
+     file_scope is NULL in the rows of the other files, also in those an older plugin version still
+     writes. No foreign key on loan_id, as for client_id: the log must outlive a pending application
+     and not prevent its deletion.
+    -->
+    <!-- One DDL statement per changeset, so that an interrupted startup resumes on MySQL too. -->
+    <changeSet author="fineract" id="ss-137-1">
+        <addColumn tableName="m_enrollment_file_access">
+            <column name="file_scope" type="VARCHAR(30)"/>
+        </addColumn>
+    </changeSet>
+    <changeSet author="fineract" id="ss-137-2">
+        <addColumn tableName="m_enrollment_file_access">
+            <column name="loan_id" type="BIGINT"/>
+        </addColumn>
+    </changeSet>
+    <changeSet author="fineract" id="ss-137-3">
+        <dropNotNullConstraint tableName="m_enrollment_file_access" columnName="client_id" columnDataType="BIGINT"/>
+    </changeSet>
+    <changeSet author="fineract" id="ss-137-4">
+        <createIndex tableName="m_enrollment_file_access" indexName="idx_efa_application"><column name="application_id"/><column name="file_scope"/><column name="id"/></createIndex>
+    </changeSet>
+    <changeSet author="fineract" id="ss-137-5">
+        <preConditions onFail="MARK_RAN">
+            <sqlCheck expectedResult="0">SELECT COUNT(*) FROM m_permission WHERE code = 'READ_CREDIT_APPLICATION_FILE'</sqlCheck>
+        </preConditions>
+        <comment>Permission to open the file index of a credit application and its log of queries</comment>
+        <insert tableName="m_permission">
+            <column name="grouping" value="portfolio"/>
+            <column name="code" value="READ_CREDIT_APPLICATION_FILE"/>
+            <column name="entity_name" value="CREDIT_APPLICATION_FILE"/>
+            <column name="action_name" value="READ"/>
+            <column name="can_maker_checker" valueBoolean="false"/>
+        </insert>
+    </changeSet>
+    <changeSet author="fineract" id="ss-137-6">
+        <comment>Assign the credit application file permission to administrators</comment>
+        <sql>
+            INSERT INTO m_role_permission (role_id, permission_id)
+            SELECT r.id, p.id
+            FROM m_role r, m_permission p
+            WHERE r.name = 'Super user'
+            AND p.code = 'READ_CREDIT_APPLICATION_FILE'
+            AND NOT EXISTS (
+                SELECT 1 FROM m_role_permission rp
+                WHERE rp.role_id = r.id AND rp.permission_id = p.id
+            );
+        </sql>
+    </changeSet>
+</databaseChangeLog>

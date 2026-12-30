@@ -20,6 +20,7 @@ import org.apache.fineract.creditapplication.data.CreditApplicationSearchRequest
 import org.apache.fineract.creditapplication.data.CreditOriginationBoardData;
 import org.apache.fineract.creditapplication.data.CreditOriginationDashboardData;
 import org.apache.fineract.creditapplication.data.CreditOriginationDashboardRequest;
+import org.apache.fineract.creditapplication.data.CreditOriginationFileIndexData;
 import org.apache.fineract.creditapplication.service.CreditApplicationReadPlatformService;
 import org.apache.fineract.creditapplication.service.CreditOriginationBoardReadPlatformService;
 import org.apache.fineract.creditapplication.service.CreditOriginationDashboardReadPlatformService;
@@ -63,9 +64,10 @@ public class CreditApplicationApiResource {
   @Operation(
       summary = "Retrieve a credit application's origination board",
       description =
-          "Returns all nine source-qualified origination phases, the v1.3 parametric score with"
-              + " component-level evidence, aging since the last recorded action, human decisions"
-              + " and the Twenty CRM synchronization status. The Fineract loan is the"
+          "Returns all nine source-qualified origination phases, the parametric score with"
+              + " component-level evidence and its projected range, aging since the last recorded"
+              + " action, human decisions, the regulatory rules, a summary of the file index and"
+              + " the Twenty CRM synchronization status. The Fineract loan is the"
               + " authoritative credit application and must be visible in the authenticated"
               + " user's office hierarchy. Read-only: it never moves a stage.")
   public CreditOriginationBoardData retrieveOriginationBoard(
@@ -90,6 +92,40 @@ public class CreditApplicationApiResource {
       @PathParam("applicationId") final String applicationId) {
     context.authenticatedUser().validateHasReadPermission(RESOURCE_NAME_FOR_PERMISSIONS);
     return originationBoardReadPlatformService.retrieveProspect(applicationId);
+  }
+
+  @GET
+  @Path("/{creditApplicationId}/origination-board/file-index")
+  @Produces(MediaType.APPLICATION_JSON)
+  @Operation(
+      summary = "Retrieve a credit application's file index",
+      description =
+          "Where each document of this application's file resides (system, external ID and"
+              + " custodian), never a document or a link to one, and the latest queries of the file"
+              + " made through Mifos. Every successful query is logged with the user, their roles"
+              + " and the time, and the request fails if it cannot be logged, so clients must call"
+              + " it only when a user asks for the file. Needs READ_LOAN and"
+              + " READ_CREDIT_APPLICATION_FILE. The status is UNKNOWN, and nothing is logged, when"
+              + " no current Twenty CRM projection publishes the file.")
+  public CreditOriginationFileIndexData retrieveFileIndex(
+      @PathParam("creditApplicationId") final Long creditApplicationId) {
+    context.authenticatedUser().validateHasReadPermission(RESOURCE_NAME_FOR_PERMISSIONS);
+    return originationBoardReadPlatformService.retrieveFileIndex(creditApplicationId);
+  }
+
+  @GET
+  @Path("/prospects/{applicationId}/origination-board/file-index")
+  @Produces(MediaType.APPLICATION_JSON)
+  @Operation(
+      summary = "Retrieve a CRM credit prospect's file index",
+      description =
+          "The file index of a Twenty CRM credit Opportunity by its Application ID, logged and"
+              + " authorized like that of a credit application. A prospect needs no Fineract client"
+              + " to be logged. Returns 503 when the CRM projection is unavailable or stale.")
+  public CreditOriginationFileIndexData retrieveProspectFileIndex(
+      @PathParam("applicationId") final String applicationId) {
+    context.authenticatedUser().validateHasReadPermission(RESOURCE_NAME_FOR_PERMISSIONS);
+    return originationBoardReadPlatformService.retrieveProspectFileIndex(applicationId);
   }
 
   @GET

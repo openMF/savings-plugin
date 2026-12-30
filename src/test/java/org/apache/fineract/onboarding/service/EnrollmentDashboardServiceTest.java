@@ -8,11 +8,11 @@ package org.apache.fineract.onboarding.service;
 
 import static org.apache.fineract.onboarding.service.EnrollmentDashboardService.aging;
 import static org.apache.fineract.onboarding.service.EnrollmentDashboardService.assemble;
-import static org.apache.fineract.onboarding.service.EnrollmentDashboardService.maskIdHash;
 import static org.apache.fineract.onboarding.service.EnrollmentSnapshotFixtures.APPLICATION_ID;
 import static org.apache.fineract.onboarding.service.EnrollmentSnapshotFixtures.CLIENT_SCOPE;
 import static org.apache.fineract.onboarding.service.EnrollmentSnapshotFixtures.ID_HASH;
 import static org.apache.fineract.onboarding.service.EnrollmentSnapshotFixtures.NOW;
+import static org.apache.fineract.onboarding.service.PersonalIdentifiers.maskIdHash;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;

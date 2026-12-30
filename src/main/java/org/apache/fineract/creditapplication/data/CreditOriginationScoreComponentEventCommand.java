@@ -15,6 +15,8 @@ import java.time.OffsetDateTime;
  * bureau delinquency category or the Syntage score in measuredValue, the SAT opinion (POSITIVE or
  * NEGATIVE) in resultCode, and payment, income and commitments for payment capacity.
  * reportedPoints, when the orchestrator already scored the block, must agree with the policy.
+ * authorizedBy and authorizedOn record who authorized a Credit Bureau query and when; a renewal or
+ * restructuring needs them, and no other component accepts them.
  */
 public record CreditOriginationScoreComponentEventCommand(
     Long creditApplicationId,
@@ -32,7 +34,48 @@ public record CreditOriginationScoreComponentEventCommand(
     BigDecimal paymentAmount,
     BigDecimal incomeAmount,
     BigDecimal commitmentsAmount,
-    Integer reportedPoints) {
+    Integer reportedPoints,
+    String authorizedBy,
+    OffsetDateTime authorizedOn) {
+
+  /** Evidence without a Credit Bureau authorization, as published before v1.4. */
+  public CreditOriginationScoreComponentEventCommand(
+      final Long creditApplicationId,
+      final Long clientId,
+      final CreditOriginationScoreComponent component,
+      final String status,
+      final OffsetDateTime occurredOn,
+      final Long actorId,
+      final String source,
+      final String sourceReference,
+      final String eventKey,
+      final String reason,
+      final BigDecimal measuredValue,
+      final String resultCode,
+      final BigDecimal paymentAmount,
+      final BigDecimal incomeAmount,
+      final BigDecimal commitmentsAmount,
+      final Integer reportedPoints) {
+    this(
+        creditApplicationId,
+        clientId,
+        component,
+        status,
+        occurredOn,
+        actorId,
+        source,
+        sourceReference,
+        eventKey,
+        reason,
+        measuredValue,
+        resultCode,
+        paymentAmount,
+        incomeAmount,
+        commitmentsAmount,
+        reportedPoints,
+        null,
+        null);
+  }
 
   /** Evidence without a measurement, as published before v1.3. */
   public CreditOriginationScoreComponentEventCommand(

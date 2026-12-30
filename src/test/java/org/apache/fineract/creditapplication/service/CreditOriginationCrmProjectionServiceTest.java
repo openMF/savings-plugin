@@ -289,6 +289,25 @@ class CreditOriginationCrmProjectionServiceTest {
   }
 
   @Test
+  void enteringAStageIsNotAnActionOnTheApplication() {
+    final Instant entered = Instant.parse("2026-01-10T09:00:00Z");
+    final Instant action = Instant.parse("2026-01-08T09:00:00Z");
+    final var stage = CreditOriginationStageCode.PARAMETRIC_SCORE;
+
+    assertNull(lastActionOn(Map.of(stage, new StageEvidence(entered, null, null, null, null))));
+    assertEquals(
+        action.atOffset(java.time.ZoneOffset.UTC),
+        lastActionOn(Map.of(stage, new StageEvidence(entered, null, action, "Call", null))));
+  }
+
+  private static java.time.OffsetDateTime lastActionOn(
+      final Map<CreditOriginationStageCode, StageEvidence> stages) {
+    return CreditOriginationCrmProjectionService.translate(
+            prospect("SOL-1", PipelineStatus.SCORE_EVALUATION).stages(stages).build())
+        .lastActionOn();
+  }
+
+  @Test
   void decisionsNeedTypeTimeAndUserAndAreNewestFirst() {
     final Instant first = Instant.parse("2026-01-08T16:20:00Z");
     final Instant second = Instant.parse("2026-01-09T10:00:00Z");

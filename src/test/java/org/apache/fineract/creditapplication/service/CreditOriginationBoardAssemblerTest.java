@@ -28,6 +28,7 @@ import org.apache.fineract.creditapplication.service.CreditOriginationBoardAssem
 import org.apache.fineract.creditapplication.service.CreditOriginationBoardAssembler.CrmProjection;
 import org.apache.fineract.creditapplication.service.CreditOriginationBoardAssembler.EventHistory;
 import org.apache.fineract.creditapplication.service.CreditOriginationBoardAssembler.EventRow;
+import org.apache.fineract.creditapplication.service.CreditOriginationBoardAssembler.Origin;
 import org.apache.fineract.creditapplication.service.CreditOriginationBoardAssembler.StageEvidence;
 import org.apache.fineract.creditapplication.service.CreditOriginationProjectionReader.PipelineStatus;
 import org.apache.fineract.creditapplication.service.CreditParametricScoreEvaluator.Measurement;
@@ -166,7 +167,8 @@ class CreditOriginationBoardAssemblerTest {
             null,
             null,
             null,
-            OffsetDateTime.parse("2026-01-17T00:00:00Z"));
+            OffsetDateTime.parse("2026-01-17T00:00:00Z"),
+            Origin.UNKNOWN);
     final CreditOriginationAgingData fromSubmission =
         CreditOriginationBoardAssembler.assemble(
                 submitted, Map.of(), new EventHistory(), BUSINESS_DATE)
@@ -515,7 +517,8 @@ class CreditOriginationBoardAssemblerTest {
         "Juan Perez",
         profile,
         profile,
-        null);
+        null,
+        Origin.UNKNOWN);
   }
 
   /** Acceptance scenario 1 evidence, newest first. */
@@ -555,7 +558,8 @@ class CreditOriginationBoardAssemblerTest {
         "SCORING_ENGINE",
         component.toLowerCase(java.util.Locale.ROOT) + "-ref",
         null,
-        measurement);
+        measurement,
+        null);
   }
 
   private static Measurement value(final String value) {

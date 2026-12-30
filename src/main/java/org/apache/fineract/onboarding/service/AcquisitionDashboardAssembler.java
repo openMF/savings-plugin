@@ -114,7 +114,7 @@ final class AcquisitionDashboardAssembler {
         journeyStatus(stages),
         currentStage,
         snapshot == null ? null : snapshot.applicationId(),
-        snapshot == null ? null : EnrollmentDashboardService.maskIdHash(snapshot.idHash()),
+        snapshot == null ? null : PersonalIdentifiers.maskIdHash(snapshot.idHash()),
         snapshot == null ? null : snapshot.originatingCreditApplicationId(),
         account.data(),
         stages,
