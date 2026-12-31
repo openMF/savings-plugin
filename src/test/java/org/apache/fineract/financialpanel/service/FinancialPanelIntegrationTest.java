@@ -94,7 +94,7 @@ class FinancialPanelIntegrationTest {
         "ALTER TABLE m_loan ADD COLUMN created_on_utc TIMESTAMP WITH TIME ZONE,"
             + " ADD COLUMN created_by BIGINT, ADD COLUMN rejectedon_date DATE,"
             + " ADD COLUMN rejectedon_userid BIGINT, ADD COLUMN withdrawnon_date DATE,"
-            + " ADD COLUMN withdrawnon_userid BIGINT");
+            + " ADD COLUMN withdrawnon_userid BIGINT, ADD COLUMN closedon_userid BIGINT");
     jdbc.execute(
         "ALTER TABLE m_prospect_registration ADD COLUMN external_ref VARCHAR(100),"
             + " ADD COLUMN display_name VARCHAR(255), ADD COLUMN office_id BIGINT,"
@@ -705,6 +705,25 @@ class FinancialPanelIntegrationTest {
         FinancialPanelTaskNotFoundException.class, () -> service.history("REGISTRATION-42"));
     assertThrows(FinancialPanelTaskNotFoundException.class, () -> service.history("CRM-DEP-OTHER"));
     assertThrows(PlatformApiDataValidationException.class, () -> service.history("LOAN-x"));
+  }
+
+  /** WEB-1841: the end of a credit starts its retention, so its timeline shows it. */
+  @Test
+  void aClosedCreditListsItsRecordedClosureWithoutInventingThePreviousStatus() {
+    jdbc.update(
+        "UPDATE m_loan SET closedon_date = '2025-12-31', closedon_userid = 5 WHERE id = 340");
+
+    final List<FinancialPanelTransitionData> transitions =
+        service(user(".1.", ALL)).history("LOAN-340").transitions();
+
+    assertEquals(
+        List.of("LOAN_SUBMITTED", "LOAN_APPROVED", "LOAN_DISBURSED", "LOAN_CLOSED"),
+        transitions.stream().map(FinancialPanelTransitionData::type).toList());
+    final FinancialPanelTransitionData closed = transitions.getLast();
+    assertEquals("maria", closed.responsible());
+    assertNull(closed.previousStatus());
+    assertEquals("NOT_RECORDED", closed.previousStatusEvidence());
+    assertEquals("CLOSED_OBLIGATIONS_MET", closed.newStatus());
   }
 
   @Test

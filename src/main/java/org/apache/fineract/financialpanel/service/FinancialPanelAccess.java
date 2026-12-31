@@ -7,9 +7,11 @@
 package org.apache.fineract.financialpanel.service;
 
 import java.util.List;
+import java.util.Map;
 import org.apache.fineract.financialpanel.data.FinancialPanelSummaryData.SectionAccess;
 import org.apache.fineract.infrastructure.security.exception.NoAuthorizationException;
 import org.apache.fineract.useradministration.domain.AppUser;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 
 /**
  * Section permissions. READ_FINANCIAL_PANEL opens the panel; prospects need READ_PROSPECT (credit
@@ -33,6 +35,34 @@ record FinancialPanelAccess(boolean prospects, boolean loans, boolean audit) {
   static boolean canRead(final AppUser user, final String resource) {
     return !user.hasNotPermissionForAnyOf(
         "ALL_FUNCTIONS", "ALL_FUNCTIONS_READ", "READ_" + resource);
+  }
+
+  /** The user's hierarchy prefix ending in '%'. */
+  static String hierarchy(final AppUser user) {
+    return user.getOffice().getHierarchy() + "%";
+  }
+
+  /**
+   * A branch outside the user's office hierarchy is refused, whether or not it exists, so the
+   * response never reveals another hierarchy's offices.
+   */
+  static void requireOffice(
+      final NamedParameterJdbcTemplate jdbcTemplate,
+      final Long officeId,
+      final String officeHierarchy) {
+    if (officeId == null) {
+      return;
+    }
+    final Integer visible =
+        jdbcTemplate.queryForObject(
+            "SELECT COUNT(*) FROM m_office o WHERE o.id = :id"
+                + " AND o.hierarchy LIKE :officeHierarchy",
+            Map.of("id", officeId, "officeHierarchy", officeHierarchy),
+            Integer.class);
+    if (visible == null || visible == 0) {
+      throw new NoAuthorizationException(
+          "The branch filter is outside the user's office hierarchy.");
+    }
   }
 
   boolean section(final FinancialPanelSection section) {
