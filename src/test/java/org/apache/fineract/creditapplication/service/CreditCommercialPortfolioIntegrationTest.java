@@ -41,6 +41,7 @@ import org.apache.fineract.infrastructure.core.exception.PlatformServiceUnavaila
 import org.apache.fineract.infrastructure.core.service.ThreadLocalContextUtil;
 import org.apache.fineract.infrastructure.security.exception.NoAuthorizationException;
 import org.apache.fineract.infrastructure.security.service.PlatformSecurityContext;
+import org.apache.fineract.onboarding.service.EnrollmentFileAccessLog;
 import org.apache.fineract.portfolio.loanaccount.exception.LoanNotFoundException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
@@ -206,7 +207,10 @@ class CreditCommercialPortfolioIntegrationTest {
   void applicationsAgreeWithTheirIndividualOriginationBoards() {
     final CreditOriginationBoardReadPlatformService boards =
         new CreditOriginationBoardReadPlatformServiceImpl(
-            named, user(".1."), CreditOriginationCrmFixtures.service(reader));
+            named,
+            user(".1."),
+            CreditOriginationCrmFixtures.service(reader),
+            new EnrollmentFileAccessLog(jdbc));
 
     for (Application application : portfolio(request -> {}).applications().getPageItems()) {
       assertEquals("CREDIT_APPLICATION", application.board().type());
@@ -443,8 +447,12 @@ class CreditCommercialPortfolioIntegrationTest {
     final Event decision = history.events().get(2);
     assertEquals("HUMAN_REVIEW", decision.subject());
     assertEquals("Laura Credit", decision.actorName());
+    assertEquals("CREDIT_ANALYSIS", decision.stage());
+    assertEquals("Income of \u2026 verified", decision.reason());
     assertEquals(1, history.humanDecisions().size());
     assertEquals("Laura Credit", history.humanDecisions().getFirst().responsibleUser());
+    assertEquals("CREDIT_ANALYSIS", history.humanDecisions().getFirst().stage());
+    assertEquals("Income of \u2026 verified", history.humanDecisions().getFirst().reason());
   }
 
   @Test
@@ -523,7 +531,8 @@ class CreditCommercialPortfolioIntegrationTest {
                     DecisionType.HUMAN_REVIEW,
                     "APPROVED",
                     "Laura Credit",
-                    Instant.parse("2026-01-19T08:00:00Z"))))
+                    Instant.parse("2026-01-19T08:00:00Z"),
+                    "Income of PEGJ850101HDFRRN09 verified")))
         .build();
   }
 

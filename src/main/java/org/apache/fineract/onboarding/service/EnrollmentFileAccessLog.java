@@ -23,14 +23,19 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Append-only log of the queries of enrollment files made through Mifos. It never holds document
- * contents or personal data of the client.
+ * Append-only log of the queries of enrollment, deposit account and credit application files made
+ * through Mifos. It never holds document contents or personal data of the client.
+ *
+ * <p>The same Opportunity may have an enrollment file and a credit file, so the rows of credit
+ * applications have their own scope and neither list shows the queries of the other file.
  */
 @Component
 @RequiredArgsConstructor
-class EnrollmentFileAccessLog {
+public class EnrollmentFileAccessLog {
 
   static final int MAX_ENTRIES = 50;
+
+  private static final String CREDIT_APPLICATION = "CREDIT_APPLICATION";
 
   private final JdbcTemplate jdbc;
 
@@ -47,22 +52,72 @@ class EnrollmentFileAccessLog {
       Long savingsAccountId,
       String applicationId,
       FileResource resource) {
+    insert(user, null, applicationId, clientId, savingsAccountId, null, resource);
+    return savingsAccountId == null
+        ? latest(
+            "client_id = ? AND application_id = ? AND file_scope IS NULL"
+                + " AND savings_account_id IS NULL",
+            clientId,
+            applicationId)
+        : latest(
+            "client_id = ? AND application_id = ? AND file_scope IS NULL"
+                + " AND savings_account_id = ?",
+            clientId,
+            applicationId,
+            savingsAccountId);
+  }
+
+  /**
+   * As {@link #record}, for the file of one credit application. clientId and loanId are null while
+   * the prospect does not exist in Mifos X. The list keeps the queries made before that client
+   * existed, but never those made while the Application ID belonged to another client.
+   */
+  @Transactional(propagation = Propagation.REQUIRES_NEW)
+  public List<AccessData> recordCreditApplication(
+      AppUser user, String applicationId, Long clientId, Long loanId, FileResource resource) {
+    insert(user, CREDIT_APPLICATION, applicationId, clientId, null, loanId, resource);
+    return clientId == null
+        ? latest(
+            "application_id = ? AND file_scope = ? AND client_id IS NULL",
+            applicationId,
+            CREDIT_APPLICATION)
+        : latest(
+            "application_id = ? AND file_scope = ? AND (client_id IS NULL OR client_id = ?)",
+            applicationId,
+            CREDIT_APPLICATION,
+            clientId);
+  }
+
+  private void insert(
+      AppUser user,
+      String scope,
+      String applicationId,
+      Long clientId,
+      Long savingsAccountId,
+      Long loanId,
+      FileResource resource) {
     jdbc.update(
         "INSERT INTO m_enrollment_file_access"
-            + " (client_id, savings_account_id, application_id, appuser_id, user_name, role_names,"
-            + " resource, accessed_at_utc) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            + " (file_scope, client_id, savings_account_id, loan_id, application_id, appuser_id,"
+            + " user_name, role_names, resource, accessed_at_utc)"
+            + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        scope,
         clientId,
         savingsAccountId,
+        loanId,
         applicationId,
         user.getId(),
         user.getDisplayName(),
         user.getRoles().stream().map(Role::getName).sorted().collect(Collectors.joining(", ")),
         resource.name(),
         DateUtils.getAuditLocalDateTime().truncatedTo(ChronoUnit.MICROS));
+  }
+
+  private List<AccessData> latest(String condition, Object... parameters) {
     return jdbc.query(
         "SELECT user_name, role_names, resource, accessed_at_utc FROM m_enrollment_file_access"
-            + " WHERE client_id = ? AND application_id = ? AND "
-            + (savingsAccountId == null ? "savings_account_id IS NULL" : "savings_account_id = ?")
+            + " WHERE "
+            + condition
             + " ORDER BY id DESC LIMIT "
             + MAX_ENTRIES,
         (rs, row) ->
@@ -73,8 +128,6 @@ class EnrollmentFileAccessLog {
                 rs.getString("user_name"),
                 rs.getString("role_names"),
                 FileResource.valueOf(rs.getString("resource"))),
-        savingsAccountId == null
-            ? new Object[] {clientId, applicationId}
-            : new Object[] {clientId, applicationId, savingsAccountId});
+        parameters);
   }
 }

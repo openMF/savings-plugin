@@ -40,7 +40,17 @@ final class CreditOriginationTestSchema {
             + " loan_status_id INT, currency_code VARCHAR(3), approvedon_date DATE,"
             + " approvedon_userid BIGINT, disbursedon_date DATE, disbursedon_userid BIGINT,"
             + " closedon_date DATE, loan_officer_id BIGINT, submittedon_date DATE,"
-            + " account_no VARCHAR(20))");
+            + " account_no VARCHAR(20), is_topup BOOLEAN DEFAULT FALSE,"
+            + " expected_disbursedon_date DATE)");
+    jdbc.execute(
+        "CREATE TABLE m_loan_topup (id BIGSERIAL PRIMARY KEY, loan_id BIGINT,"
+            + " closure_loan_id BIGINT)");
+    jdbc.execute(
+        "CREATE TABLE m_enrollment_file_access (id BIGSERIAL PRIMARY KEY, client_id BIGINT,"
+            + " savings_account_id BIGINT, loan_id BIGINT, file_scope VARCHAR(30),"
+            + " application_id VARCHAR(100) NOT NULL, appuser_id BIGINT NOT NULL,"
+            + " user_name VARCHAR(255) NOT NULL, role_names TEXT, resource VARCHAR(30) NOT NULL,"
+            + " accessed_at_utc TIMESTAMP(6) NOT NULL)");
     jdbc.execute(
         "CREATE TABLE m_prospect_registration (id BIGINT PRIMARY KEY, client_id BIGINT,"
             + " registration_status VARCHAR(50), created_on_utc TIMESTAMP,"
@@ -66,6 +76,7 @@ final class CreditOriginationTestSchema {
             + " measured_value DECIMAL(19,6), result_code VARCHAR(30),"
             + " payment_amount DECIMAL(19,6), income_amount DECIMAL(19,6),"
             + " commitments_amount DECIMAL(19,6), reported_points INT,"
+            + " authorized_by VARCHAR(100), authorized_on_utc TIMESTAMP,"
             + " CONSTRAINT ck_credit_stage_event_component CHECK (component_code IS NULL"
             + " OR (stage_code = 'PARAMETRIC_SCORE'"
             + " AND component_code IN ('IDENTITY', 'BANK_STATEMENTS', 'LEGAL_DOCUMENTATION',"
@@ -74,7 +85,8 @@ final class CreditOriginationTestSchema {
 
   static void truncate(final JdbcTemplate jdbc) {
     jdbc.execute(
-        "TRUNCATE m_credit_origination_stage_event, m_loan_transaction,"
+        "TRUNCATE m_enrollment_file_access, m_loan_topup, m_credit_origination_stage_event,"
+            + " m_loan_transaction,"
             + " m_client_kyc_decision, m_client_kyc_verification, m_prospect_registration,"
             + " m_loan, m_client, m_product_loan, m_staff, m_appuser, m_office RESTART IDENTITY");
   }

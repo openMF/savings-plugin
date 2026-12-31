@@ -8,15 +8,14 @@ package org.apache.fineract.financialpanel.service;
 
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
-import java.time.ZoneOffset;
-import java.time.temporal.ChronoUnit;
+import org.apache.fineract.creditapplication.service.TenantDays;
 import org.apache.fineract.financialpanel.data.FinancialPanelTaskData.Aging;
 
 /**
  * Aging from the most recent recorded relevant action, never from a registration, submission,
- * disbursement or stage-entry date. Days are calendar days from the action's UTC date to the tenant
- * business date, the convention of the WEB-1669 origination board; the proposed business-hour SLA
- * is not defined and is not applied.
+ * disbursement or stage-entry date. Days are calendar days of the tenant up to its business date,
+ * as on the credit origination board; the proposed business-hour SLA is not defined and is not
+ * applied.
  */
 final class FinancialPanelAging {
 
@@ -66,14 +65,8 @@ final class FinancialPanelAging {
     return days <= INACTIVE_THRESHOLD_DAYS ? ORANGE : RED;
   }
 
-  /**
-   * Calendar days between the UTC date of from and the business date; null if unknown or future.
-   */
+  /** Calendar days of the tenant between from and the business date; null if unknown or future. */
   static Long days(final OffsetDateTime from, final LocalDate businessDate) {
-    if (from == null || businessDate == null) {
-      return null;
-    }
-    final LocalDate date = from.withOffsetSameInstant(ZoneOffset.UTC).toLocalDate();
-    return date.isAfter(businessDate) ? null : ChronoUnit.DAYS.between(date, businessDate);
+    return TenantDays.between(from, businessDate);
   }
 }

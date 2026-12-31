@@ -10,27 +10,33 @@ import java.math.BigDecimal;
 import java.math.MathContext;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import org.apache.fineract.creditapplication.data.CreditCustomerProfile;
 import org.apache.fineract.creditapplication.data.CreditOriginationScoreComponent;
 import org.apache.fineract.creditapplication.data.CreditOriginationScoreComponent.Applicability;
 import org.apache.fineract.creditapplication.data.CreditOriginationScoreComponent.Kind;
 
 /**
- * Deterministic v1.3 parametric-score policy. It never calls a provider: it re-evaluates the
- * evidence the orchestrator recorded and validates any points the orchestrator reported, so Mifos
- * and the orchestrator cannot silently disagree. Missing or incomplete evidence is never scored as
- * zero, and band boundaries are compared exactly with BigDecimal, without rounding.
+ * Deterministic parametric-score policy (v1.3 rules, v1.4 projection and updated bureau). It never
+ * calls a provider: it re-evaluates the evidence the orchestrator recorded and validates any points
+ * the orchestrator reported, so Mifos and the orchestrator cannot silently disagree. Missing or
+ * incomplete evidence is never scored as zero, and band boundaries are compared exactly with
+ * BigDecimal, without rounding.
  */
 final class CreditParametricScoreEvaluator {
 
   static final int TOTAL_POINTS = 100;
   static final int BLOCKS = 4;
   static final String PAUSE_REASON = "COMMITMENTS_AT_OR_ABOVE_30_PERCENT_OF_INCOME";
+
+  /** Pending requirement of a renewal or restructuring without a current bureau query. */
+  static final String UPDATED_BUREAU = "UPDATED_BUREAU";
 
   static final String COMPLETED = "COMPLETED";
   static final String SAT_POSITIVE = "POSITIVE";
@@ -44,25 +50,46 @@ final class CreditParametricScoreEvaluator {
 
   private CreditParametricScoreEvaluator() {}
 
-  /** Evaluates every component and the score for the profile whose requirements apply. */
+  /** Evaluates an application that needs no updated Credit Bureau query. */
   static Result evaluate(
       final CreditCustomerProfile profile,
       final Map<CreditOriginationScoreComponent, Evidence> evidence) {
+    return evaluate(profile, evidence, BureauRequirement.NONE);
+  }
+
+  /** Evaluates every component and the score for the profile whose requirements apply. */
+  static Result evaluate(
+      final CreditCustomerProfile profile,
+      final Map<CreditOriginationScoreComponent, Evidence> evidence,
+      final BureauRequirement updatedBureau) {
     final Map<CreditOriginationScoreComponent, ComponentResult> components =
         new EnumMap<>(CreditOriginationScoreComponent.class);
     for (CreditOriginationScoreComponent component : CreditOriginationScoreComponent.values()) {
       components.put(component, evaluate(component, profile, evidence.get(component)));
+    }
+    if (!updatedBureau.evidenceCurrent()) {
+      components.computeIfPresent(
+          CreditOriginationScoreComponent.CREDIT_BUREAU, (component, result) -> outdated(result));
     }
 
     int requiredFilters = 0;
     int satisfiedFilters = 0;
     int evaluatedBlocks = 0;
     int points = 0;
-    int unevaluatedMaximum = 0;
+    final Map<CreditOriginationScoreComponent, List<Integer>> attainable =
+        new EnumMap<>(CreditOriginationScoreComponent.class);
     boolean paused = false;
     final List<String> pending = new ArrayList<>();
     if (profile == null) {
       pending.add("CUSTOMER_PROFILE");
+    }
+    if (updatedBureau.required()) {
+      requiredFilters++;
+      if (updatedBureau.satisfied()) {
+        satisfiedFilters++;
+      } else {
+        pending.add(UPDATED_BUREAU);
+      }
     }
     for (ComponentResult result : components.values()) {
       final CreditOriginationScoreComponent component = result.component();
@@ -77,7 +104,7 @@ final class CreditParametricScoreEvaluator {
         evaluatedBlocks++;
         points += result.points();
       } else {
-        unevaluatedMaximum += component.getMaxPoints();
+        attainable.put(component, attainablePoints(result, evidence.get(component)));
       }
       paused |= result.evaluation() == Evaluation.PAUSED;
       if (!done) {
@@ -88,10 +115,13 @@ final class CreditParametricScoreEvaluator {
     final boolean filtersSatisfied = profile != null && satisfiedFilters == requiredFilters;
     final boolean finalized = filtersSatisfied && evaluatedBlocks == BLOCKS && !paused;
     final Integer accumulated = filtersSatisfied ? points : null;
+    final Projection projection =
+        paused || finalized ? null : project(points, attainable, !filtersSatisfied);
     Outcome projected = null;
-    if (filtersSatisfied && !paused) {
-      final Outcome lowest = Outcome.of(points);
-      projected = lowest == Outcome.of(points + unevaluatedMaximum) ? lowest : null;
+    if (finalized) {
+      projected = Outcome.of(points);
+    } else if (projection != null && filtersSatisfied) {
+      projected = projection.guaranteedOutcome();
     }
     final State state;
     if (paused) {
@@ -114,7 +144,113 @@ final class CreditParametricScoreEvaluator {
         paused,
         paused ? PAUSE_REASON : null,
         List.copyOf(pending),
-        filtersSatisfied ? components : withoutPoints(components));
+        filtersSatisfied ? components : withoutPoints(components),
+        filtersSatisfied || paused ? Map.of() : provisionalPoints(components),
+        filtersSatisfied || paused || evaluatedBlocks == 0 ? null : points,
+        projection);
+  }
+
+  /** Points a pending block can still award; an unresolved ratio only its two adjacent bands. */
+  private static List<Integer> attainablePoints(
+      final ComponentResult result, final Evidence evidence) {
+    if (result.evaluation() == Evaluation.POLICY_UNRESOLVED) {
+      final Measurement measurement = evidence.measurement();
+      return capacity(
+              measurement.paymentAmount(),
+              measurement.incomeAmount(),
+              measurement.commitmentsAmount())
+          .ambiguousPoints()
+          .stream()
+          .sorted(Comparator.reverseOrder())
+          .toList();
+    }
+    return switch (result.component()) {
+      case CREDIT_BUREAU -> List.of(40, 30, 10, 0);
+      case PAYMENT_CAPACITY -> List.of(40, 30, 15, 0);
+      case SYNTAGE -> List.of(15, 10, 5, 0);
+      case SAT -> List.of(5, 0);
+      default -> List.of(0);
+    };
+  }
+
+  /**
+   * Every score the pending blocks can still produce. One pending block lists all of its results;
+   * more than one, only the highest and lowest score of each outcome.
+   */
+  private static Projection project(
+      final int points,
+      final Map<CreditOriginationScoreComponent, List<Integer>> attainable,
+      final boolean provisional) {
+    List<Scenario> scenarios = List.of(new Scenario(points, Map.of()));
+    for (var block : attainable.entrySet()) {
+      final List<Scenario> extended = new ArrayList<>();
+      for (Scenario scenario : scenarios) {
+        for (Integer value : block.getValue()) {
+          extended.add(scenario.with(block.getKey(), value));
+        }
+      }
+      scenarios = extended;
+    }
+    // Highest first; the first scenario of a score has its points in the first pending blocks.
+    final TreeMap<Integer, Scenario> byScore = new TreeMap<>(Comparator.reverseOrder());
+    scenarios.forEach(scenario -> byScore.putIfAbsent(scenario.points(), scenario));
+    final Map<Outcome, List<Scenario>> byOutcome = new EnumMap<>(Outcome.class);
+    byScore
+        .values()
+        .forEach(
+            scenario ->
+                byOutcome
+                    .computeIfAbsent(Outcome.of(scenario.points()), ignored -> new ArrayList<>())
+                    .add(scenario));
+    final List<Outcome> outcomes =
+        byOutcome.keySet().stream().sorted(Comparator.reverseOrder()).toList();
+    final List<Scenario> listed = new ArrayList<>();
+    if (attainable.size() <= 1) {
+      listed.addAll(byScore.values());
+    } else {
+      for (Outcome outcome : outcomes) {
+        final List<Scenario> group = byOutcome.get(outcome);
+        listed.add(group.getFirst());
+        if (group.size() > 1) {
+          listed.add(group.getLast());
+        }
+      }
+    }
+    return new Projection(
+        byScore.lastKey(),
+        byScore.firstKey(),
+        provisional,
+        outcomes,
+        outcomes.size() == 1 ? outcomes.getFirst() : null,
+        List.copyOf(attainable.keySet()),
+        List.copyOf(listed));
+  }
+
+  private static Map<CreditOriginationScoreComponent, Integer> provisionalPoints(
+      final Map<CreditOriginationScoreComponent, ComponentResult> components) {
+    final Map<CreditOriginationScoreComponent, Integer> points =
+        new EnumMap<>(CreditOriginationScoreComponent.class);
+    components.forEach(
+        (component, result) -> {
+          if (result.points() != null) {
+            points.put(component, result.points());
+          }
+        });
+    return points;
+  }
+
+  /** Bureau evidence of an earlier query does not score a renewal, whatever its result was. */
+  private static ComponentResult outdated(final ComponentResult result) {
+    return result.evaluation() == Evaluation.COMPLETED
+        ? new ComponentResult(
+            result.component(),
+            result.applicability(),
+            Evaluation.PENDING,
+            null,
+            null,
+            null,
+            "UPDATED_BUREAU_REQUIRED")
+        : result;
   }
 
   /** Evaluates one component; used for the board and to validate evidence before it is stored. */
@@ -501,5 +637,37 @@ final class CreditParametricScoreEvaluator {
       boolean paused,
       String pauseReason,
       List<String> pendingRequirements,
-      Map<CreditOriginationScoreComponent, ComponentResult> components) {}
+      Map<CreditOriginationScoreComponent, ComponentResult> components,
+      Map<CreditOriginationScoreComponent, Integer> provisionalBlocks,
+      Integer provisionalPoints,
+      Projection projection) {}
+
+  /**
+   * evidenceCurrent is false when the recorded bureau evidence predates the query that satisfies
+   * the rule, or when no query does.
+   */
+  record BureauRequirement(boolean required, boolean satisfied, boolean evidenceCurrent) {
+    static final BureauRequirement NONE = new BureauRequirement(false, true, true);
+  }
+
+  record Projection(
+      int minimum,
+      int maximum,
+      boolean provisional,
+      List<Outcome> possibleOutcomes,
+      Outcome guaranteedOutcome,
+      List<CreditOriginationScoreComponent> pendingBlocks,
+      List<Scenario> scenarios) {}
+
+  /** The score that results if the pending blocks award these points. */
+  record Scenario(int points, Map<CreditOriginationScoreComponent, Integer> blocks) {
+
+    Scenario with(final CreditOriginationScoreComponent component, final int value) {
+      final Map<CreditOriginationScoreComponent, Integer> extended =
+          new EnumMap<>(CreditOriginationScoreComponent.class);
+      extended.putAll(blocks);
+      extended.put(component, value);
+      return new Scenario(points + value, Collections.unmodifiableMap(extended));
+    }
+  }
 }

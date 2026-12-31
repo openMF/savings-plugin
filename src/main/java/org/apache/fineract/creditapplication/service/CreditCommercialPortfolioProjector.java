@@ -9,7 +9,6 @@ package org.apache.fineract.creditapplication.service;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
-import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import org.apache.fineract.creditapplication.data.CreditCommercialPortfolioData.Aging;
@@ -182,7 +181,7 @@ final class CreditCommercialPortfolioProjector {
       final LocalDate businessDate) {
     final CreditOriginationAgingData boardAging = board.currentStageAging();
     final OffsetDateTime lastActionOn = boardAging == null ? null : boardAging.lastActionOn();
-    final Long days = days(lastActionOn, businessDate);
+    final Long days = TenantDays.between(lastActionOn, businessDate);
     final String light;
     final String status;
     if (disbursed) {
@@ -204,7 +203,9 @@ final class CreditCommercialPortfolioProjector {
     }
     final OffsetDateTime startedOn = originationStart(board, crm);
     final Long daysInOrigination =
-        disbursed ? cycleDays(startedOn, source.disbursedOn()) : days(startedOn, businessDate);
+        disbursed
+            ? cycleDays(startedOn, source.disbursedOn())
+            : TenantDays.between(startedOn, businessDate);
     return new Aging(
         lastActionOn,
         boardAging == null ? null : boardAging.lastActionSource(),
@@ -288,17 +289,8 @@ final class CreditCommercialPortfolioProjector {
         && crm.snapshot().stages().get(CreditOriginationStageCode.FILE_INTEGRATION) != null;
   }
 
-  /** Calendar days between UTC dates; null when unknown or in the future. */
-  static Long days(final OffsetDateTime from, final LocalDate to) {
-    if (from == null || to == null) {
-      return null;
-    }
-    final LocalDate date = from.withOffsetSameInstant(ZoneOffset.UTC).toLocalDate();
-    return date.isAfter(to) ? null : ChronoUnit.DAYS.between(date, to);
-  }
-
   private static Long cycleDays(final OffsetDateTime start, final LocalDate disbursedOn) {
-    return days(start, disbursedOn);
+    return TenantDays.between(start, disbursedOn);
   }
 
   /**

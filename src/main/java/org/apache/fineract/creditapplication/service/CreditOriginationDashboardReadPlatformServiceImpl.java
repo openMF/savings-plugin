@@ -112,16 +112,6 @@ public class CreditOriginationDashboardReadPlatformServiceImpl
     final String officeHierarchy = user.getOffice().getHierarchy() + "%";
 
     final Pipeline pipeline = crmProjectionService.pipeline();
-    final Map<Long, CrmProjection> byLoan = new HashMap<>();
-    final List<CrmProjection> prospects = new ArrayList<>();
-    for (CrmProjection projection : pipeline.projections()) {
-      final Long loanId = projection.snapshot().linkedLoanId();
-      if (loanId == null) {
-        prospects.add(projection);
-      } else {
-        byLoan.merge(loanId, projection, CreditOriginationDashboardReadPlatformServiceImpl::newer);
-      }
-    }
 
     final Map<String, Object> parameters = new HashMap<>();
     parameters.put("officeHierarchy", officeHierarchy);
@@ -137,16 +127,13 @@ public class CreditOriginationDashboardReadPlatformServiceImpl
     }
 
     final Aggregator aggregator =
-        new Aggregator(businessDate, criteria, byLoan, criteria.offset() + criteria.limit());
+        new Aggregator(
+            businessDate, criteria, pipeline.byLoan(), criteria.offset() + criteria.limit());
     jdbcTemplate.query(sql(filters.toString()), parameters, aggregator::accept);
     aggregator.finishLoans();
-    CreditOriginationProspectAccess.authorize(jdbcTemplate, prospects, officeHierarchy)
+    CreditOriginationProspectAccess.authorize(jdbcTemplate, pipeline.prospects(), officeHierarchy)
         .forEach(aggregator::acceptProspect);
     return aggregator.result(pipeline.sync());
-  }
-
-  private static CrmProjection newer(final CrmProjection a, final CrmProjection b) {
-    return b.snapshot().observedAt().isAfter(a.snapshot().observedAt()) ? b : a;
   }
 
   private static String sql(final String filters) {
@@ -264,6 +251,7 @@ public class CreditOriginationDashboardReadPlatformServiceImpl
     private final int retained;
     private final PriorityQueue<StalledApplication> stalled;
     private final Map<Object, CustomerFlags> customers = new HashMap<>();
+    private final Map<String, Long> clientByIdHash = new HashMap<>();
 
     private final long[] stageApplications = new long[STAGES];
     private final long[] stageStalledApplications = new long[STAGES];
@@ -345,10 +333,12 @@ public class CreditOriginationDashboardReadPlatformServiceImpl
               crm,
               null,
               businessDate);
-      final Object key =
+      // The idHash also identifies a client that another application already links to Fineract.
+      final Long clientId =
           crm.snapshot().linkedClientId() != null
               ? crm.snapshot().linkedClientId()
-              : "idHash:" + crm.snapshot().idHash();
+              : clientByIdHash.get(crm.snapshot().idHash());
+      final Object key = clientId != null ? clientId : "idHash:" + crm.snapshot().idHash();
       classify(board, key, crm.snapshot().customerName());
     }
 
@@ -436,6 +426,9 @@ public class CreditOriginationDashboardReadPlatformServiceImpl
                   && Objects.equals(candidate.snapshot().linkedClientId(), loan.clientId())
               ? candidate
               : null;
+      if (crm != null) {
+        clientByIdHash.put(crm.snapshot().idHash(), loan.clientId());
+      }
       final ApplicationContext application =
           CreditOriginationStageDerivation.context(loan, prospect, clientName, crm);
       if (matchesProfile(application)) {

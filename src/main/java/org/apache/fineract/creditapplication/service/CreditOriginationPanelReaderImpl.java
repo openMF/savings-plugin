@@ -129,17 +129,7 @@ class CreditOriginationPanelReaderImpl implements CreditOriginationPanelReader {
     final Pipeline prospect = crmProjectionService.prospectPipeline();
     final List<CrmTimeline> timelines = new ArrayList<>();
 
-    final Map<String, CrmProjection> unlinked = new LinkedHashMap<>();
-    final Map<Long, CrmProjection> byLoan = new HashMap<>();
-    for (CrmProjection projection : credit.projections()) {
-      final Long loanId = projection.snapshot().linkedLoanId();
-      if (loanId == null) {
-        unlinked.merge(
-            projection.snapshot().applicationId(), projection, CreditOriginationPopulation::newer);
-      } else {
-        byLoan.merge(loanId, projection, CreditOriginationPopulation::newer);
-      }
-    }
+    final Map<Long, CrmProjection> byLoan = credit.byLoan();
     final Map<Long, VisibleLoan> loans = visibleLoans(byLoan.keySet(), officeHierarchy);
     byLoan.forEach(
         (loanId, crm) -> {
@@ -151,7 +141,7 @@ class CreditOriginationPanelReaderImpl implements CreditOriginationPanelReader {
             timelines.add(timeline(crm.snapshot(), loanId, loan.officeId()));
           }
         });
-    authorizedProspects(unlinked.values(), officeHierarchy, officeId)
+    authorizedProspects(credit.prospects(), officeHierarchy, officeId)
         .forEach((crm, scope) -> timelines.add(timeline(crm.snapshot(), null, scope.officeId())));
     authorizedProspects(prospect.projections(), officeHierarchy, officeId)
         .forEach((crm, scope) -> timelines.add(timeline(crm.snapshot(), null, scope.officeId())));
@@ -166,8 +156,7 @@ class CreditOriginationPanelReaderImpl implements CreditOriginationPanelReader {
       final Long officeId) {
     final Map<String, CrmProjection> latest = new LinkedHashMap<>();
     for (CrmProjection projection : projections) {
-      latest.merge(
-          projection.snapshot().applicationId(), projection, CreditOriginationPopulation::newer);
+      latest.merge(projection.snapshot().applicationId(), projection, Pipeline::newer);
     }
     final Map<CrmProjection, Scope> authorized =
         CreditOriginationProspectAccess.authorize(jdbcTemplate, latest.values(), officeHierarchy);

@@ -12,9 +12,12 @@ import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.EnumMap;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -28,10 +31,12 @@ import org.apache.fineract.creditapplication.data.CreditOriginationScoreComponen
 import org.apache.fineract.creditapplication.data.CreditOriginationStageCode;
 import org.apache.fineract.creditapplication.data.CreditOriginationStageDetailsData;
 import org.apache.fineract.creditapplication.data.CreditOriginationSyncData;
+import org.apache.fineract.creditapplication.service.CreditBureauFreshness.Consultation;
 import org.apache.fineract.creditapplication.service.CreditOriginationBoardAssembler.ComponentEvidence;
 import org.apache.fineract.creditapplication.service.CreditOriginationBoardAssembler.CrmProjection;
 import org.apache.fineract.creditapplication.service.CreditOriginationBoardAssembler.OfferEvidence;
 import org.apache.fineract.creditapplication.service.CreditOriginationBoardAssembler.StageEvidence;
+import org.apache.fineract.creditapplication.service.CreditOriginationProjectionReader.BureauConsultation;
 import org.apache.fineract.creditapplication.service.CreditOriginationProjectionReader.HumanDecision;
 import org.apache.fineract.creditapplication.service.CreditOriginationProjectionReader.PipelineStatus;
 import org.apache.fineract.creditapplication.service.CreditOriginationProjectionReader.ProductKind;
@@ -39,6 +44,7 @@ import org.apache.fineract.creditapplication.service.CreditOriginationProjection
 import org.apache.fineract.creditapplication.service.CreditOriginationProjectionReader.TenantScope;
 import org.apache.fineract.creditapplication.service.CreditParametricScoreEvaluator.Measurement;
 import org.apache.fineract.infrastructure.core.service.ThreadLocalContextUtil;
+import org.apache.fineract.onboarding.service.PersonalIdentifiers;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Component;
 
@@ -183,20 +189,21 @@ class CreditOriginationCrmProjectionService {
               utc(item.occurredAt()),
               utc(snapshot.observedAt()),
               SOURCE,
-              StringUtils.trimToNull(item.sourceReference()),
-              StringUtils.trimToNull(item.reason()),
+              text(item.sourceReference()),
+              text(item.reason()),
               new Measurement(
                   item.measuredValue(),
                   StringUtils.trimToNull(item.resultCode()),
                   item.paymentAmount(),
                   item.incomeAmount(),
                   item.commitmentsAmount(),
-                  item.reportedPoints())));
+                  item.reportedPoints()),
+              null));
       lastAction = latest(lastAction, item.occurredAt());
     }
     for (var stage : snapshot.stages().values()) {
       if (stage != null) {
-        lastAction = latest(lastAction, stage.enteredAt());
+        // Entering a stage is not an action on the application, so it never hides its inactivity.
         lastAction = latest(lastAction, stage.completedAt());
         lastAction = latest(lastAction, stage.lastActionAt());
       }
@@ -208,8 +215,8 @@ class CreditOriginationCrmProjectionService {
           new OfferEvidence(
               utc(offer.occurredAt()),
               SOURCE,
-              StringUtils.trimToNull(offer.reference()),
-              StringUtils.trimToNull(offer.offerType()),
+              text(offer.reference()),
+              text(offer.offerType()),
               null,
               StringUtils.trimToNull(offer.responsibleUser()));
       lastAction = latest(lastAction, offer.occurredAt());
@@ -225,10 +232,12 @@ class CreditOriginationCrmProjectionService {
       decisions.add(
           new CreditOriginationDecisionData(
               decision.type().name(),
-              StringUtils.trimToNull(decision.decision()),
+              text(decision.decision()),
               decision.responsibleUser().trim(),
               utc(decision.decidedAt()),
-              SOURCE));
+              SOURCE,
+              decision.type().stage().name(),
+              text(decision.reason())));
       lastAction = latest(lastAction, decision.decidedAt());
     }
     decisions.sort(
@@ -236,7 +245,30 @@ class CreditOriginationCrmProjectionService {
             .reversed()
             .thenComparing(CreditOriginationDecisionData::type));
     return new CrmProjection(
-        snapshot, stages, components, offerEvidence, List.copyOf(decisions), utc(lastAction));
+        snapshot,
+        stages,
+        components,
+        offerEvidence,
+        List.copyOf(decisions),
+        utc(lastAction),
+        consultation(snapshot));
+  }
+
+  private static Consultation consultation(final Snapshot snapshot) {
+    final BureauConsultation item = snapshot.application().bureauConsultation();
+    return item == null || item.consultedAt() == null
+        ? null
+        : new Consultation(
+            utc(item.consultedAt()),
+            snapshot.applicationId().equals(item.applicationId()),
+            text(item.reference()),
+            StringUtils.trimToNull(item.authorizedBy()),
+            utc(item.authorizedAt()));
+  }
+
+  /** Free text of the CRM, which must not hold personal identifiers but is masked anyway. */
+  static String text(final String value) {
+    return PersonalIdentifiers.mask(StringUtils.trimToNull(value));
   }
 
   /**
@@ -322,7 +354,7 @@ class CreditOriginationCrmProjectionService {
             null,
             officer,
             snapshot.applicationId(),
-            item == null ? null : StringUtils.trimToNull(item.lastAction()),
+            item == null ? null : text(item.lastAction()),
             null,
             null,
             null,
@@ -396,6 +428,41 @@ class CreditOriginationCrmProjectionService {
 
     Pipeline(final CreditOriginationSyncData sync, final List<CrmProjection> projections) {
       this(sync, projections, Set.of());
+    }
+
+    /** The newest projection written back with each Fineract loan. */
+    Map<Long, CrmProjection> byLoan() {
+      final Map<Long, CrmProjection> loans = new HashMap<>();
+      for (CrmProjection projection : projections) {
+        final Long loanId = projection.snapshot().linkedLoanId();
+        if (loanId != null) {
+          loans.merge(loanId, projection, Pipeline::newer);
+        }
+      }
+      return loans;
+    }
+
+    /**
+     * The applications without a loan, once per Application ID. One that another projection already
+     * links to a loan is that loan, not a prospect.
+     */
+    Collection<CrmProjection> prospects() {
+      final Map<String, CrmProjection> prospects = new LinkedHashMap<>();
+      for (CrmProjection projection : projections) {
+        if (projection.snapshot().linkedLoanId() == null) {
+          prospects.merge(projection.snapshot().applicationId(), projection, Pipeline::newer);
+        }
+      }
+      for (CrmProjection projection : projections) {
+        if (projection.snapshot().linkedLoanId() != null) {
+          prospects.remove(projection.snapshot().applicationId());
+        }
+      }
+      return prospects.values();
+    }
+
+    static CrmProjection newer(final CrmProjection a, final CrmProjection b) {
+      return b.snapshot().observedAt().isAfter(a.snapshot().observedAt()) ? b : a;
     }
   }
 }

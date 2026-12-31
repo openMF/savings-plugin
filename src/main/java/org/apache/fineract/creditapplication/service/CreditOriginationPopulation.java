@@ -13,7 +13,6 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -88,17 +87,6 @@ final class CreditOriginationPopulation {
     final Pipeline pipeline = crmProjectionService.pipeline();
     final boolean crmAvailable =
         CreditOriginationCrmProjectionService.AVAILABLE.equals(pipeline.sync().status());
-    final Map<Long, CrmProjection> byLoan = new HashMap<>();
-    final Map<String, CrmProjection> prospects = new LinkedHashMap<>();
-    for (CrmProjection projection : pipeline.projections()) {
-      final Long loanId = projection.snapshot().linkedLoanId();
-      if (loanId == null) {
-        prospects.merge(
-            projection.snapshot().applicationId(), projection, CreditOriginationPopulation::newer);
-      } else {
-        byLoan.merge(loanId, projection, CreditOriginationPopulation::newer);
-      }
-    }
 
     final Map<String, Object> parameters = new HashMap<>();
     parameters.put("officeHierarchy", filters.officeHierarchy());
@@ -128,10 +116,16 @@ final class CreditOriginationPopulation {
           }
         };
     final LoanFold fold =
-        new LoanFold(accepted, byLoan, pipeline.staleLoanIds(), crmAvailable, period, businessDate);
+        new LoanFold(
+            accepted,
+            pipeline.byLoan(),
+            pipeline.staleLoanIds(),
+            crmAvailable,
+            period,
+            businessDate);
     jdbcTemplate.query(sql(conditions.toString(), period != null), parameters, fold::accept);
     fold.finish();
-    foldProspects(prospects.values(), filters, period, businessDate, accepted);
+    foldProspects(pipeline.prospects(), filters, period, businessDate, accepted);
     return pipeline;
   }
 
@@ -231,10 +225,6 @@ final class CreditOriginationPopulation {
       chunks.add(sorted.subList(start, Math.min(sorted.size(), start + CHUNK)));
     }
     return chunks;
-  }
-
-  static CrmProjection newer(final CrmProjection a, final CrmProjection b) {
-    return b.snapshot().observedAt().isAfter(a.snapshot().observedAt()) ? b : a;
   }
 
   private static ApplicationSync available(final CrmProjection crm) {

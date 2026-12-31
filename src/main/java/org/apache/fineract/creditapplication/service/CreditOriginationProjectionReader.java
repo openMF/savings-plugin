@@ -8,12 +8,18 @@ package org.apache.fineract.creditapplication.service;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import org.apache.fineract.creditapplication.data.CreditApplicationType;
+import org.apache.fineract.creditapplication.data.CreditClass;
 import org.apache.fineract.creditapplication.data.CreditCustomerProfile;
+import org.apache.fineract.creditapplication.data.CreditFileDocument;
 import org.apache.fineract.creditapplication.data.CreditOriginationScoreComponent;
 import org.apache.fineract.creditapplication.data.CreditOriginationStageCode;
+import org.apache.fineract.onboarding.data.EnrollmentDashboardData.ExtensionReason;
+import org.apache.fineract.onboarding.data.EnrollmentFileIndexData.FileSystem;
 
 /**
  * Internal read boundary for the approved, authenticated and tenant-scoped Twenty CRM credit
@@ -96,17 +102,28 @@ public interface CreditOriginationProjectionReader {
   }
 
   enum DecisionType {
-    HUMAN_REVIEW,
-    CREDIT_BUREAU_AUTHORIZATION,
-    AML_DECISION,
-    ONBOARDING_APPROVAL,
-    COMMITTEE_DECISION
+    HUMAN_REVIEW(CreditOriginationStageCode.CREDIT_ANALYSIS),
+    CREDIT_BUREAU_AUTHORIZATION(CreditOriginationStageCode.PARAMETRIC_SCORE),
+    AML_DECISION(CreditOriginationStageCode.CREDIT_ANALYSIS),
+    ONBOARDING_APPROVAL(CreditOriginationStageCode.ONBOARDING),
+    COMMITTEE_DECISION(CreditOriginationStageCode.APPROVAL);
+
+    private final CreditOriginationStageCode stage;
+
+    DecisionType(final CreditOriginationStageCode stage) {
+      this.stage = stage;
+    }
+
+    CreditOriginationStageCode stage() {
+      return stage;
+    }
   }
 
   /**
    * One verified Opportunity. linkedClientId and linkedLoanId are the Fineract IDs the orchestrator
    * wrote back (null before they exist). officeId and productId are Fineract identifiers.
-   * observedAt is the time through which the source was confirmed current.
+   * observedAt is the time through which the source was confirmed current. application is null when
+   * the adapter does not publish the v1.4 values.
    */
   record Snapshot(
       TenantScope tenant,
@@ -125,14 +142,109 @@ public interface CreditOriginationProjectionReader {
       Map<CreditOriginationStageCode, StageEvidence> stages,
       Map<CreditOriginationScoreComponent, ComponentEvidence> scoreComponents,
       OfferEvent depositOffer,
-      List<HumanDecision> humanDecisions) {
+      List<HumanDecision> humanDecisions,
+      ApplicationEvidence application) {
 
     public Snapshot {
       stages = stages == null ? Map.of() : Map.copyOf(stages);
       scoreComponents = scoreComponents == null ? Map.of() : Map.copyOf(scoreComponents);
       humanDecisions = humanDecisions == null ? List.of() : List.copyOf(humanDecisions);
+      application = application == null ? ApplicationEvidence.UNKNOWN : application;
+    }
+
+    /** An Opportunity as published before v1.4. */
+    public Snapshot(
+        final TenantScope tenant,
+        final String applicationId,
+        final String idHash,
+        final Long linkedClientId,
+        final Long linkedLoanId,
+        final ProductKind productKind,
+        final Long officeId,
+        final Long productId,
+        final CreditCustomerProfile customerProfile,
+        final String customerName,
+        final String responsibleOfficer,
+        final Instant observedAt,
+        final PipelineStatus status,
+        final Map<CreditOriginationStageCode, StageEvidence> stages,
+        final Map<CreditOriginationScoreComponent, ComponentEvidence> scoreComponents,
+        final OfferEvent depositOffer,
+        final List<HumanDecision> humanDecisions) {
+      this(
+          tenant,
+          applicationId,
+          idHash,
+          linkedClientId,
+          linkedLoanId,
+          productKind,
+          officeId,
+          productId,
+          customerProfile,
+          customerName,
+          responsibleOfficer,
+          observedAt,
+          status,
+          stages,
+          scoreComponents,
+          depositOffer,
+          humanDecisions,
+          null);
     }
   }
+
+  /**
+   * What v1.4 adds to an Opportunity. A null value was not published, and the board reports it as
+   * unknown instead of assuming it. fileIndex is null when the file index was not published and
+   * empty when it was and holds nothing.
+   */
+  record ApplicationEvidence(
+      CreditApplicationType type,
+      Instant submittedAt,
+      CreditClass creditClass,
+      Boolean microcredit,
+      PreviousLoan previousLoan,
+      BureauConsultation bureauConsultation,
+      List<FileIndexEntry> fileIndex,
+      RetentionEvidence retention,
+      C0441Evidence c0441) {
+
+    static final ApplicationEvidence UNKNOWN =
+        new ApplicationEvidence(null, null, null, null, null, null, null, null, null);
+
+    public ApplicationEvidence {
+      fileIndex = fileIndex == null ? null : List.copyOf(fileIndex);
+    }
+  }
+
+  /** The credit a renewal or restructuring continues; loanId is its Fineract loan, if any. */
+  record PreviousLoan(Long loanId, String reference) {}
+
+  /**
+   * The latest Credit Bureau query known for the customer. applicationId is the application it was
+   * made for. The CREDIT_BUREAU component must not be dated before the query it was scored from:
+   * the score of a renewal ignores it otherwise.
+   */
+  record BureauConsultation(
+      Instant consultedAt,
+      String applicationId,
+      String reference,
+      String authorizedBy,
+      Instant authorizedAt) {}
+
+  /** Where one document resides. A document counts as indexed only with all of the last three. */
+  record FileIndexEntry(
+      CreditFileDocument document, FileSystem system, String externalId, String custodian) {}
+
+  /** retainUntil is the date the orchestrator calculated; legalHold is null if not known. */
+  record RetentionEvidence(
+      LocalDate retainUntil, Boolean legalHold, ExtensionReason extensionReason) {}
+
+  /**
+   * Only whether the C-0441 data of the credit is complete, never the data. eventDate is the date
+   * the credit is issued, renewed or restructured.
+   */
+  record C0441Evidence(LocalDate eventDate, Boolean dataComplete) {}
 
   /** Times come from explicit timeline events of this stage. */
   record StageEvidence(
@@ -160,7 +272,20 @@ public interface CreditOriginationProjectionReader {
       Instant occurredAt, String offerType, String reference, String responsibleUser) {}
 
   record HumanDecision(
-      DecisionType type, String decision, String responsibleUser, Instant decidedAt) {}
+      DecisionType type,
+      String decision,
+      String responsibleUser,
+      Instant decidedAt,
+      String reason) {
+
+    public HumanDecision(
+        final DecisionType type,
+        final String decision,
+        final String responsibleUser,
+        final Instant decidedAt) {
+      this(type, decision, responsibleUser, decidedAt, null);
+    }
+  }
 
   class UnavailableException extends RuntimeException {
 

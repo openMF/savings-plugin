@@ -90,10 +90,10 @@ public record FinancialPanelTaskData(
       String sourceReference) {}
 
   /**
-   * Calendar days from the UTC date of the last recorded action to the tenant business date.
-   * trafficLight is NONE (0 days, neutral), YELLOW (1-5), ORANGE (6-10), RED (more than 10),
-   * UNKNOWN (no or invalid evidence; see unknownReason) or NOT_APPLICABLE (a collection loan with
-   * no pending collection activity). The business-hour SLA is not defined and is never applied.
+   * Calendar days of the tenant from the last recorded action to its business date. trafficLight is
+   * NONE (0 days, neutral), YELLOW (1-5), ORANGE (6-10), RED (more than 10), UNKNOWN (no or invalid
+   * evidence; see unknownReason) or NOT_APPLICABLE (a collection loan with no pending collection
+   * activity). The business-hour SLA is not defined and is never applied.
    */
   public record Aging(
       Long daysSinceLastAction,

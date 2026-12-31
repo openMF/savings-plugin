@@ -14,9 +14,10 @@ import java.time.OffsetDateTime;
  * the recorded source status, or UNAVAILABLE when no evidence was ever published. evaluation is
  * COMPLETED, IN_PROGRESS, PENDING, FAILED, PAUSED, INVALID_EVIDENCE, POLICY_UNRESOLVED or
  * NOT_APPLICABLE. points stays null until a block is evaluated and while mandatory filters are
- * unsatisfied; missing evidence is never reported as zero. measuredValue is the bank-statement
- * months, worst bureau category, Syntage score or the display-only payment-capacity percentage.
- * Provider payloads, documents and identity data are never exposed, only their references.
+ * unsatisfied; missing evidence is never reported as zero. provisionalPoints is what an evaluated
+ * block scored while its points are withheld. measuredValue is the bank-statement months, worst
+ * bureau category, Syntage score or the display-only payment-capacity percentage. Provider
+ * payloads, documents and identity data are never exposed, only their references.
  */
 public record CreditOriginationScoreComponentData(
     String code,
@@ -36,4 +37,5 @@ public record CreditOriginationScoreComponentData(
     int maxPoints,
     BigDecimal measuredValue,
     Integer requiredValue,
-    String resultCode) {}
+    String resultCode,
+    Integer provisionalPoints) {}
