@@ -7,6 +7,8 @@
 package org.apache.fineract.creditapplication.service;
 
 import java.time.LocalDate;
+import java.util.Objects;
+import java.util.function.Function;
 import org.apache.fineract.creditapplication.data.CreditApplicationType;
 import org.apache.fineract.creditapplication.data.CreditCustomerProfile;
 import org.apache.fineract.creditapplication.data.CreditOriginationApplicationData;
@@ -84,6 +86,31 @@ final class CreditOriginationFileAssembler {
         index);
   }
 
+  /**
+   * The credit a renewal continues: the loan the CRM names, else the one a top-up closes. Its
+   * Fineract ID is only given when that loan belongs to the same client.
+   */
+  static PreviousLoan previousLoan(
+      final CrmProjection crm,
+      final Long clientId,
+      final Long closedByTopUp,
+      final Function<Long, LoanReference> loans) {
+    final var published = crm == null ? null : crm.snapshot().application().previousLoan();
+    final Long previousId =
+        published == null || published.loanId() == null ? closedByTopUp : published.loanId();
+    final String reference =
+        published == null
+            ? null
+            : CreditOriginationCrmProjectionService.text(published.reference());
+    if (previousId != null && clientId != null) {
+      final LoanReference found = loans.apply(previousId);
+      if (found != null && Objects.equals(found.clientId(), clientId)) {
+        return new PreviousLoan(found.loanId(), found.accountNo(), reference);
+      }
+    }
+    return reference == null ? null : new PreviousLoan(null, null, reference);
+  }
+
   private static boolean bureauCurrent(final UpdatedBureau rule) {
     return rule.status() == UpdatedBureauStatus.SATISFIED
         || rule.status() == UpdatedBureauStatus.NOT_APPLICABLE
@@ -117,6 +144,9 @@ final class CreditOriginationFileAssembler {
                 || crm.snapshot().status() == PipelineStatus.UNKNOWN);
     return ended || unplaced ? null : current;
   }
+
+  /** A Fineract loan with the client it belongs to. */
+  record LoanReference(Long loanId, Long clientId, String accountNo) {}
 
   /** A completed board and the file index its summary comes from. */
   record CompletedBoard(

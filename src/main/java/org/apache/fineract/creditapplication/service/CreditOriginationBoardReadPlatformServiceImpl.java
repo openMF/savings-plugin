@@ -23,6 +23,7 @@ import org.apache.fineract.creditapplication.service.CreditOriginationBoardAssem
 import org.apache.fineract.creditapplication.service.CreditOriginationBoardAssembler.EventRow;
 import org.apache.fineract.creditapplication.service.CreditOriginationCrmProjectionService.Lookup;
 import org.apache.fineract.creditapplication.service.CreditOriginationFileAssembler.CompletedBoard;
+import org.apache.fineract.creditapplication.service.CreditOriginationFileAssembler.LoanReference;
 import org.apache.fineract.creditapplication.service.CreditOriginationProspectAccess.Scope;
 import org.apache.fineract.creditapplication.service.CreditOriginationStageDerivation.ComplianceRecord;
 import org.apache.fineract.creditapplication.service.CreditOriginationStageDerivation.LoanLifecycle;
@@ -306,42 +307,38 @@ public class CreditOriginationBoardReadPlatformServiceImpl
     return repayments.isEmpty() ? null : repayments.getFirst();
   }
 
-  /**
-   * The credit a renewal continues: the loan the CRM names, else the one a top-up closes. Its
-   * Fineract ID is only given when that loan belongs to the same client.
-   */
+  /** Resolves the credit a renewal continues; only a loan of the same client is ever named. */
   private PreviousLoan previousLoan(final LoanLifecycle loan, final CrmProjection crm) {
-    final var published = crm == null ? null : crm.snapshot().application().previousLoan();
     final Long clientId = loan != null ? loan.clientId() : crm.snapshot().linkedClientId();
-    Long previousId = published == null ? null : published.loanId();
-    if (previousId == null && loan != null && loan.topUp()) {
-      previousId =
-          jdbcTemplate
-              .queryForList(
-                  "SELECT t.closure_loan_id FROM m_loan_topup t WHERE t.loan_id = :loanId",
-                  Map.of("loanId", loan.loanId()),
-                  Long.class)
-              .stream()
-              .findFirst()
-              .orElse(null);
-    }
-    final String reference =
-        published == null
+    final Long closedByTopUp =
+        loan == null || !loan.topUp()
             ? null
-            : CreditOriginationCrmProjectionService.text(published.reference());
-    if (previousId != null && clientId != null) {
-      final List<PreviousLoan> found =
-          jdbcTemplate.query(
-              "SELECT l.id, l.account_no FROM m_loan l"
-                  + " WHERE l.id = :loanId AND l.client_id = :clientId",
-              Map.of("loanId", previousId, "clientId", clientId),
-              (rs, rowNumber) ->
-                  new PreviousLoan(rs.getLong("id"), rs.getString("account_no"), reference));
-      if (!found.isEmpty()) {
-        return found.getFirst();
-      }
-    }
-    return reference == null ? null : new PreviousLoan(null, null, reference);
+            : jdbcTemplate
+                .queryForList(
+                    "SELECT t.closure_loan_id FROM m_loan_topup t WHERE t.loan_id = :loanId"
+                        + " ORDER BY t.closure_loan_id DESC",
+                    Map.of("loanId", loan.loanId()),
+                    Long.class)
+                .stream()
+                .findFirst()
+                .orElse(null);
+    return CreditOriginationFileAssembler.previousLoan(
+        crm,
+        clientId,
+        closedByTopUp,
+        loanId ->
+            jdbcTemplate
+                .query(
+                    "SELECT l.id, l.account_no, l.client_id FROM m_loan l WHERE l.id = :loanId",
+                    Map.of("loanId", loanId),
+                    (rs, rowNumber) ->
+                        new LoanReference(
+                            rs.getLong("id"),
+                            CreditOriginationStageDerivation.nullableLong(rs, "client_id"),
+                            rs.getString("account_no")))
+                .stream()
+                .findFirst()
+                .orElse(null));
   }
 
   private String name(final String sql, final Long id) {
