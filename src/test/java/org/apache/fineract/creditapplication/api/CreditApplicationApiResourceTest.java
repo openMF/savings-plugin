@@ -161,8 +161,8 @@ class CreditApplicationApiResourceTest {
     final CreditOriginationFileIndexData index =
         new CreditOriginationFileIndexData(7L, null, null, null, null, null, null, null, null);
     when(context.authenticatedUser()).thenReturn(user);
-    when(boardService.retrieveFileIndex(7L)).thenReturn(index);
-    when(boardService.retrieveProspectFileIndex("SYN-1")).thenReturn(index);
+    when(boardService.retrieveFileIndex(7L, null)).thenReturn(index);
+    when(boardService.retrieveProspectFileIndex("SYN-1", null)).thenReturn(index);
     final CreditApplicationApiResource resource =
         new CreditApplicationApiResource(
             context,
@@ -170,13 +170,14 @@ class CreditApplicationApiResourceTest {
             boardService,
             mock(CreditOriginationDashboardReadPlatformService.class));
 
-    assertSame(index, resource.retrieveFileIndex(7L));
-    assertSame(index, resource.retrieveProspectFileIndex("SYN-1"));
+    assertSame(index, resource.retrieveFileIndex(7L, null));
+    assertSame(index, resource.retrieveProspectFileIndex("SYN-1", null));
 
     clearInvocations(boardService);
     doThrow(new NoAuthorizationException("READ_LOAN")).when(user).validateHasReadPermission("LOAN");
-    assertThrows(NoAuthorizationException.class, () -> resource.retrieveFileIndex(7L));
-    assertThrows(NoAuthorizationException.class, () -> resource.retrieveProspectFileIndex("SYN-1"));
+    assertThrows(NoAuthorizationException.class, () -> resource.retrieveFileIndex(7L, null));
+    assertThrows(
+        NoAuthorizationException.class, () -> resource.retrieveProspectFileIndex("SYN-1", null));
     verifyNoInteractions(boardService);
   }
 

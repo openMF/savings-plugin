@@ -10,6 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -17,10 +18,13 @@ import org.apache.fineract.creditapplication.data.CreditApplicationType;
 import org.apache.fineract.creditapplication.data.CreditCustomerProfile;
 import org.apache.fineract.creditapplication.data.CreditFileDocument;
 import org.apache.fineract.creditapplication.data.CreditOriginationFileIndexData;
+import org.apache.fineract.creditapplication.data.CreditOriginationFileIndexData.CertificationStatus;
 import org.apache.fineract.creditapplication.data.CreditOriginationFileIndexData.Entry;
 import org.apache.fineract.creditapplication.data.CreditOriginationStageCode;
 import org.apache.fineract.creditapplication.service.CreditOriginationFileIndexAssembler.Context;
 import org.apache.fineract.creditapplication.service.CreditOriginationProjectionReader.ApplicationEvidence;
+import org.apache.fineract.creditapplication.service.CreditOriginationProjectionReader.CertificateEvidence;
+import org.apache.fineract.creditapplication.service.CreditOriginationProjectionReader.CertificateStatus;
 import org.apache.fineract.creditapplication.service.CreditOriginationProjectionReader.FileIndexEntry;
 import org.apache.fineract.creditapplication.service.CreditOriginationProjectionReader.PipelineStatus;
 import org.apache.fineract.onboarding.data.AcquisitionFileIndexData.EntryStatus;
@@ -186,6 +190,100 @@ class CreditOriginationFileIndexAssemblerTest {
     final Entry entry = entry(index, CreditFileDocument.TAX_CERTIFICATE);
     assertEquals("csf/\u2026.pdf", entry.externalId());
     assertFalse(entry.custodian().contains("PEGJ"));
+  }
+
+  @Test
+  void aCertificateIsWhatItsSourceReportsAndNeverTheExternalId() {
+    final Instant at = Instant.parse("2026-01-15T17:58:00Z");
+    final var index =
+        assemble(
+            List.of(
+                certified(
+                    CreditFileDocument.IDENTIFICATION, CertificateStatus.CERTIFIED, "nom-1", at),
+                certified(
+                    CreditFileDocument.PROOF_OF_ADDRESS, CertificateStatus.CERTIFIED, " ", at),
+                certified(
+                    CreditFileDocument.TAX_CERTIFICATE, CertificateStatus.NOT_CERTIFIED, null, at),
+                certified(
+                    CreditFileDocument.BANK_STATEMENTS, CertificateStatus.NOT_APPLICABLE, null, at),
+                indexed(CreditFileDocument.SAT_OPINION)),
+            new Context(
+                9L,
+                "000000009",
+                null,
+                CreditOriginationStageCode.RECOVERY,
+                CreditCustomerProfile.NATURAL_PERSON,
+                CreditApplicationType.NEW,
+                false,
+                true));
+
+    final var certificate = entry(index, CreditFileDocument.IDENTIFICATION).certification();
+    assertEquals(CertificationStatus.CERTIFIED, certificate.status());
+    assertEquals("nom-1", certificate.reference());
+    assertEquals(at, certificate.certifiedOn().toInstant());
+    assertCertification(
+        index,
+        CreditFileDocument.PROOF_OF_ADDRESS,
+        CertificationStatus.UNKNOWN,
+        "CERTIFICATE_REFERENCE_MISSING");
+    assertCertification(
+        index, CreditFileDocument.TAX_CERTIFICATE, CertificationStatus.MISSING, null);
+    assertCertification(
+        index, CreditFileDocument.BANK_STATEMENTS, CertificationStatus.NOT_APPLICABLE, null);
+    assertCertification(
+        index,
+        CreditFileDocument.SAT_OPINION,
+        CertificationStatus.UNKNOWN,
+        "CERTIFICATE_NOT_REPORTED");
+    assertCertification(
+        index, CreditFileDocument.NATIVE_LOAN, CertificationStatus.NOT_APPLICABLE, "SYSTEM_RECORD");
+    // A document that is not there has nothing to certify.
+    assertNull(entry(index, CreditFileDocument.SIGNED_CONTRACT).certification());
+
+    final var summary = CreditRegulatoryFilePopulation.certification(index);
+    assertEquals(CertificationStatus.MISSING, summary.status());
+    assertEquals(
+        List.of(1, 1, 2, 2),
+        List.of(
+            summary.certified(), summary.missing(), summary.notApplicable(), summary.unknown()));
+  }
+
+  @Test
+  void aCompleteIndexIsNotProofOfCertificates() {
+    final var index = assemble(all(), person(CreditOriginationStageCode.DISBURSEMENT));
+
+    assertEquals(FileIndexStatus.COMPLETE, index.status());
+    assertEquals(
+        CertificationStatus.UNKNOWN, CreditRegulatoryFilePopulation.certification(index).status());
+    final var unpublished =
+        CreditRegulatoryFilePopulation.certification(
+            assemble(null, person(CreditOriginationStageCode.APPROVAL)));
+    assertEquals(CertificationStatus.UNKNOWN, unpublished.status());
+    assertNull(unpublished.certified());
+  }
+
+  private static void assertCertification(
+      final CreditOriginationFileIndexData index,
+      final CreditFileDocument document,
+      final CertificationStatus status,
+      final String reason) {
+    final var certification = entry(index, document).certification();
+    assertEquals(status, certification.status());
+    assertEquals(reason, certification.reason());
+    assertNull(certification.reference());
+  }
+
+  private static FileIndexEntry certified(
+      final CreditFileDocument document,
+      final CertificateStatus status,
+      final String reference,
+      final Instant at) {
+    return new FileIndexEntry(
+        document,
+        FileSystem.REPOSITORY,
+        "ref-" + document.ordinal(),
+        "Document repository",
+        new CertificateEvidence(status, reference, at));
   }
 
   private static CreditOriginationFileIndexData assemble(

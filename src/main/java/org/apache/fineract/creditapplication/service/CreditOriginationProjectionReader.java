@@ -54,6 +54,16 @@ public interface CreditOriginationProjectionReader {
     throw new UnavailableException();
   }
 
+  /**
+   * Every credit Opportunity of the tenant whose file is kept, however old, in one call (WEB-1841):
+   * won, granted, settled under retention, or under a legal hold in any status. An adapter that
+   * cannot enumerate them keeps this default, so the panel reports the source as UNAVAILABLE
+   * instead of a short list.
+   */
+  default List<Snapshot> findCreditFiles(TenantScope tenant) {
+    throw new UnavailableException();
+  }
+
   record TenantScope(String tenantIdentifier) {}
 
   enum ProductKind {
@@ -232,9 +242,38 @@ public interface CreditOriginationProjectionReader {
       String authorizedBy,
       Instant authorizedAt) {}
 
-  /** Where one document resides. A document counts as indexed only with all of the last three. */
+  /**
+   * Where one document resides. A document counts as indexed only with system, externalId and
+   * custodian. certificate is null when the source does not say whether the document has one.
+   */
   record FileIndexEntry(
-      CreditFileDocument document, FileSystem system, String externalId, String custodian) {}
+      CreditFileDocument document,
+      FileSystem system,
+      String externalId,
+      String custodian,
+      CertificateEvidence certificate) {
+
+    /** An entry as published before WEB-1841. */
+    public FileIndexEntry(
+        final CreditFileDocument document,
+        final FileSystem system,
+        final String externalId,
+        final String custodian) {
+      this(document, system, externalId, custodian, null);
+    }
+  }
+
+  /**
+   * The NOM-151 preservation certificate of one document. CERTIFIED needs the reference of the
+   * certificate; NOT_APPLICABLE is only for a document that the institution's policy exempts.
+   */
+  record CertificateEvidence(CertificateStatus status, String reference, Instant certifiedAt) {}
+
+  enum CertificateStatus {
+    CERTIFIED,
+    NOT_CERTIFIED,
+    NOT_APPLICABLE
+  }
 
   /** retainUntil is the date the orchestrator calculated; legalHold is null if not known. */
   record RetentionEvidence(
@@ -242,7 +281,8 @@ public interface CreditOriginationProjectionReader {
 
   /**
    * Only whether the C-0441 data of the credit is complete, never the data. eventDate is the date
-   * the credit is issued, renewed or restructured.
+   * the credit is issued, renewed or restructured; a restructuring needs it, because Mifos X keeps
+   * the first disbursement of the loan.
    */
   record C0441Evidence(LocalDate eventDate, Boolean dataComplete) {}
 

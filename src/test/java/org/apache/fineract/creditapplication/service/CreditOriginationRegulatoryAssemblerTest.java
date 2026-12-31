@@ -13,12 +13,15 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.time.LocalDate;
 import java.util.List;
+import org.apache.fineract.creditapplication.data.CreditApplicationType;
 import org.apache.fineract.creditapplication.data.CreditClass;
 import org.apache.fineract.creditapplication.data.CreditCustomerProfile;
 import org.apache.fineract.creditapplication.data.CreditFileDocument;
+import org.apache.fineract.creditapplication.data.CreditOriginationApplicationData.PreviousLoan;
 import org.apache.fineract.creditapplication.data.CreditOriginationFileIndexData;
 import org.apache.fineract.creditapplication.data.CreditOriginationFileIndexData.Entry;
 import org.apache.fineract.creditapplication.data.CreditOriginationRegulatoryData.C0441;
+import org.apache.fineract.creditapplication.data.CreditOriginationRegulatoryData.DeletionBlock;
 import org.apache.fineract.creditapplication.data.CreditOriginationRegulatoryData.RequirementStatus;
 import org.apache.fineract.creditapplication.data.CreditOriginationRegulatoryData.Retention;
 import org.apache.fineract.creditapplication.data.CreditOriginationRegulatoryData.RetentionStatus;
@@ -72,6 +75,42 @@ class CreditOriginationRegulatoryAssemblerTest {
             CreditOriginationStageCode.RECOVERY);
 
     assertEquals("BEFORE_EFFECTIVE_DATE", rule.reason());
+  }
+
+  @Test
+  void aCreditRestructuredInPlaceCountsOnTheDateOfItsRestructuring() {
+    final LoanLifecycle old = loan(LoanStatus.ACTIVE, LocalDate.of(2026, 5, 4), null);
+    final LocalDate restructuredOn = LocalDate.of(2028, 2, 10);
+
+    final C0441 dated = inPlace(new C0441Evidence(restructuredOn, true), old);
+    assertEquals(C0441Status.COMPLETE, dated.status());
+    assertEquals(restructuredOn, dated.eventDate());
+
+    // Its first disbursement says nothing about when it was restructured.
+    assertUnknown("EVENT_DATE_UNKNOWN", inPlace(new C0441Evidence(null, true), old));
+    assertUnknown("EVENT_DATE_UNKNOWN", inPlace(null, old));
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    "RESTRUCTURING, true, , true",
+    "RESTRUCTURING, true, 1, true",
+    "RESTRUCTURING, true, 9, false",
+    "RESTRUCTURING, false, , false",
+    "RENEWAL, true, 1, false",
+    "NEW, true, , false"
+  })
+  void onlyARestructuringOfTheSameDisbursedLoanIsInPlace(
+      final CreditApplicationType type,
+      final boolean disbursed,
+      final Long previousLoanId,
+      final boolean expected) {
+    assertEquals(
+        expected,
+        CreditOriginationFileAssembler.restructuredInPlace(
+            type,
+            loan(LoanStatus.ACTIVE, disbursed ? CLOSED : null, null),
+            previousLoanId == null ? null : new PreviousLoan(previousLoanId, null, null)));
   }
 
   @ParameterizedTest
@@ -233,6 +272,55 @@ class CreditOriginationRegulatoryAssemblerTest {
     assertEquals("TERMINATION_DATE_UNKNOWN", undated.reason());
   }
 
+  // --- Deletion ------------------------------------------------------------------------------
+
+  @ParameterizedTest
+  @CsvSource({
+    // disbursed credits: status, closed on, hold, today, expected block
+    "ACTIVE, , false, 2030-01-01, OBLIGATIONS_NOT_TERMINATED",
+    "ACTIVE, , , 2030-01-01, OBLIGATIONS_NOT_TERMINATED",
+    "ACTIVE, , true, 2030-01-01, LEGAL_HOLD",
+    "CLOSED_WRITTEN_OFF, 2026-03-15, false, 2060-01-01, OBLIGATIONS_NOT_TERMINATED",
+    "OVERPAID, , false, 2060-01-01, OBLIGATIONS_NOT_TERMINATED",
+    "CLOSED_OBLIGATIONS_MET, , false, 2060-01-01, RETENTION_UNKNOWN",
+    "CLOSED_OBLIGATIONS_MET, 2026-03-15, false, 2036-03-15, RETENTION_ACTIVE",
+    "CLOSED_OBLIGATIONS_MET, 2026-03-15, , 2036-03-15, RETENTION_ACTIVE",
+    "CLOSED_OBLIGATIONS_MET, 2026-03-15, true, 2036-03-15, LEGAL_HOLD",
+    "CLOSED_OBLIGATIONS_MET, 2026-03-15, true, 2036-03-16, LEGAL_HOLD",
+    "CLOSED_OBLIGATIONS_MET, 2026-03-15, , 2036-03-16, LEGAL_HOLD_UNKNOWN",
+    "CLOSED_OBLIGATIONS_MET, 2026-03-15, false, 2036-03-16, "
+  })
+  void theFileOfACreditIsProtectedUntilItsPeriodEndsWithoutAHold(
+      final LoanStatus status,
+      final LocalDate closedOn,
+      final Boolean hold,
+      final LocalDate today,
+      final DeletionBlock expected) {
+    assertEquals(
+        expected,
+        retention(
+                loan(status, LocalDate.of(2025, 1, 1), closedOn),
+                new RetentionEvidence(null, hold, null),
+                today)
+            .deletionBlock());
+  }
+
+  @Test
+  void anApplicationWithoutACreditIsOnlyProtectedByAHold() {
+    final LoanLifecycle rejected = loan(LoanStatus.REJECTED, null, CLOSED);
+    final RetentionEvidence held = new RetentionEvidence(null, true, ExtensionReason.AUDIT);
+
+    assertNull(retention(rejected, null, CLOSED).deletionBlock());
+    assertEquals(DeletionBlock.LEGAL_HOLD, retention(rejected, held, CLOSED).deletionBlock());
+    assertNull(retention(null, null, CLOSED).deletionBlock());
+    assertEquals(DeletionBlock.LEGAL_HOLD, retention(null, held, CLOSED).deletionBlock());
+  }
+
+  private static C0441 inPlace(final C0441Evidence evidence, final LoanLifecycle loan) {
+    return CreditOriginationRegulatoryAssembler.c0441(
+        ENTITY, CreditClass.COMMERCIAL, evidence, loan, CreditOriginationStageCode.RECOVERY, true);
+  }
+
   private static void assertUnknown(final String reason, final C0441 rule) {
     assertEquals(C0441Status.UNKNOWN, rule.status());
     assertEquals(reason, rule.reason());
@@ -247,7 +335,7 @@ class CreditOriginationRegulatoryAssemblerTest {
       final LoanLifecycle loan,
       final CreditOriginationStageCode stage) {
     return CreditOriginationRegulatoryAssembler.c0441(
-        profile, creditClass, new C0441Evidence(eventDate, complete), loan, stage);
+        profile, creditClass, new C0441Evidence(eventDate, complete), loan, stage, false);
   }
 
   private static Retention retention(
@@ -303,6 +391,6 @@ class CreditOriginationRegulatoryAssemblerTest {
   }
 
   private static Entry entry(final CreditFileDocument document, final EntryStatus status) {
-    return new Entry(document, document.stage().name(), null, null, null, status);
+    return new Entry(document, document.stage().name(), null, null, null, status, null);
   }
 }

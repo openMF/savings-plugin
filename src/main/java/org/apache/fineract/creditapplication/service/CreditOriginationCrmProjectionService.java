@@ -103,6 +103,16 @@ class CreditOriginationCrmProjectionService {
     return pipeline(CreditOriginationProjectionReader::findProspectPipeline, NON_CREDIT);
   }
 
+  /** One bulk read of every credit Opportunity whose file is kept (WEB-1841), verified alike. */
+  Pipeline creditFiles() {
+    return pipeline(CreditOriginationProjectionReader::findCreditFiles, CREDIT_ONLY);
+  }
+
+  /** Whether an adapter is deployed; without one there is no outage, but no evidence either. */
+  boolean connected() {
+    return readers.getIfAvailable() != null;
+  }
+
   private Pipeline pipeline(final BulkCall call, final Set<ProductKind> kinds) {
     final CreditOriginationProjectionReader reader = readers.getIfAvailable();
     final TenantScope tenant = tenant();
@@ -428,6 +438,17 @@ class CreditOriginationCrmProjectionService {
 
     Pipeline(final CreditOriginationSyncData sync, final List<CrmProjection> projections) {
       this(sync, projections, Set.of());
+    }
+
+    /** Both reads as one; an Opportunity that is in both counts once, as last observed. */
+    static List<CrmProjection> merge(final Pipeline a, final Pipeline b) {
+      final Map<String, CrmProjection> merged = new LinkedHashMap<>();
+      for (Pipeline pipeline : List.of(a, b)) {
+        for (CrmProjection projection : pipeline.projections()) {
+          merged.merge(projection.snapshot().applicationId(), projection, Pipeline::newer);
+        }
+      }
+      return List.copyOf(merged.values());
     }
 
     /** The newest projection written back with each Fineract loan. */

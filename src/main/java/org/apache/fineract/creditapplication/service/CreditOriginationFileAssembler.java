@@ -46,6 +46,8 @@ final class CreditOriginationFileAssembler {
     final ApplicationEvidence evidence =
         crm == null ? ApplicationEvidence.UNKNOWN : crm.snapshot().application();
     final CreditCustomerProfile profile = CreditCustomerProfile.parse(board.customerProfile());
+    final CreditApplicationType type =
+        application.type() == null ? null : CreditApplicationType.valueOf(application.type());
     final CreditOriginationStageCode stage = requiredStage(board, crm, loan);
     final CreditOriginationFileIndexData index =
         crm == null
@@ -59,9 +61,7 @@ final class CreditOriginationFileAssembler {
                     previousLoan == null ? null : previousLoan.accountNo(),
                     stage,
                     profile,
-                    application.type() == null
-                        ? null
-                        : CreditApplicationType.valueOf(application.type()),
+                    type,
                     evidence.microcredit(),
                     bureauCurrent(board.regulatory().updatedBureau())),
                 board.crmSync());
@@ -78,7 +78,12 @@ final class CreditOriginationFileAssembler {
             new CreditOriginationRegulatoryData(
                 board.regulatory().updatedBureau(),
                 CreditOriginationRegulatoryAssembler.c0441(
-                    profile, evidence.creditClass(), evidence.c0441(), loan, stage),
+                    profile,
+                    evidence.creditClass(),
+                    evidence.c0441(),
+                    loan,
+                    stage,
+                    restructuredInPlace(type, loan, previousLoan)),
                 CreditOriginationRegulatoryAssembler.microcredit(evidence.microcredit(), index),
                 CreditOriginationRegulatoryAssembler.retention(
                     loan, evidence.retention(), businessDate)),
@@ -109,6 +114,15 @@ final class CreditOriginationFileAssembler {
       }
     }
     return reference == null ? null : new PreviousLoan(null, null, reference);
+  }
+
+  /** A disbursed restructuring that names no other credit, or names this same loan. */
+  static boolean restructuredInPlace(
+      final CreditApplicationType type, final LoanLifecycle loan, final PreviousLoan previousLoan) {
+    return type == CreditApplicationType.RESTRUCTURING
+        && loan != null
+        && loan.disbursedOn() != null
+        && (previousLoan == null || Objects.equals(previousLoan.loanId(), loan.loanId()));
   }
 
   private static boolean bureauCurrent(final UpdatedBureau rule) {

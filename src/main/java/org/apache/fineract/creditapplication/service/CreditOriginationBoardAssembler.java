@@ -15,6 +15,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Stream;
 import org.apache.fineract.creditapplication.data.CreditApplicationType;
 import org.apache.fineract.creditapplication.data.CreditCustomerProfile;
@@ -76,6 +77,10 @@ final class CreditOriginationBoardAssembler {
   private static final String UNAVAILABLE = "UNAVAILABLE";
   private static final String EVENT_SOURCE = "m_credit_origination_stage_event";
   private static final String SUBMITTED_SOURCE = "m_loan.submittedon_date";
+
+  /** Without evidence the score depends on nothing else, and most historical credits have none. */
+  private static final Map<WithoutEvidence, Result> SCORE_WITHOUT_EVIDENCE =
+      new ConcurrentHashMap<>();
 
   private CreditOriginationBoardAssembler() {}
 
@@ -270,14 +275,19 @@ final class CreditOriginationBoardAssembler {
             evidence.put(component, new Evidence(item.status(), item.measurement())));
     final ComponentEvidence bureauEvidence =
         components.get(CreditOriginationScoreComponent.CREDIT_BUREAU);
-    return CreditParametricScoreEvaluator.evaluate(
-        profile,
-        evidence,
+    final BureauRequirement requirement =
         new BureauRequirement(
             bureau.required(),
             bureau.satisfied(),
-            bureau.covers(bureauEvidence == null ? null : bureauEvidence.occurredOn())));
+            bureau.covers(bureauEvidence == null ? null : bureauEvidence.occurredOn()));
+    return evidence.isEmpty()
+        ? SCORE_WITHOUT_EVIDENCE.computeIfAbsent(
+            new WithoutEvidence(profile, requirement),
+            key -> CreditParametricScoreEvaluator.evaluate(profile, evidence, requirement))
+        : CreditParametricScoreEvaluator.evaluate(profile, evidence, requirement);
   }
+
+  private record WithoutEvidence(CreditCustomerProfile profile, BureauRequirement bureau) {}
 
   /** Latest evidence per component across published events and the CRM projection. */
   private static Map<CreditOriginationScoreComponent, ComponentEvidence> componentEvidence(

@@ -29,6 +29,7 @@ import org.apache.fineract.creditapplication.data.CreditOriginationScoreComponen
 import org.apache.fineract.creditapplication.data.CreditOriginationStageData;
 import org.apache.fineract.creditapplication.data.CreditOriginationSyncData;
 import org.apache.fineract.creditapplication.service.CreditOriginationBoardAssembler.CrmProjection;
+import org.apache.fineract.creditapplication.service.CreditOriginationCrmProjectionService.Lookup;
 import org.apache.fineract.creditapplication.service.CreditOriginationCrmProjectionService.Pipeline;
 import org.apache.fineract.creditapplication.service.CreditOriginationProjectionReader.Snapshot;
 import org.apache.fineract.creditapplication.service.CreditOriginationProspectAccess.Scope;
@@ -147,6 +148,41 @@ class CreditOriginationPanelReaderImpl implements CreditOriginationPanelReader {
         .forEach((crm, scope) -> timelines.add(timeline(crm.snapshot(), null, scope.officeId())));
     timelines.sort(Comparator.comparing(CrmTimeline::applicationId));
     return new CrmTimelines(List.copyOf(timelines), credit.sync(), prospect.sync());
+  }
+
+  @Override
+  public CreditFileSources streamCreditFiles(
+      final String officeHierarchy,
+      final Long officeId,
+      final LocalDate businessDate,
+      final Consumer<CreditFile> sink) {
+    return creditFiles().stream(officeHierarchy, officeId, businessDate, sink);
+  }
+
+  @Override
+  public CreditFile readCreditFile(
+      final String officeHierarchy, final Long loanId, final LocalDate businessDate) {
+    return creditFiles().ofLoan(officeHierarchy, loanId, businessDate);
+  }
+
+  @Override
+  public CrmCreditFile readCrmCreditFile(
+      final String officeHierarchy, final String applicationId, final LocalDate businessDate) {
+    final Lookup lookup = crmProjectionService.forApplication(applicationId);
+    final CrmProjection crm = lookup.projection();
+    final CreditFile file;
+    if (crm == null) {
+      file = null;
+    } else if (crm.snapshot().linkedLoanId() != null) {
+      file = readCreditFile(officeHierarchy, crm.snapshot().linkedLoanId(), businessDate);
+    } else {
+      file = creditFiles().ofProspect(officeHierarchy, crm, businessDate);
+    }
+    return new CrmCreditFile(file, lookup.sync());
+  }
+
+  private CreditRegulatoryFilePopulation creditFiles() {
+    return new CreditRegulatoryFilePopulation(jdbcTemplate, crmProjectionService);
   }
 
   /** Latest per Application ID, then authorized by office and filtered to the branch. */

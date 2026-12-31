@@ -83,7 +83,8 @@ public record CreditOriginationRegulatoryData(
   /**
    * Ten calendar years from the termination of the obligations recorded in Mifos X. retainUntil is
    * never earlier than that; a later date or an active legal hold extends it. PERIOD_ENDED only
-   * informs: nothing is deleted.
+   * informs: nothing is deleted. deletionBlock is why Mifos X refuses to delete the documents of
+   * the credit, and null when it does not.
    */
   public record Retention(
       RetentionStatus status,
@@ -94,5 +95,15 @@ public record CreditOriginationRegulatoryData(
       LocalDate retainUntil,
       Boolean legalHold,
       Boolean extended,
-      ExtensionReason extensionReason) {}
+      ExtensionReason extensionReason,
+      DeletionBlock deletionBlock) {}
+
+  /** LEGAL_HOLD_UNKNOWN is a hold that its source could not confirm or rule out. */
+  public enum DeletionBlock {
+    LEGAL_HOLD,
+    LEGAL_HOLD_UNKNOWN,
+    RETENTION_ACTIVE,
+    RETENTION_UNKNOWN,
+    OBLIGATIONS_NOT_TERMINATED
+  }
 }

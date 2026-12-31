@@ -43,6 +43,7 @@ import org.apache.fineract.onboarding.data.EnrollmentFileIndexData.AccessData;
 import org.apache.fineract.onboarding.data.EnrollmentFileIndexData.FileResource;
 import org.apache.fineract.onboarding.data.EnrollmentFileIndexData.FileSystem;
 import org.apache.fineract.onboarding.service.EnrollmentFileAccessLog;
+import org.apache.fineract.onboarding.service.EnrollmentFileAccessLog.Consultation;
 import org.apache.fineract.portfolio.loanaccount.exception.LoanNotFoundException;
 import org.apache.fineract.useradministration.domain.AppUser;
 import org.apache.fineract.useradministration.domain.Role;
@@ -125,7 +126,7 @@ class CreditOriginationFileIndexIntegrationTest {
     prospect(application("SOL-1", null, null, "did-1"));
 
     final Instant before = Instant.now().minusSeconds(1);
-    final CreditOriginationFileIndexData index = service.retrieveProspectFileIndex("SOL-1");
+    final CreditOriginationFileIndexData index = service.retrieveProspectFileIndex("SOL-1", null);
 
     assertNull(index.creditApplicationId());
     assertEquals("SOL-1", index.applicationId());
@@ -151,9 +152,9 @@ class CreditOriginationFileIndexIntegrationTest {
     loan(application("SOL-100", 10L, 100L, "did-100"));
     loan(application("SOL-101", 10L, 101L, "did-101"));
 
-    final CreditOriginationFileIndexData first = service.retrieveFileIndex(100L);
-    service.retrieveFileIndex(100L);
-    final CreditOriginationFileIndexData second = service.retrieveFileIndex(101L);
+    final CreditOriginationFileIndexData first = service.retrieveFileIndex(100L, null);
+    service.retrieveFileIndex(100L, null);
+    final CreditOriginationFileIndexData second = service.retrieveFileIndex(101L, null);
 
     assertEquals("did-100", reference(first));
     assertEquals("did-101", reference(second));
@@ -169,8 +170,8 @@ class CreditOriginationFileIndexIntegrationTest {
 
     assertEquals(1, log.record(user, 10L, null, "SOL-100", FileResource.FILE_INDEX).size());
     assertEquals(1, log.record(user, 10L, 77L, "SOL-100", FileResource.FILE_INDEX).size());
-    assertEquals(1, service.retrieveFileIndex(100L).accessLog().size());
-    assertEquals(2, service.retrieveFileIndex(100L).accessLog().size());
+    assertEquals(1, service.retrieveFileIndex(100L, null).accessLog().size());
+    assertEquals(2, service.retrieveFileIndex(100L, null).accessLog().size());
     assertEquals(2, log.record(user, 10L, null, "SOL-100", FileResource.FILE_INDEX).size());
     assertEquals(2, log.record(user, 10L, 77L, "SOL-100", FileResource.FILE_INDEX).size());
   }
@@ -178,12 +179,13 @@ class CreditOriginationFileIndexIntegrationTest {
   @Test
   void theLogFollowsAProspectToItsLoanButNeverToAnotherClient() {
     prospect(application("SOL-100", null, null, "did-100"));
-    service.retrieveProspectFileIndex("SOL-100");
-    log.recordCreditApplication(user, "SOL-100", 999L, 998L, FileResource.FILE_INDEX);
+    service.retrieveProspectFileIndex("SOL-100", null);
+    log.recordCreditApplication(
+        user, "SOL-100", 999L, 998L, FileResource.FILE_INDEX, Consultation.NONE);
 
     loan(application("SOL-100", 10L, 100L, "did-100"));
 
-    assertEquals(2, service.retrieveFileIndex(100L).accessLog().size());
+    assertEquals(2, service.retrieveFileIndex(100L, null).accessLog().size());
     assertEquals(3, count("application_id = 'SOL-100'"));
   }
 
@@ -209,7 +211,7 @@ class CreditOriginationFileIndexIntegrationTest {
     loan(application("SOL-100", 10L, 100L, "did-100"));
     jdbc.execute("ALTER TABLE m_enrollment_file_access RENAME COLUMN file_scope TO offline");
     try {
-      assertThrows(DataAccessException.class, () -> service.retrieveFileIndex(100L));
+      assertThrows(DataAccessException.class, () -> service.retrieveFileIndex(100L, null));
       // The board has no file to log and keeps working.
       assertNotNull(service.retrieve(100L).fileIndexSummary());
     } finally {
@@ -223,16 +225,16 @@ class CreditOriginationFileIndexIntegrationTest {
     prospect(application("SOL-1", null, null, "did-1"));
     prospect(application("SOL-2", 20L, null, "did-2"));
 
-    assertThrows(LoanNotFoundException.class, () -> service.retrieveFileIndex(200L));
+    assertThrows(LoanNotFoundException.class, () -> service.retrieveFileIndex(200L, null));
     assertThrows(
         CreditOriginationProspectNotFoundException.class,
-        () -> service.retrieveProspectFileIndex("SOL-2"));
+        () -> service.retrieveProspectFileIndex("SOL-2", null));
 
     doThrow(new SecurityException("denied"))
         .when(user)
         .validateHasReadPermission("CREDIT_APPLICATION_FILE");
-    assertThrows(SecurityException.class, () -> service.retrieveFileIndex(100L));
-    assertThrows(SecurityException.class, () -> service.retrieveProspectFileIndex("SOL-1"));
+    assertThrows(SecurityException.class, () -> service.retrieveFileIndex(100L, null));
+    assertThrows(SecurityException.class, () -> service.retrieveProspectFileIndex("SOL-1", null));
     verify(reader, never()).findByLoan(CreditOriginationCrmFixtures.TENANT, 10L, 100L);
     assertEquals(0, count("TRUE"));
     // Reading the board does not need it.
@@ -241,7 +243,7 @@ class CreditOriginationFileIndexIntegrationTest {
 
   @Test
   void nothingIsLoggedWhenThereIsNoCurrentFileToConsult() {
-    final CreditOriginationFileIndexData missing = service.retrieveFileIndex(100L);
+    final CreditOriginationFileIndexData missing = service.retrieveFileIndex(100L, null);
     assertEquals(FileIndexStatus.UNKNOWN, missing.status());
     assertEquals("MISSING", missing.crmSync().status());
     assertNull(missing.entries());
@@ -252,7 +254,7 @@ class CreditOriginationFileIndexIntegrationTest {
         CreditOriginationCrmFixtures.prospect("SOL-100", PipelineStatus.HUMAN_REVIEW)
             .linked(10L, 100L)
             .build());
-    assertEquals(FileIndexStatus.UNKNOWN, service.retrieveFileIndex(100L).status());
+    assertEquals(FileIndexStatus.UNKNOWN, service.retrieveFileIndex(100L, null).status());
 
     final Snapshot stale =
         CreditOriginationCrmFixtures.prospect("SOL-9", PipelineStatus.HUMAN_REVIEW)
@@ -262,7 +264,7 @@ class CreditOriginationFileIndexIntegrationTest {
     prospect(stale);
     assertThrows(
         PlatformServiceUnavailableException.class,
-        () -> service.retrieveProspectFileIndex("SOL-9"));
+        () -> service.retrieveProspectFileIndex("SOL-9", null));
     assertEquals(0, count("TRUE"));
   }
 
