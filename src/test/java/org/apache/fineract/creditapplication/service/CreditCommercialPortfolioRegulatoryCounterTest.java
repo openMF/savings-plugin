@@ -7,6 +7,8 @@
 package org.apache.fineract.creditapplication.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.time.LocalDate;
 import java.util.List;
@@ -106,6 +108,28 @@ class CreditCommercialPortfolioRegulatoryCounterTest {
     assertEquals(1, c0441.otherCreditClass());
     assertEquals(1, c0441.applicabilityUnknown());
     assertEquals(1, c0441.profileUnknown());
+  }
+
+  @Test
+  void anApplicationIsBlockedByEitherRuleAndNotByAMissingDocument() {
+    assertFalse(blocked(null, null));
+    assertTrue(blocked("PROPOSAL", null));
+    assertTrue(blocked(null, "WON"));
+  }
+
+  private static boolean blocked(final String bureauBlocks, final String c0441Blocks) {
+    return CreditCommercialPortfolioRegulatoryCounter.blocked(
+        row(
+            "LEGAL_ENTITY",
+            "RENEWAL",
+            rules(
+                UpdatedBureauStatus.UNKNOWN,
+                bureauBlocks,
+                C0441Status.INCOMPLETE,
+                true,
+                null,
+                c0441Blocks),
+            missing(1)));
   }
 
   private void bureau(final String type, final UpdatedBureauStatus status, final String blocks) {

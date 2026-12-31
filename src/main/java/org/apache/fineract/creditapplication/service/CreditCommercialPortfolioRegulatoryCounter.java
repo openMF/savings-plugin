@@ -50,6 +50,14 @@ final class CreditCommercialPortfolioRegulatoryCounter {
   private long applicabilityUnknown;
   private long profileUnknown;
 
+  /** Whether an unmet rule keeps the application from Proposal or Won. */
+  static boolean blocked(final Application application) {
+    final CreditOriginationRegulatoryData rules = application.regulatory();
+    return rules != null
+        && (rules.updatedBureau() != null && rules.updatedBureau().blocks() != null
+            || rules.c0441() != null && rules.c0441().blocks() != null);
+  }
+
   void accept(final Application application) {
     countFile(application.fileIndexSummary());
     countBureau(application);

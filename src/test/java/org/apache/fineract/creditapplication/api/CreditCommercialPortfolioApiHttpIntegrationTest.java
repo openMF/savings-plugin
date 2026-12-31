@@ -140,6 +140,7 @@ class CreditCommercialPortfolioApiHttpIntegrationTest extends SavingsIntegration
         .body("regulatory.updatedBureau.typeUnknown", equalTo(1))
         .body("regulatory.c0441.effectiveFrom", equalTo("2028-01-01"))
         .body("regulatory.c0441.legalEntities", equalTo(0))
+        .body("stages[1].blocked", equalTo(0))
         .body("applications.totalFilteredRecords", equalTo(1))
         .body("applications.pageItems[0].fileIndexSummary.status", equalTo("UNKNOWN"))
         .body("applications.pageItems[0].regulatory.updatedBureau.status", equalTo("UNKNOWN"))

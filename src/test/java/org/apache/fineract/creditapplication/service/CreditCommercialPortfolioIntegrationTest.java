@@ -446,6 +446,7 @@ class CreditCommercialPortfolioIntegrationTest {
     assertEquals(new UpdatedBureauTotals(3, 2, 1, 1, 2, 0, 0, 2, 2), regulatory.updatedBureau());
     assertEquals(
         new C0441Totals(LocalDate.of(2028, 1, 1), 2, 1, 0, 1, 0, 1, 0, 0, 3), regulatory.c0441());
+    assertEquals(2, portfolio.stages().stream().mapToLong(stage -> stage.blocked()).sum());
     assertEquals(
         0, jdbc.queryForObject("SELECT COUNT(*) FROM m_enrollment_file_access", int.class));
 

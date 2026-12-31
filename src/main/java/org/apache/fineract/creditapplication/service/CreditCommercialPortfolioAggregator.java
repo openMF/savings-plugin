@@ -50,6 +50,7 @@ final class CreditCommercialPortfolioAggregator {
   private final long[] stageOrange = new long[STAGES];
   private final long[] stageRed = new long[STAGES];
   private final long[] stageUnknown = new long[STAGES];
+  private final long[] stageBlocked = new long[STAGES];
   private final long[] reachedExactly = new long[STAGES + 2];
   private final List<Long> cycleDays = new ArrayList<>();
   private final CreditCommercialPortfolioRegulatoryCounter regulatory =
@@ -126,6 +127,9 @@ final class CreditCommercialPortfolioAggregator {
       inOrigination++;
       final int index = entry.stage().ordinal();
       stageApplications[index]++;
+      if (CreditCommercialPortfolioRegulatoryCounter.blocked(entry.application())) {
+        stageBlocked[index]++;
+      }
       switch (entry.application().aging().trafficLight()) {
         case CreditOriginationBoardAssembler.LIGHT_NONE -> none++;
         case CreditOriginationBoardAssembler.LIGHT_YELLOW -> {
@@ -255,6 +259,7 @@ final class CreditCommercialPortfolioAggregator {
               stageOrange[index],
               stageRed[index],
               stageUnknown[index],
+              stageBlocked[index],
               reached[order],
               new Rate(
                   CONVERSION_DEFINITION,

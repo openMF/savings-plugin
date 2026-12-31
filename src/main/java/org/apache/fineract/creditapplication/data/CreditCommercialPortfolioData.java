@@ -145,8 +145,10 @@ public record CreditCommercialPortfolioData(
 
   /**
    * One of the eight stages. applications are in origination at this stage; completed counts the
-   * applications disbursed in the period (DISBURSEMENT only). reached counts applications at this
-   * stage or beyond, and conversion is reached over the previous stage's reached.
+   * applications disbursed in the period (DISBURSEMENT only). blocked is the part of applications
+   * that an unmet regulatory rule keeps from Proposal or Won, whatever its aging. reached counts
+   * applications at this stage or beyond, and conversion is reached over the previous stage's
+   * reached.
    */
   public record StageMetrics(
       String code,
@@ -160,6 +162,7 @@ public record CreditCommercialPortfolioData(
       long orange,
       long red,
       long unknownAging,
+      long blocked,
       long reached,
       Rate conversion) {}
 

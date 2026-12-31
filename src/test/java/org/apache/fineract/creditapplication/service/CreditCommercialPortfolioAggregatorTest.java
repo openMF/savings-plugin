@@ -89,6 +89,7 @@ class CreditCommercialPortfolioAggregatorTest {
     assertEquals(2, stages.get(2).orange());
     assertEquals(
         metrics.inOrigination(), stages.stream().mapToLong(StageMetrics::applications).sum());
+    assertEquals(0, stages.stream().mapToLong(StageMetrics::blocked).sum());
     assertEquals(metrics.totalApplications(), aggregator.regulatory().fileIndex().total());
     assertEquals(10, aggregator.regulatory().updatedBureau().typeUnknown());
   }
