@@ -9,6 +9,8 @@ package org.apache.fineract.creditapplication.api;
 import static io.restassured.RestAssured.given;
 import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.hasItem;
+import static org.hamcrest.Matchers.hasKey;
+import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.notNullValue;
 import static org.hamcrest.Matchers.nullValue;
 
@@ -130,7 +132,22 @@ class CreditCommercialPortfolioApiHttpIntegrationTest extends SavingsIntegration
         .body("metrics.businessHourSlaAvailability", equalTo("UNDEFINED"))
         .body("metrics.scoreDistribution.notScored", equalTo(1))
         .body("crmSync.status", equalTo("UNAVAILABLE"))
+        // Without a CRM adapter nothing is assumed: the regulatory values are unknown, not zero.
+        .body("regulatory.fileIndex.total", equalTo(1))
+        .body("regulatory.fileIndex.unknown", equalTo(1))
+        .body("regulatory.fileIndex.complete", equalTo(0))
+        .body("regulatory.updatedBureau.total", equalTo(0))
+        .body("regulatory.updatedBureau.typeUnknown", equalTo(1))
+        .body("regulatory.c0441.effectiveFrom", equalTo("2028-01-01"))
+        .body("regulatory.c0441.legalEntities", equalTo(0))
+        .body("stages[1].blocked", equalTo(0))
         .body("applications.totalFilteredRecords", equalTo(1))
+        .body("applications.pageItems[0].fileIndexSummary.status", equalTo("UNKNOWN"))
+        .body("applications.pageItems[0].regulatory.updatedBureau.status", equalTo("UNKNOWN"))
+        .body("applications.pageItems[0].application.type", nullValue())
+        // The start of 1 September 2026 in the timezone of the tenant, Asia/Kolkata.
+        .body("applications.pageItems[0].application.submittedOn", equalTo("2026-08-31T18:30:00Z"))
+        .body("applications.pageItems[0]", not(hasKey("idHash")))
         .body("applications.pageItems[0].references.loanId", equalTo((int) LOAN_ID))
         .body("applications.pageItems[0].references.loanAccountNo", equalTo("9167003"))
         .body("applications.pageItems[0].applicationId", nullValue())

@@ -96,6 +96,7 @@ public class CreditCommercialPortfolioReadPlatformServiceImpl
         CreditOriginationBoardAssembler.AGING_UNIT,
         CreditOriginationBoardAssembler.INACTIVE_THRESHOLD_DAYS,
         aggregator.metrics(),
+        aggregator.regulatory(),
         aggregator.stages(),
         aggregator.page(),
         pipeline.sync());

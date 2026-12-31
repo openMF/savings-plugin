@@ -14,23 +14,16 @@ import java.util.Map;
 import java.util.Objects;
 import lombok.RequiredArgsConstructor;
 import org.apache.commons.lang3.StringUtils;
-import org.apache.fineract.creditapplication.data.CreditApplicationType;
-import org.apache.fineract.creditapplication.data.CreditCustomerProfile;
-import org.apache.fineract.creditapplication.data.CreditOriginationApplicationData;
 import org.apache.fineract.creditapplication.data.CreditOriginationApplicationData.PreviousLoan;
 import org.apache.fineract.creditapplication.data.CreditOriginationBoardData;
 import org.apache.fineract.creditapplication.data.CreditOriginationFileIndexData;
-import org.apache.fineract.creditapplication.data.CreditOriginationRegulatoryData;
-import org.apache.fineract.creditapplication.data.CreditOriginationRegulatoryData.UpdatedBureau;
-import org.apache.fineract.creditapplication.data.CreditOriginationRegulatoryData.UpdatedBureauStatus;
-import org.apache.fineract.creditapplication.data.CreditOriginationStageCode;
 import org.apache.fineract.creditapplication.exception.CreditOriginationProspectNotFoundException;
 import org.apache.fineract.creditapplication.service.CreditOriginationBoardAssembler.CrmProjection;
 import org.apache.fineract.creditapplication.service.CreditOriginationBoardAssembler.EventHistory;
 import org.apache.fineract.creditapplication.service.CreditOriginationBoardAssembler.EventRow;
 import org.apache.fineract.creditapplication.service.CreditOriginationCrmProjectionService.Lookup;
-import org.apache.fineract.creditapplication.service.CreditOriginationProjectionReader.ApplicationEvidence;
-import org.apache.fineract.creditapplication.service.CreditOriginationProjectionReader.PipelineStatus;
+import org.apache.fineract.creditapplication.service.CreditOriginationFileAssembler.CompletedBoard;
+import org.apache.fineract.creditapplication.service.CreditOriginationFileAssembler.LoanReference;
 import org.apache.fineract.creditapplication.service.CreditOriginationProspectAccess.Scope;
 import org.apache.fineract.creditapplication.service.CreditOriginationStageDerivation.ComplianceRecord;
 import org.apache.fineract.creditapplication.service.CreditOriginationStageDerivation.LoanLifecycle;
@@ -93,7 +86,8 @@ public class CreditOriginationBoardReadPlatformServiceImpl
     return logged(user, prospect(user, applicationId));
   }
 
-  private CreditOriginationFileIndexData logged(final AppUser user, final Application application) {
+  private CreditOriginationFileIndexData logged(
+      final AppUser user, final CompletedBoard application) {
     final CreditOriginationFileIndexData index = application.fileIndex();
     // Without a current Opportunity that publishes its file, nothing was consulted or is logged.
     if (index.entries() == null) {
@@ -114,7 +108,7 @@ public class CreditOriginationBoardReadPlatformServiceImpl
     return user;
   }
 
-  private Application loan(final AppUser user, final Long creditApplicationId) {
+  private CompletedBoard loan(final AppUser user, final Long creditApplicationId) {
     if (creditApplicationId == null || creditApplicationId <= 0) {
       throw new GeneralPlatformDomainRuleException(
           "error.msg.credit.origination.board.application.id.invalid",
@@ -150,16 +144,18 @@ public class CreditOriginationBoardReadPlatformServiceImpl
             crm.projection(),
             crm.sync(),
             businessDate);
-    return complete(
+    return CreditOriginationFileAssembler.complete(
         board,
         crm.projection(),
-        visible,
+        loan,
+        visible.accountNo(),
         previousLoan(loan, crm.projection()),
-        new Names(visible.officeName(), visible.productName()),
+        visible.officeName(),
+        visible.productName(),
         businessDate);
   }
 
-  private Application prospect(final AppUser user, final String applicationId) {
+  private CompletedBoard prospect(final AppUser user, final String applicationId) {
     if (StringUtils.isBlank(applicationId) || applicationId.length() > MAX_APPLICATION_ID_LENGTH) {
       throw new GeneralPlatformDomainRuleException(
           "error.msg.credit.origination.board.application.reference.invalid",
@@ -202,102 +198,15 @@ public class CreditOriginationBoardReadPlatformServiceImpl
             crm,
             lookup.sync(),
             businessDate);
-    return complete(
+    return CreditOriginationFileAssembler.complete(
         board,
         crm,
         null,
+        null,
         previousLoan(null, crm),
-        new Names(
-            name("SELECT name FROM m_office WHERE id = :id", scope.officeId()),
-            name("SELECT name FROM m_product_loan WHERE id = :id", crm.snapshot().productId())),
+        name("SELECT name FROM m_office WHERE id = :id", scope.officeId()),
+        name("SELECT name FROM m_product_loan WHERE id = :id", crm.snapshot().productId()),
         businessDate);
-  }
-
-  /** Adds what only the individual board resolves, from the same Opportunity as the board. */
-  private static Application complete(
-      final CreditOriginationBoardData board,
-      final CrmProjection crm,
-      final VisibleLoan visible,
-      final PreviousLoan previousLoan,
-      final Names names,
-      final LocalDate businessDate) {
-    final CreditOriginationApplicationData application = board.application();
-    final LoanLifecycle loan = visible == null ? null : visible.loan();
-    final ApplicationEvidence evidence =
-        crm == null ? ApplicationEvidence.UNKNOWN : crm.snapshot().application();
-    final CreditCustomerProfile profile = CreditCustomerProfile.parse(board.customerProfile());
-    final CreditOriginationStageCode stage = requiredStage(board, crm, loan);
-    final CreditOriginationFileIndexData index =
-        crm == null
-            ? CreditOriginationFileIndexAssembler.unknown(
-                board.loanId(), board.applicationId(), board.crmSync())
-            : CreditOriginationFileIndexAssembler.assemble(
-                crm.snapshot(),
-                new CreditOriginationFileIndexAssembler.Context(
-                    board.loanId(),
-                    visible == null ? null : visible.accountNo(),
-                    previousLoan == null ? null : previousLoan.accountNo(),
-                    stage,
-                    profile,
-                    application.type() == null
-                        ? null
-                        : CreditApplicationType.valueOf(application.type()),
-                    evidence.microcredit(),
-                    bureauCurrent(board.regulatory().updatedBureau())),
-                board.crmSync());
-    return new Application(
-        board.withFile(
-            new CreditOriginationApplicationData(
-                application.type(),
-                application.typeSource(),
-                application.submittedOn(),
-                application.maskedIdHash(),
-                names.office(),
-                names.product(),
-                previousLoan),
-            new CreditOriginationRegulatoryData(
-                board.regulatory().updatedBureau(),
-                CreditOriginationRegulatoryAssembler.c0441(
-                    profile, evidence.creditClass(), evidence.c0441(), loan, stage),
-                CreditOriginationRegulatoryAssembler.microcredit(evidence.microcredit(), index),
-                CreditOriginationRegulatoryAssembler.retention(
-                    loan, evidence.retention(), businessDate)),
-            CreditOriginationFileIndexAssembler.summary(index)),
-        index);
-  }
-
-  private static boolean bureauCurrent(final UpdatedBureau rule) {
-    return rule.status() == UpdatedBureauStatus.SATISFIED
-        || rule.status() == UpdatedBureauStatus.NOT_APPLICABLE
-        || CreditBureauFreshness.TYPE_UNKNOWN.equals(rule.reason());
-  }
-
-  /**
-   * The stage whose documents are due: the current one, or disbursement for a loan already
-   * disbursed even if an earlier stage was never recorded. Null for an application that ended.
-   */
-  private static CreditOriginationStageCode requiredStage(
-      final CreditOriginationBoardData board, final CrmProjection crm, final LoanLifecycle loan) {
-    if (board.currentStage() == null) {
-      return CreditOriginationStageCode.RECOVERY;
-    }
-    final CreditOriginationStageCode current =
-        CreditOriginationStageCode.valueOf(board.currentStage());
-    if (loan != null
-        && loan.disbursedOn() != null
-        && current.compareTo(CreditOriginationStageCode.DISBURSEMENT) < 0) {
-      return CreditOriginationStageCode.DISBURSEMENT;
-    }
-    final boolean ended =
-        CreditOriginationBoardAssembler.INACTIVE_STATUSES.contains(
-            board.stages().get(current.ordinal()).status());
-    // Without a loan only the CRM status places the application, and it may be an unmapped one.
-    final boolean unplaced =
-        loan == null
-            && (crm == null
-                || crm.snapshot().status() == null
-                || crm.snapshot().status() == PipelineStatus.UNKNOWN);
-    return ended || unplaced ? null : current;
   }
 
   private VisibleLoan retrieveVisibleLoan(final Long loanId, final String officeHierarchy) {
@@ -398,42 +307,38 @@ public class CreditOriginationBoardReadPlatformServiceImpl
     return repayments.isEmpty() ? null : repayments.getFirst();
   }
 
-  /**
-   * The credit a renewal continues: the loan the CRM names, else the one a top-up closes. Its
-   * Fineract ID is only given when that loan belongs to the same client.
-   */
+  /** Resolves the credit a renewal continues; only a loan of the same client is ever named. */
   private PreviousLoan previousLoan(final LoanLifecycle loan, final CrmProjection crm) {
-    final var published = crm == null ? null : crm.snapshot().application().previousLoan();
     final Long clientId = loan != null ? loan.clientId() : crm.snapshot().linkedClientId();
-    Long previousId = published == null ? null : published.loanId();
-    if (previousId == null && loan != null && loan.topUp()) {
-      previousId =
-          jdbcTemplate
-              .queryForList(
-                  "SELECT t.closure_loan_id FROM m_loan_topup t WHERE t.loan_id = :loanId",
-                  Map.of("loanId", loan.loanId()),
-                  Long.class)
-              .stream()
-              .findFirst()
-              .orElse(null);
-    }
-    final String reference =
-        published == null
+    final Long closedByTopUp =
+        loan == null || !loan.topUp()
             ? null
-            : CreditOriginationCrmProjectionService.text(published.reference());
-    if (previousId != null && clientId != null) {
-      final List<PreviousLoan> found =
-          jdbcTemplate.query(
-              "SELECT l.id, l.account_no FROM m_loan l"
-                  + " WHERE l.id = :loanId AND l.client_id = :clientId",
-              Map.of("loanId", previousId, "clientId", clientId),
-              (rs, rowNumber) ->
-                  new PreviousLoan(rs.getLong("id"), rs.getString("account_no"), reference));
-      if (!found.isEmpty()) {
-        return found.getFirst();
-      }
-    }
-    return reference == null ? null : new PreviousLoan(null, null, reference);
+            : jdbcTemplate
+                .queryForList(
+                    "SELECT t.closure_loan_id FROM m_loan_topup t WHERE t.loan_id = :loanId"
+                        + " ORDER BY t.closure_loan_id DESC",
+                    Map.of("loanId", loan.loanId()),
+                    Long.class)
+                .stream()
+                .findFirst()
+                .orElse(null);
+    return CreditOriginationFileAssembler.previousLoan(
+        crm,
+        clientId,
+        closedByTopUp,
+        loanId ->
+            jdbcTemplate
+                .query(
+                    "SELECT l.id, l.account_no, l.client_id FROM m_loan l WHERE l.id = :loanId",
+                    Map.of("loanId", loanId),
+                    (rs, rowNumber) ->
+                        new LoanReference(
+                            rs.getLong("id"),
+                            CreditOriginationStageDerivation.nullableLong(rs, "client_id"),
+                            rs.getString("account_no")))
+                .stream()
+                .findFirst()
+                .orElse(null));
   }
 
   private String name(final String sql, final Long id) {
@@ -451,10 +356,4 @@ public class CreditOriginationBoardReadPlatformServiceImpl
       String accountNo,
       String officeName,
       String productName) {}
-
-  private record Names(String office, String product) {}
-
-  /** The board of one application and the file index its summary comes from. */
-  private record Application(
-      CreditOriginationBoardData board, CreditOriginationFileIndexData fileIndex) {}
 }

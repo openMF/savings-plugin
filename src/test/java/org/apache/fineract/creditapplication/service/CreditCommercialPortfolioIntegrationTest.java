@@ -21,32 +21,48 @@ import static org.mockito.Mockito.when;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.function.Consumer;
+import java.util.stream.Stream;
+import org.apache.fineract.creditapplication.data.CreditApplicationType;
+import org.apache.fineract.creditapplication.data.CreditClass;
 import org.apache.fineract.creditapplication.data.CreditCommercialPortfolioData;
 import org.apache.fineract.creditapplication.data.CreditCommercialPortfolioData.Application;
+import org.apache.fineract.creditapplication.data.CreditCommercialPortfolioData.C0441Totals;
+import org.apache.fineract.creditapplication.data.CreditCommercialPortfolioData.FileIndexTotals;
+import org.apache.fineract.creditapplication.data.CreditCommercialPortfolioData.UpdatedBureauTotals;
 import org.apache.fineract.creditapplication.data.CreditCommercialPortfolioRequest;
+import org.apache.fineract.creditapplication.data.CreditCustomerProfile;
+import org.apache.fineract.creditapplication.data.CreditFileDocument;
 import org.apache.fineract.creditapplication.data.CreditOriginationBoardData;
 import org.apache.fineract.creditapplication.data.CreditOriginationHistoryData;
 import org.apache.fineract.creditapplication.data.CreditOriginationHistoryData.Event;
 import org.apache.fineract.creditapplication.data.CreditOriginationStageCode;
 import org.apache.fineract.creditapplication.exception.CreditOriginationProspectNotFoundException;
+import org.apache.fineract.creditapplication.service.CreditOriginationProjectionReader.ApplicationEvidence;
+import org.apache.fineract.creditapplication.service.CreditOriginationProjectionReader.BureauConsultation;
+import org.apache.fineract.creditapplication.service.CreditOriginationProjectionReader.C0441Evidence;
 import org.apache.fineract.creditapplication.service.CreditOriginationProjectionReader.DecisionType;
+import org.apache.fineract.creditapplication.service.CreditOriginationProjectionReader.FileIndexEntry;
 import org.apache.fineract.creditapplication.service.CreditOriginationProjectionReader.HumanDecision;
 import org.apache.fineract.creditapplication.service.CreditOriginationProjectionReader.PipelineStatus;
+import org.apache.fineract.creditapplication.service.CreditOriginationProjectionReader.PreviousLoan;
 import org.apache.fineract.creditapplication.service.CreditOriginationProjectionReader.Snapshot;
 import org.apache.fineract.infrastructure.core.domain.FineractPlatformTenant;
 import org.apache.fineract.infrastructure.core.exception.PlatformServiceUnavailableException;
 import org.apache.fineract.infrastructure.core.service.ThreadLocalContextUtil;
 import org.apache.fineract.infrastructure.security.exception.NoAuthorizationException;
 import org.apache.fineract.infrastructure.security.service.PlatformSecurityContext;
+import org.apache.fineract.onboarding.data.EnrollmentFileIndexData.FileSystem;
 import org.apache.fineract.onboarding.service.EnrollmentFileAccessLog;
 import org.apache.fineract.portfolio.loanaccount.exception.LoanNotFoundException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
@@ -265,7 +281,7 @@ class CreditCommercialPortfolioIntegrationTest {
     assertEquals("CREDIT_ANALYSIS", enriched.currentStage());
     assertEquals("CREDIT", enriched.responsibleDepartment());
     assertEquals(1L, enriched.aging().daysSinceLastAction());
-    assertEquals("hash-SOL-B", enriched.idHash());
+    assertEquals("3f9c\u2026b521", enriched.application().maskedIdHash());
     assertEquals(NOW.minusSeconds(30), enriched.crmSync().observedAt().toInstant());
 
     final Application linkedClient = application(portfolio, "SOL-C");
@@ -377,6 +393,104 @@ class CreditCommercialPortfolioIntegrationTest {
     final CreditCommercialPortfolioData ascending =
         portfolio(request -> request.setSortOrder("ASC"));
     assertEquals(List.of("100", "110", "SOL-A", "150", "SOL-C", "120"), keys(ascending));
+  }
+
+  @Test
+  void regulatoryValuesAgreeWithTheIndividualBoardsAndAddUp() {
+    stubRegulatoryPipeline();
+
+    final CreditCommercialPortfolioData portfolio = portfolio(request -> {});
+
+    final CreditOriginationBoardReadPlatformService boards =
+        new CreditOriginationBoardReadPlatformServiceImpl(
+            named,
+            user(".1."),
+            CreditOriginationCrmFixtures.service(reader),
+            new EnrollmentFileAccessLog(jdbc));
+    for (Application row : portfolio.applications().getPageItems()) {
+      final CreditOriginationBoardData board =
+          "CRM_PROSPECT".equals(row.board().type())
+              ? boards.retrieveProspect(row.board().key())
+              : boards.retrieve(Long.valueOf(row.board().key()));
+      assertEquals(board.application(), row.application(), key(row));
+      assertEquals(board.fileIndexSummary(), row.fileIndexSummary(), key(row));
+      assertEquals(board.regulatory().c0441(), row.regulatory().c0441(), key(row));
+      assertEquals(board.regulatory().retention(), row.regulatory().retention(), key(row));
+      final var expected = board.regulatory().updatedBureau();
+      final var actual = row.regulatory().updatedBureau();
+      assertEquals(expected.status(), actual.status(), key(row));
+      assertEquals(expected.reason(), actual.reason(), key(row));
+      assertEquals(expected.blocks(), actual.blocks(), key(row));
+    }
+
+    final var renewal = application(portfolio, "SOL-RENEWAL");
+    assertEquals("RENEWAL", renewal.application().type());
+    assertEquals(101L, renewal.application().previousLoan().loanId());
+    assertEquals("000000101", renewal.application().previousLoan().accountNo());
+    assertEquals("PROPOSAL", renewal.regulatory().updatedBureau().blocks());
+    assertEquals("WON", renewal.regulatory().c0441().blocks());
+    // The CRM names a loan of another client: only the reference it gave is shown.
+    final var restructuring = application(portfolio, "SOL-RESTRUCTURING");
+    assertNull(restructuring.application().previousLoan().loanId());
+    assertNull(restructuring.application().previousLoan().accountNo());
+    assertEquals("CR-9", restructuring.application().previousLoan().reference());
+    // Without the CRM, a top-up is a renewal of the loan that it closes.
+    final var topUp = application(portfolio, 150L);
+    assertEquals("m_loan.is_topup", topUp.application().typeSource());
+    assertEquals(151L, topUp.application().previousLoan().loanId());
+    assertNull(application(portfolio, 110L).application().type());
+
+    final var regulatory = portfolio.regulatory();
+    assertEquals(6, portfolio.metrics().totalApplications());
+    assertEquals(new FileIndexTotals(6, 1, 2, 3, 15), regulatory.fileIndex());
+    assertEquals(new UpdatedBureauTotals(3, 2, 1, 1, 2, 0, 0, 2, 2), regulatory.updatedBureau());
+    assertEquals(
+        new C0441Totals(LocalDate.of(2028, 1, 1), 2, 1, 0, 1, 0, 1, 0, 0, 3), regulatory.c0441());
+    assertEquals(2, portfolio.stages().stream().mapToLong(stage -> stage.blocked()).sum());
+    assertEquals(
+        0, jdbc.queryForObject("SELECT COUNT(*) FROM m_enrollment_file_access", int.class));
+
+    // The cards follow every filter, and a page never changes them.
+    final CreditCommercialPortfolioData legalEntities =
+        portfolio(
+            request -> {
+              request.setCustomerProfile("LEGAL_ENTITY");
+              request.setLimit(1);
+            });
+    assertEquals(1, legalEntities.applications().getPageItems().size());
+    assertEquals(2, legalEntities.regulatory().fileIndex().total());
+    assertEquals(2, legalEntities.regulatory().c0441().legalEntities());
+    assertEquals(0, legalEntities.regulatory().c0441().profileUnknown());
+  }
+
+  @Test
+  void theNumberOfQueriesDoesNotGrowWithTheApplications() {
+    stubRegulatoryPipeline();
+    final var small = Mockito.spy(named);
+    portfolioOver(small, request -> {});
+    final int few = queries(small);
+
+    final List<Snapshot> snapshots = new ArrayList<>();
+    for (long id = 10_000; id < 11_200; id++) {
+      loan(id, 10, 1, 100, null, null, 7L);
+      snapshots.add(
+          CreditOriginationCrmFixtures.prospect("SOL-" + id, PipelineStatus.SCORE_EVALUATION)
+              .linked(10L, id)
+              .application(
+                  evidence(CreditApplicationType.RENEWAL, new PreviousLoan(id - 1, null), null))
+              .build());
+    }
+    when(reader.findCreditPipeline(CreditOriginationCrmFixtures.TENANT)).thenReturn(snapshots);
+    final var spy = Mockito.spy(named);
+    final CreditCommercialPortfolioData large = portfolioOver(spy, request -> request.setLimit(5));
+
+    assertEquals(1_204, large.metrics().totalApplications());
+    assertEquals(1_201, large.regulatory().updatedBureau().total());
+    assertEquals(5, large.applications().getPageItems().size());
+    // Previous loans are read 500 at a time: 1,200 of them take two queries more than one does.
+    assertTrue(queries(spy) <= few + 2, () -> queries(spy) + " queries instead of " + few);
+    verify(reader, times(2)).findCreditPipeline(CreditOriginationCrmFixtures.TENANT);
+    verify(reader, never()).findByLoan(any(), any(), any());
   }
 
   @Test
@@ -512,6 +626,102 @@ class CreditCommercialPortfolioIntegrationTest {
                 CreditOriginationCrmFixtures.prospect("SOL-LOST", PipelineStatus.LOST).build()));
   }
 
+  /**
+   * A renewal held back by both rules, a restructuring from the last day before C-0441 that names a
+   * loan of another client, a new application with a complete file and a top-up without CRM data.
+   */
+  private void stubRegulatoryPipeline() {
+    jdbc.update(
+        "UPDATE m_loan SET is_topup = TRUE, submittedon_date = DATE '2026-01-05' WHERE id = 150");
+    loan(101, 10, 1, 600, "2025-01-05", "2025-01-10", null);
+    loan(151, 15, 1, 600, "2025-01-05", "2025-01-10", null);
+    jdbc.update("INSERT INTO m_loan_topup (loan_id, closure_loan_id) VALUES (150, 151)");
+    final Snapshot renewal =
+        CreditOriginationCrmFixtures.prospect("SOL-RENEWAL", PipelineStatus.SCORE_EVALUATION)
+            .linked(10L, 100L)
+            .profile(CreditCustomerProfile.LEGAL_ENTITY)
+            .application(
+                evidence(
+                    CreditApplicationType.RENEWAL,
+                    new PreviousLoan(101L, "CR-1"),
+                    new C0441Evidence(LocalDate.of(2028, 1, 1), false)))
+            .build();
+    final Snapshot restructuring =
+        CreditOriginationCrmFixtures.prospect("SOL-RESTRUCTURING", PipelineStatus.SCORE_EVALUATION)
+            .linked(11L, null)
+            .profile(CreditCustomerProfile.LEGAL_ENTITY)
+            .application(
+                new ApplicationEvidence(
+                    CreditApplicationType.RESTRUCTURING,
+                    Instant.parse("2026-01-15T00:00:00Z"),
+                    CreditClass.COMMERCIAL,
+                    false,
+                    new PreviousLoan(200L, "CR-9"),
+                    new BureauConsultation(
+                        Instant.parse("2026-01-16T00:00:00Z"),
+                        "SOL-RESTRUCTURING",
+                        "bureau-1",
+                        "Maria Lopez",
+                        Instant.parse("2026-01-15T12:00:00Z")),
+                    List.of(),
+                    null,
+                    new C0441Evidence(LocalDate.of(2027, 12, 31), null)))
+            .build();
+    final Snapshot complete =
+        CreditOriginationCrmFixtures.prospect("SOL-NEW", PipelineStatus.UNDER_VERIFICATION)
+            .application(evidence(CreditApplicationType.NEW, null, null))
+            .build();
+    when(reader.findCreditPipeline(CreditOriginationCrmFixtures.TENANT))
+        .thenReturn(List.of(renewal, restructuring, complete));
+    when(reader.findByLoan(CreditOriginationCrmFixtures.TENANT, 10L, 100L))
+        .thenReturn(Optional.of(renewal));
+    when(reader.findByApplicationId(CreditOriginationCrmFixtures.TENANT, "SOL-RESTRUCTURING"))
+        .thenReturn(Optional.of(restructuring));
+    when(reader.findByApplicationId(CreditOriginationCrmFixtures.TENANT, "SOL-NEW"))
+        .thenReturn(Optional.of(complete));
+  }
+
+  /** The first four documents are indexed: all that a natural person needs until compliance. */
+  private static ApplicationEvidence evidence(
+      final CreditApplicationType type, final PreviousLoan previous, final C0441Evidence c0441) {
+    return new ApplicationEvidence(
+        type,
+        Instant.parse("2026-01-15T00:00:00Z"),
+        CreditClass.COMMERCIAL,
+        false,
+        previous,
+        null,
+        Stream.of(
+                CreditFileDocument.IDENTIFICATION,
+                CreditFileDocument.PROOF_OF_ADDRESS,
+                CreditFileDocument.TAX_CERTIFICATE,
+                CreditFileDocument.BANK_STATEMENTS)
+            .map(
+                document ->
+                    new FileIndexEntry(document, FileSystem.REPOSITORY, "ref-1", "Repository"))
+            .toList(),
+        null,
+        c0441);
+  }
+
+  private CreditCommercialPortfolioData portfolioOver(
+      final NamedParameterJdbcTemplate template,
+      final Consumer<CreditCommercialPortfolioRequest> setup) {
+    final CreditCommercialPortfolioRequest request = new CreditCommercialPortfolioRequest();
+    setup.accept(request);
+    return new CreditCommercialPortfolioReadPlatformServiceImpl(
+            template, user(".1."), CreditOriginationCrmFixtures.service(reader))
+        .retrieve(request);
+  }
+
+  private static int queries(final NamedParameterJdbcTemplate spy) {
+    return (int)
+        Mockito.mockingDetails(spy).getInvocations().stream()
+            .filter(call -> call.getMethod().getName().startsWith("query"))
+            .filter(call -> call.getArguments()[0] instanceof String)
+            .count();
+  }
+
   private static Snapshot solA() {
     return CreditOriginationCrmFixtures.prospect("SOL-A", PipelineStatus.ACTION_REQUIRED)
         .office(1L)
@@ -522,6 +732,7 @@ class CreditCommercialPortfolioIntegrationTest {
 
   private static Snapshot solB() {
     return CreditOriginationCrmFixtures.prospect("SOL-B", PipelineStatus.HUMAN_REVIEW)
+        .idHash("3f9c5b0d93f24a6886d0c1f7be2a4d5390ab16ce7788d3f04b5c6e1da2f0b521")
         .linked(10L, 100L)
         .lastAction(
             CreditOriginationStageCode.CREDIT_ANALYSIS, Instant.parse("2026-01-19T09:00:00Z"))
@@ -551,11 +762,7 @@ class CreditCommercialPortfolioIntegrationTest {
 
   private CreditCommercialPortfolioData portfolio(
       final Consumer<CreditCommercialPortfolioRequest> setup) {
-    final CreditCommercialPortfolioRequest request = new CreditCommercialPortfolioRequest();
-    setup.accept(request);
-    return new CreditCommercialPortfolioReadPlatformServiceImpl(
-            named, user(".1."), CreditOriginationCrmFixtures.service(reader))
-        .retrieve(request);
+    return portfolioOver(named, setup);
   }
 
   private CreditOriginationHistoryReadPlatformServiceImpl history() {

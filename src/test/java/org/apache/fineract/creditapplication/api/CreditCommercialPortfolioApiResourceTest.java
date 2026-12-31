@@ -47,7 +47,8 @@ class CreditCommercialPortfolioApiResourceTest {
   void portfolioRequiresLoanReadPermissionAndDelegates() {
     final CreditCommercialPortfolioRequest request = new CreditCommercialPortfolioRequest();
     final CreditCommercialPortfolioData data =
-        new CreditCommercialPortfolioData(null, null, null, null, 10, null, List.of(), null, null);
+        new CreditCommercialPortfolioData(
+            null, null, null, null, 10, null, null, List.of(), null, null);
     when(portfolio.retrieve(request)).thenReturn(data);
 
     assertSame(data, resource.retrievePortfolio(request));

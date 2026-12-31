@@ -23,6 +23,7 @@ import java.util.stream.Stream;
 import org.apache.fineract.creditapplication.data.CreditCommercialPortfolioData.ApplicationSync;
 import org.apache.fineract.creditapplication.data.CreditCommercialPortfolioData.Executive;
 import org.apache.fineract.creditapplication.data.CreditCommercialPortfolioData.ReportingPeriod;
+import org.apache.fineract.creditapplication.data.CreditOriginationApplicationData.PreviousLoan;
 import org.apache.fineract.creditapplication.data.CreditOriginationBoardData;
 import org.apache.fineract.creditapplication.service.CreditCommercialPortfolioProjector.Entry;
 import org.apache.fineract.creditapplication.service.CreditCommercialPortfolioProjector.Source;
@@ -30,6 +31,7 @@ import org.apache.fineract.creditapplication.service.CreditOriginationBoardAssem
 import org.apache.fineract.creditapplication.service.CreditOriginationBoardAssembler.EventHistory;
 import org.apache.fineract.creditapplication.service.CreditOriginationBoardAssembler.EventRow;
 import org.apache.fineract.creditapplication.service.CreditOriginationCrmProjectionService.Pipeline;
+import org.apache.fineract.creditapplication.service.CreditOriginationFileAssembler.LoanReference;
 import org.apache.fineract.creditapplication.service.CreditOriginationProspectAccess.Scope;
 import org.apache.fineract.creditapplication.service.CreditOriginationStageDerivation.ComplianceRecord;
 import org.apache.fineract.creditapplication.service.CreditOriginationStageDerivation.LoanLifecycle;
@@ -115,23 +117,26 @@ final class CreditOriginationPopulation {
             sink.accept(board, entry);
           }
         };
+    final Map<Long, LoanReference> previousLoans = previousLoans(pipeline.projections());
     final LoanFold fold =
         new LoanFold(
             accepted,
             pipeline.byLoan(),
+            previousLoans,
             pipeline.staleLoanIds(),
             crmAvailable,
             period,
             businessDate);
     jdbcTemplate.query(sql(conditions.toString(), period != null), parameters, fold::accept);
     fold.finish();
-    foldProspects(pipeline.prospects(), filters, period, businessDate, accepted);
+    foldProspects(pipeline.prospects(), previousLoans, filters, period, businessDate, accepted);
     return pipeline;
   }
 
   /** CRM applications without a Fineract loan, authorized by office in one batch. */
   private void foldProspects(
       final Collection<CrmProjection> prospects,
+      final Map<Long, LoanReference> previousLoans,
       final Filters filters,
       final ReportingPeriod period,
       final LocalDate businessDate,
@@ -173,6 +178,8 @@ final class CreditOriginationPopulation {
               new Source(
                   null,
                   null,
+                  CreditOriginationFileAssembler.previousLoan(
+                      crm, crm.snapshot().linkedClientId(), null, previousLoans::get),
                   offices.get(scope.officeId()),
                   crm.snapshot().productId() == null
                       ? null
@@ -186,6 +193,32 @@ final class CreditOriginationPopulation {
               board,
               CreditCommercialPortfolioProjector.project(board, source, period, businessDate));
         });
+  }
+
+  /** The loans that the CRM names as previous credits, whichever client they belong to. */
+  private Map<Long, LoanReference> previousLoans(final Collection<CrmProjection> projections) {
+    final Set<Long> loanIds = new TreeSet<>();
+    for (CrmProjection crm : projections) {
+      final var previous = crm.snapshot().application().previousLoan();
+      if (previous != null && previous.loanId() != null) {
+        loanIds.add(previous.loanId());
+      }
+    }
+    final Map<Long, LoanReference> loans = new HashMap<>();
+    for (List<Long> chunk : chunks(loanIds)) {
+      jdbcTemplate.query(
+          "SELECT l.id, l.account_no, l.client_id FROM m_loan l WHERE l.id IN (:ids)",
+          Map.of("ids", chunk),
+          rs -> {
+            loans.put(
+                rs.getLong("id"),
+                new LoanReference(
+                    rs.getLong("id"),
+                    CreditOriginationStageDerivation.nullableLong(rs, "client_id"),
+                    rs.getString("account_no")));
+          });
+    }
+    return loans;
   }
 
   private Map<Long, String> names(final String select, final Set<Long> ids) {
@@ -268,14 +301,23 @@ final class CreditOriginationPopulation {
         + " FROM m_client_kyc_verification v"
         + " LEFT JOIN m_client_kyc_decision d ON d.kyc_verification_id = v.id"
         + " WHERE v.client_id IN (SELECT a.client_id FROM app a)"
+        + "), topup AS ("
+        + " SELECT t.loan_id, MAX(t.closure_loan_id) AS closed_loan_id"
+        + " FROM m_loan_topup t"
+        + " WHERE t.loan_id IN (SELECT a.loan_id FROM app a WHERE a.is_topup = TRUE)"
+        + " GROUP BY t.loan_id"
         + ")"
         + " SELECT app.*, pr.prospect_id, pr.prospect_status, pr.prospect_created_on,"
         + " pr.prospect_modified_on, k.kyc_id, k.kyc_status, k.kyc_decision_status,"
-        + " k.kyc_timestamp, k.kyc_modified_on, "
+        + " k.kyc_timestamp, k.kyc_modified_on, closed.id AS closed_loan_id,"
+        + " closed.client_id AS closed_loan_client_id,"
+        + " closed.account_no AS closed_loan_account_no, "
         + CreditOriginationStageDerivation.EVENT_COLUMNS
         + " FROM app"
         + " LEFT JOIN prospect pr ON pr.client_id = app.client_id AND pr.rn = 1"
         + " LEFT JOIN kyc k ON k.client_id = app.client_id AND k.rn = 1"
+        + " LEFT JOIN topup ON topup.loan_id = app.loan_id"
+        + " LEFT JOIN m_loan closed ON closed.id = topup.closed_loan_id"
         + " LEFT JOIN m_credit_origination_stage_event e"
         + " ON e.loan_id = app.loan_id AND e.client_id = app.client_id"
         + " LEFT JOIN m_appuser actor ON actor.id = e.actor_id"
@@ -294,6 +336,7 @@ final class CreditOriginationPopulation {
 
     private final BiConsumer<CreditOriginationBoardData, Entry> sink;
     private final Map<Long, CrmProjection> crmByLoan;
+    private final Map<Long, LoanReference> previousLoans;
     private final Set<Long> staleLoanIds;
     private final boolean crmAvailable;
     private final ReportingPeriod period;
@@ -307,17 +350,20 @@ final class CreditOriginationPopulation {
     private String officeName;
     private String productName;
     private Executive executive;
+    private LoanReference closedByTopUp;
     private EventHistory events;
 
     LoanFold(
         final BiConsumer<CreditOriginationBoardData, Entry> sink,
         final Map<Long, CrmProjection> crmByLoan,
+        final Map<Long, LoanReference> previousLoans,
         final Set<Long> staleLoanIds,
         final boolean crmAvailable,
         final ReportingPeriod period,
         final LocalDate businessDate) {
       this.sink = sink;
       this.crmByLoan = crmByLoan;
+      this.previousLoans = previousLoans;
       this.staleLoanIds = staleLoanIds;
       this.crmAvailable = crmAvailable;
       this.period = period;
@@ -336,6 +382,7 @@ final class CreditOriginationPopulation {
         officeName = rs.getString("office_name");
         productName = rs.getString("product_name");
         executive = executive(rs);
+        closedByTopUp = closedByTopUp(rs);
         events = new EventHistory();
       }
       final EventRow row = CreditOriginationStageDerivation.readEvent(rs);
@@ -357,6 +404,27 @@ final class CreditOriginationPopulation {
       return staff == null
           ? null
           : new Executive(staff, rs.getString("client_staff_name"), CLIENT_STAFF_SOURCE);
+    }
+
+    private static LoanReference closedByTopUp(final ResultSet rs) throws SQLException {
+      final Long closed = CreditOriginationStageDerivation.nullableLong(rs, "closed_loan_id");
+      return closed == null
+          ? null
+          : new LoanReference(
+              closed,
+              CreditOriginationStageDerivation.nullableLong(rs, "closed_loan_client_id"),
+              rs.getString("closed_loan_account_no"));
+    }
+
+    private PreviousLoan previousLoan(final CrmProjection crm) {
+      return CreditOriginationFileAssembler.previousLoan(
+          crm,
+          loan.clientId(),
+          closedByTopUp == null ? null : closedByTopUp.loanId(),
+          loanId ->
+              closedByTopUp != null && closedByTopUp.loanId().equals(loanId)
+                  ? closedByTopUp
+                  : previousLoans.get(loanId));
     }
 
     private void flush() {
@@ -382,8 +450,9 @@ final class CreditOriginationPopulation {
               businessDate);
       final Source source =
           new Source(
-              loan.disbursedOn(),
+              loan,
               accountNo,
+              previousLoan(crm),
               officeName,
               productName,
               executive,

@@ -29,6 +29,7 @@ public record CreditCommercialPortfolioData(
     String agingUnit,
     int inactiveThresholdDays,
     Metrics metrics,
+    RegulatorySummary regulatory,
     List<StageMetrics> stages,
     Page<Application> applications,
     CreditOriginationSyncData crmSync) {
@@ -96,9 +97,58 @@ public record CreditCommercialPortfolioData(
       long preApproved, long humanReview, long rejected, long notScored) {}
 
   /**
+   * Regulatory follow-up of the same population as the metrics. A value that no source publishes
+   * counts as unknown, never as complete, missing or not applicable.
+   */
+  public record RegulatorySummary(
+      FileIndexTotals fileIndex, UpdatedBureauTotals updatedBureau, C0441Totals c0441) {}
+
+  /**
+   * total = complete + missingItems + unknown. missingDocuments adds up the documents that the
+   * missingItems applications still lack at their stage.
+   */
+  public record FileIndexTotals(
+      long total, long complete, long missingItems, long unknown, long missingDocuments) {}
+
+  /**
+   * total = renewals + restructurings = satisfied + missingConsultation + missingAuthorization +
+   * unknown. blockedBeforeProposal is the part of total that the rule holds back now. typeUnknown
+   * counts the applications left out of total because no source reports what they are.
+   */
+  public record UpdatedBureauTotals(
+      long total,
+      long renewals,
+      long restructurings,
+      long satisfied,
+      long missingConsultation,
+      long missingAuthorization,
+      long unknown,
+      long blockedBeforeProposal,
+      long typeUnknown) {}
+
+  /**
+   * legalEntities = applicable + beforeEffectiveDate + otherCreditClass + applicabilityUnknown, and
+   * applicable = complete + incomplete + dataUnknown. profileUnknown counts the applications left
+   * out of legalEntities because no source reports the customer profile.
+   */
+  public record C0441Totals(
+      LocalDate effectiveFrom,
+      long legalEntities,
+      long applicable,
+      long complete,
+      long incomplete,
+      long dataUnknown,
+      long beforeEffectiveDate,
+      long otherCreditClass,
+      long applicabilityUnknown,
+      long profileUnknown) {}
+
+  /**
    * One of the eight stages. applications are in origination at this stage; completed counts the
-   * applications disbursed in the period (DISBURSEMENT only). reached counts applications at this
-   * stage or beyond, and conversion is reached over the previous stage's reached.
+   * applications disbursed in the period (DISBURSEMENT only). blocked is the part of applications
+   * that an unmet regulatory rule keeps from Proposal or Won, whatever its aging. reached counts
+   * applications at this stage or beyond, and conversion is reached over the previous stage's
+   * reached.
    */
   public record StageMetrics(
       String code,
@@ -112,18 +162,22 @@ public record CreditCommercialPortfolioData(
       long orange,
       long red,
       long unknownAging,
+      long blocked,
       long reached,
       Rate conversion) {}
 
   /**
    * One credit application. applicationId is the Twenty CRM Application ID (null for a Fineract
    * application without a verified CRM correlation); references.loanId is null until the
-   * orchestrator writes the Fineract loan back. Stage, score and aging come from the same board
-   * assembly as the individual origination board.
+   * orchestrator writes the Fineract loan back. Stage, score, aging, application, regulatory and
+   * fileIndexSummary come from the same assembly as the individual origination board.
+   *
+   * <p>The idHash is only exposed masked, in application. regulatory leaves out who authorized the
+   * Bureau query and its reference, and the microcredit evidence; those and the documents of the
+   * file index belong to the individual board and its audited file index.
    */
   public record Application(
       String applicationId,
-      String idHash,
       References references,
       BoardReference board,
       String customerName,
@@ -144,6 +198,9 @@ public record CreditCommercialPortfolioData(
       Score score,
       Aging aging,
       List<PendingItem> pendingItems,
+      CreditOriginationApplicationData application,
+      CreditOriginationRegulatoryData regulatory,
+      CreditOriginationFileIndexData.Summary fileIndexSummary,
       ApplicationSync crmSync) {}
 
   /** Verified Mifos references only; never inferred from names or unrelated identifiers. */
