@@ -104,7 +104,6 @@ final class CreditCommercialPortfolioProjector {
     final Application application =
         new Application(
             board.applicationId(),
-            crm == null ? null : crm.snapshot().idHash(),
             new References(
                 board.prospectId(), board.clientId(), board.loanId(), source.loanAccountNo()),
             boardReference(board),

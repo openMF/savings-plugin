@@ -9,6 +9,8 @@ package org.apache.fineract.creditapplication.api;
 import static io.restassured.RestAssured.given;
 import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.hasItem;
+import static org.hamcrest.Matchers.hasKey;
+import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.notNullValue;
 import static org.hamcrest.Matchers.nullValue;
 
@@ -136,6 +138,7 @@ class CreditCommercialPortfolioApiHttpIntegrationTest extends SavingsIntegration
         .body("applications.pageItems[0].application.type", nullValue())
         // The start of 1 September 2026 in the timezone of the tenant, Asia/Kolkata.
         .body("applications.pageItems[0].application.submittedOn", equalTo("2026-08-31T18:30:00Z"))
+        .body("applications.pageItems[0]", not(hasKey("idHash")))
         .body("applications.pageItems[0].references.loanId", equalTo((int) LOAN_ID))
         .body("applications.pageItems[0].references.loanAccountNo", equalTo("9167003"))
         .body("applications.pageItems[0].applicationId", nullValue())

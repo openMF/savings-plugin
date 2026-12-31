@@ -278,7 +278,7 @@ class CreditCommercialPortfolioIntegrationTest {
     assertEquals("CREDIT_ANALYSIS", enriched.currentStage());
     assertEquals("CREDIT", enriched.responsibleDepartment());
     assertEquals(1L, enriched.aging().daysSinceLastAction());
-    assertEquals("hash-SOL-B", enriched.idHash());
+    assertEquals("3f9c\u2026b521", enriched.application().maskedIdHash());
     assertEquals(NOW.minusSeconds(30), enriched.crmSync().observedAt().toInstant());
 
     final Application linkedClient = application(portfolio, "SOL-C");
@@ -709,6 +709,7 @@ class CreditCommercialPortfolioIntegrationTest {
 
   private static Snapshot solB() {
     return CreditOriginationCrmFixtures.prospect("SOL-B", PipelineStatus.HUMAN_REVIEW)
+        .idHash("3f9c5b0d93f24a6886d0c1f7be2a4d5390ab16ce7788d3f04b5c6e1da2f0b521")
         .linked(10L, 100L)
         .lastAction(
             CreditOriginationStageCode.CREDIT_ANALYSIS, Instant.parse("2026-01-19T09:00:00Z"))

@@ -121,13 +121,12 @@ public record CreditCommercialPortfolioData(
    * orchestrator writes the Fineract loan back. Stage, score, aging, application, regulatory and
    * fileIndexSummary come from the same assembly as the individual origination board.
    *
-   * <p>regulatory leaves out who authorized the Bureau query and its reference, and the microcredit
-   * evidence; those and the documents of the file index belong to the individual board and its
-   * audited file index.
+   * <p>The idHash is only exposed masked, in application. regulatory leaves out who authorized the
+   * Bureau query and its reference, and the microcredit evidence; those and the documents of the
+   * file index belong to the individual board and its audited file index.
    */
   public record Application(
       String applicationId,
-      String idHash,
       References references,
       BoardReference board,
       String customerName,

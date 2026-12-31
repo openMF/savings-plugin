@@ -233,7 +233,8 @@ class CreditCommercialPortfolioProjectorTest {
             .application();
 
     assertEquals("SOL-26-1", application.applicationId());
-    assertEquals("hash-SOL-26-1", application.idHash());
+    // Too short to be masked without showing most of it, so it is left out.
+    assertNull(application.application().maskedIdHash());
     assertNull(application.references().clientId());
     assertNull(application.references().loanId());
     assertNull(application.references().prospectId());
@@ -379,6 +380,20 @@ class CreditCommercialPortfolioProjectorTest {
 
     assertEquals(12L, application.aging().daysInOrigination());
     assertEquals(entered, application.aging().originationStartedOn().toInstant());
+  }
+
+  @Test
+  void theRawIdHashNeverLeavesTheProjection() {
+    final String idHash = "3f9c5b0d93f24a6886d0c1f7be2a4d5390ab16ce7788d3f04b5c6e1da2f0b521";
+    final Application application =
+        project(
+                CreditOriginationCrmFixtures.prospect("SOL-H", PipelineStatus.NEW)
+                    .idHash(idHash)
+                    .build())
+            .application();
+
+    assertEquals("3f9c\u2026b521", application.application().maskedIdHash());
+    assertFalse(application.toString().contains(idHash));
   }
 
   @Test

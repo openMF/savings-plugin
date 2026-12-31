@@ -303,7 +303,6 @@ class CreditCommercialPortfolioAggregatorTest {
       final Long executiveId) {
     return new Application(
         applicationId,
-        "hash-" + applicationId,
         new References(null, loanId, loanId, loanId == null ? null : String.format("%09d", loanId)),
         new BoardReference("CREDIT_APPLICATION", String.valueOf(loanId), "/board"),
         "Customer " + applicationId,
