@@ -25,6 +25,8 @@ import org.apache.fineract.creditapplication.data.CreditCommercialPortfolioData.
 import org.apache.fineract.creditapplication.data.CreditOriginationAgingData;
 import org.apache.fineract.creditapplication.data.CreditOriginationApplicationData.PreviousLoan;
 import org.apache.fineract.creditapplication.data.CreditOriginationBoardData;
+import org.apache.fineract.creditapplication.data.CreditOriginationRegulatoryData;
+import org.apache.fineract.creditapplication.data.CreditOriginationRegulatoryData.UpdatedBureau;
 import org.apache.fineract.creditapplication.data.CreditOriginationScoreComponentData;
 import org.apache.fineract.creditapplication.data.CreditOriginationStageCode;
 import org.apache.fineract.creditapplication.data.CreditOriginationStageData;
@@ -88,6 +90,17 @@ final class CreditCommercialPortfolioProjector {
     final String sourceStatus = current.details() == null ? null : current.details().sourceStatus();
     final CrmProjection crm = source.crm();
     final Aging aging = aging(board, crm, disbursedOn, businessDate);
+    final CreditOriginationBoardData completed =
+        CreditOriginationFileAssembler.complete(
+                board,
+                crm,
+                source.loan(),
+                source.loanAccountNo(),
+                source.previousLoan(),
+                source.officeName(),
+                source.productName(),
+                businessDate)
+            .board();
     final Application application =
         new Application(
             board.applicationId(),
@@ -113,6 +126,9 @@ final class CreditCommercialPortfolioProjector {
             score(board.parametricScore()),
             aging,
             disbursed ? List.of() : pendingItems(board, stage, current),
+            completed.application(),
+            regulatory(completed.regulatory()),
+            completed.fileIndexSummary(),
             source.sync());
     return new Entry(
         application,
@@ -123,6 +139,26 @@ final class CreditCommercialPortfolioProjector {
         disbursed ? cycleDays(aging.originationStartedOn(), disbursedOn) : null,
         board.parametricScore() == null ? null : board.parametricScore().outcome(),
         board.parametricScore() != null && board.parametricScore().progressionPaused());
+  }
+
+  /** The rules of the individual board without the details that only it exposes. */
+  private static CreditOriginationRegulatoryData regulatory(
+      final CreditOriginationRegulatoryData rules) {
+    final UpdatedBureau bureau = rules.updatedBureau();
+    return new CreditOriginationRegulatoryData(
+        new UpdatedBureau(
+            bureau.status(),
+            bureau.reason(),
+            bureau.applicationSubmittedOn(),
+            bureau.consultedOn(),
+            null,
+            null,
+            null,
+            null,
+            bureau.blocks()),
+        rules.c0441(),
+        null,
+        rules.retention());
   }
 
   private static CreditOriginationStageData stage(

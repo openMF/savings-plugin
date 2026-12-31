@@ -51,7 +51,10 @@ public class CreditCommercialPortfolioApiResource {
               + " funnel and the page alike. A branch or executive outside the user's office"
               + " hierarchy is refused with 403. Ordered by days since the last recorded action"
               + " (sortOrder DESC by default). businessHourSlaCompliance stays null until the SLA"
-              + " is defined.")
+              + " is defined. Each application carries the same type, previous credit, regulatory"
+              + " rules and file index summary as its individual origination board; a value that no"
+              + " source publishes is reported as unknown. Neither this call nor its polling opens a"
+              + " file or records a file query.")
   public CreditCommercialPortfolioData retrievePortfolio(
       @BeanParam final CreditCommercialPortfolioRequest request) {
     context.authenticatedUser().validateHasReadPermission(RESOURCE_NAME_FOR_PERMISSIONS);

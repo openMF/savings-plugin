@@ -118,8 +118,12 @@ public record CreditCommercialPortfolioData(
   /**
    * One credit application. applicationId is the Twenty CRM Application ID (null for a Fineract
    * application without a verified CRM correlation); references.loanId is null until the
-   * orchestrator writes the Fineract loan back. Stage, score and aging come from the same board
-   * assembly as the individual origination board.
+   * orchestrator writes the Fineract loan back. Stage, score, aging, application, regulatory and
+   * fileIndexSummary come from the same assembly as the individual origination board.
+   *
+   * <p>regulatory leaves out who authorized the Bureau query and its reference, and the microcredit
+   * evidence; those and the documents of the file index belong to the individual board and its
+   * audited file index.
    */
   public record Application(
       String applicationId,
@@ -144,6 +148,9 @@ public record CreditCommercialPortfolioData(
       Score score,
       Aging aging,
       List<PendingItem> pendingItems,
+      CreditOriginationApplicationData application,
+      CreditOriginationRegulatoryData regulatory,
+      CreditOriginationFileIndexData.Summary fileIndexSummary,
       ApplicationSync crmSync) {}
 
   /** Verified Mifos references only; never inferred from names or unrelated identifiers. */

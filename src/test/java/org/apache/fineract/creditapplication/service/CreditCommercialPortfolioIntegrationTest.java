@@ -393,6 +393,55 @@ class CreditCommercialPortfolioIntegrationTest {
   }
 
   @Test
+  void regulatoryValuesAgreeWithTheIndividualBoards() {
+    stubRegulatoryPipeline();
+
+    final CreditCommercialPortfolioData portfolio = portfolio(request -> {});
+
+    final CreditOriginationBoardReadPlatformService boards =
+        new CreditOriginationBoardReadPlatformServiceImpl(
+            named,
+            user(".1."),
+            CreditOriginationCrmFixtures.service(reader),
+            new EnrollmentFileAccessLog(jdbc));
+    for (Application row : portfolio.applications().getPageItems()) {
+      final CreditOriginationBoardData board =
+          "CRM_PROSPECT".equals(row.board().type())
+              ? boards.retrieveProspect(row.board().key())
+              : boards.retrieve(Long.valueOf(row.board().key()));
+      assertEquals(board.application(), row.application(), key(row));
+      assertEquals(board.fileIndexSummary(), row.fileIndexSummary(), key(row));
+      assertEquals(board.regulatory().c0441(), row.regulatory().c0441(), key(row));
+      assertEquals(board.regulatory().retention(), row.regulatory().retention(), key(row));
+      final var expected = board.regulatory().updatedBureau();
+      final var actual = row.regulatory().updatedBureau();
+      assertEquals(expected.status(), actual.status(), key(row));
+      assertEquals(expected.reason(), actual.reason(), key(row));
+      assertEquals(expected.blocks(), actual.blocks(), key(row));
+    }
+
+    final var renewal = application(portfolio, "SOL-RENEWAL");
+    assertEquals("RENEWAL", renewal.application().type());
+    assertEquals(101L, renewal.application().previousLoan().loanId());
+    assertEquals("000000101", renewal.application().previousLoan().accountNo());
+    assertEquals("PROPOSAL", renewal.regulatory().updatedBureau().blocks());
+    assertEquals("WON", renewal.regulatory().c0441().blocks());
+    // The CRM names a loan of another client: only the reference it gave is shown.
+    final var restructuring = application(portfolio, "SOL-RESTRUCTURING");
+    assertNull(restructuring.application().previousLoan().loanId());
+    assertNull(restructuring.application().previousLoan().accountNo());
+    assertEquals("CR-9", restructuring.application().previousLoan().reference());
+    // Without the CRM, a top-up is a renewal of the loan that it closes.
+    final var topUp = application(portfolio, 150L);
+    assertEquals("m_loan.is_topup", topUp.application().typeSource());
+    assertEquals(151L, topUp.application().previousLoan().loanId());
+    assertNull(application(portfolio, 110L).application().type());
+
+    assertEquals(
+        0, jdbc.queryForObject("SELECT COUNT(*) FROM m_enrollment_file_access", int.class));
+  }
+
+  @Test
   void theNumberOfQueriesDoesNotGrowWithTheApplications() {
     stubRegulatoryPipeline();
     final var small = Mockito.spy(named);

@@ -324,6 +324,9 @@ class CreditCommercialPortfolioAggregatorTest {
         null,
         new Aging(null, null, days, light, null, null, null, null),
         List.of(),
+        null,
+        null,
+        null,
         new ApplicationSync("AVAILABLE", null));
   }
 }

@@ -20,19 +20,26 @@ import java.util.Arrays;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
+import org.apache.fineract.creditapplication.data.CreditApplicationType;
+import org.apache.fineract.creditapplication.data.CreditClass;
 import org.apache.fineract.creditapplication.data.CreditCommercialPortfolioData.Application;
 import org.apache.fineract.creditapplication.data.CreditCommercialPortfolioData.ApplicationSync;
 import org.apache.fineract.creditapplication.data.CreditCommercialPortfolioData.Executive;
 import org.apache.fineract.creditapplication.data.CreditCommercialPortfolioData.PendingItem;
 import org.apache.fineract.creditapplication.data.CreditCommercialPortfolioData.ReportingPeriod;
 import org.apache.fineract.creditapplication.data.CreditCommercialPortfolioData.StageState;
+import org.apache.fineract.creditapplication.data.CreditCustomerProfile;
 import org.apache.fineract.creditapplication.data.CreditOriginationBoardData;
+import org.apache.fineract.creditapplication.data.CreditOriginationRegulatoryData.UpdatedBureauStatus;
 import org.apache.fineract.creditapplication.data.CreditOriginationScoreComponent;
 import org.apache.fineract.creditapplication.data.CreditOriginationStageCode;
 import org.apache.fineract.creditapplication.service.CreditCommercialPortfolioProjector.Entry;
 import org.apache.fineract.creditapplication.service.CreditCommercialPortfolioProjector.Source;
 import org.apache.fineract.creditapplication.service.CreditOriginationBoardAssembler.CrmProjection;
 import org.apache.fineract.creditapplication.service.CreditOriginationBoardAssembler.EventHistory;
+import org.apache.fineract.creditapplication.service.CreditOriginationProjectionReader.ApplicationEvidence;
+import org.apache.fineract.creditapplication.service.CreditOriginationProjectionReader.BureauConsultation;
+import org.apache.fineract.creditapplication.service.CreditOriginationProjectionReader.C0441Evidence;
 import org.apache.fineract.creditapplication.service.CreditOriginationProjectionReader.ComponentEvidence;
 import org.apache.fineract.creditapplication.service.CreditOriginationProjectionReader.OfferEvent;
 import org.apache.fineract.creditapplication.service.CreditOriginationProjectionReader.PipelineStatus;
@@ -372,6 +379,76 @@ class CreditCommercialPortfolioProjectorTest {
 
     assertEquals(12L, application.aging().daysInOrigination());
     assertEquals(entered, application.aging().originationStartedOn().toInstant());
+  }
+
+  @Test
+  void aRowLeavesOutWhoAuthorizedTheBureauQueryAndItsReference() {
+    final Instant submittedAt = NOW.minus(Duration.ofDays(5));
+    final Application application =
+        project(
+                CreditOriginationCrmFixtures.prospect("SOL-R", PipelineStatus.SCORE_EVALUATION)
+                    .application(
+                        new ApplicationEvidence(
+                            CreditApplicationType.RENEWAL,
+                            submittedAt,
+                            CreditClass.COMMERCIAL,
+                            true,
+                            new CreditOriginationProjectionReader.PreviousLoan(null, "CR-1"),
+                            new BureauConsultation(
+                                submittedAt.plusSeconds(60),
+                                "SOL-R",
+                                "bureau-ref-1",
+                                "Maria Lopez",
+                                submittedAt.plusSeconds(30)),
+                            List.of(),
+                            null,
+                            null))
+                    .build())
+            .application();
+
+    final var rule = application.regulatory().updatedBureau();
+    assertEquals(UpdatedBureauStatus.SATISFIED, rule.status());
+    assertEquals(submittedAt.plusSeconds(60), rule.consultedOn().toInstant());
+    assertNull(rule.blocks());
+    assertNull(application.regulatory().microcredit());
+    assertFalse(application.toString().contains("Maria Lopez"));
+    assertFalse(application.toString().contains("bureau-ref-1"));
+    assertEquals("RENEWAL", application.application().type());
+  }
+
+  /** The recorded disbursement decides, on the exact day the rule starts. */
+  @Test
+  void c0441StartsOnTheFirstDayOf2028() {
+    assertEquals("BEFORE_EFFECTIVE_DATE", legalEntityDisbursedOn(LocalDate.of(2027, 12, 31)));
+    assertNull(legalEntityDisbursedOn(LocalDate.of(2028, 1, 1)));
+  }
+
+  private static String legalEntityDisbursedOn(final LocalDate disbursedOn) {
+    final CrmProjection crm =
+        CreditOriginationCrmProjectionService.translate(
+            CreditOriginationCrmFixtures.prospect("SOL-28", PipelineStatus.WON)
+                .profile(CreditCustomerProfile.LEGAL_ENTITY)
+                .application(
+                    new ApplicationEvidence(
+                        CreditApplicationType.RENEWAL,
+                        null,
+                        CreditClass.COMMERCIAL,
+                        false,
+                        null,
+                        null,
+                        null,
+                        null,
+                        new C0441Evidence(null, true)))
+                .build());
+    return CreditCommercialPortfolioProjector.project(
+            board(crm),
+            source(crm, disbursedOn, null),
+            new ReportingPeriod(LocalDate.of(2027, 12, 1), LocalDate.of(2028, 1, 31)),
+            LocalDate.of(2028, 1, 31))
+        .application()
+        .regulatory()
+        .c0441()
+        .reason();
   }
 
   static Entry project(final Snapshot snapshot) {

@@ -131,6 +131,11 @@ class CreditCommercialPortfolioApiHttpIntegrationTest extends SavingsIntegration
         .body("metrics.scoreDistribution.notScored", equalTo(1))
         .body("crmSync.status", equalTo("UNAVAILABLE"))
         .body("applications.totalFilteredRecords", equalTo(1))
+        .body("applications.pageItems[0].fileIndexSummary.status", equalTo("UNKNOWN"))
+        .body("applications.pageItems[0].regulatory.updatedBureau.status", equalTo("UNKNOWN"))
+        .body("applications.pageItems[0].application.type", nullValue())
+        // The start of 1 September 2026 in the timezone of the tenant, Asia/Kolkata.
+        .body("applications.pageItems[0].application.submittedOn", equalTo("2026-08-31T18:30:00Z"))
         .body("applications.pageItems[0].references.loanId", equalTo((int) LOAN_ID))
         .body("applications.pageItems[0].references.loanAccountNo", equalTo("9167003"))
         .body("applications.pageItems[0].applicationId", nullValue())
