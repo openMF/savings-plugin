@@ -37,6 +37,9 @@ import org.apache.fineract.creditapplication.service.CreditOriginationProjection
 import org.apache.fineract.creditapplication.service.CreditOriginationProjectionReader.OfferEvent;
 import org.apache.fineract.creditapplication.service.CreditOriginationProjectionReader.PipelineStatus;
 import org.apache.fineract.creditapplication.service.CreditOriginationProjectionReader.Snapshot;
+import org.apache.fineract.creditapplication.service.CreditOriginationStageDerivation.LoanLifecycle;
+import org.apache.fineract.portfolio.client.domain.ClientStatus;
+import org.apache.fineract.portfolio.loanaccount.domain.LoanStatus;
 import org.junit.jupiter.api.Test;
 
 class CreditCommercialPortfolioProjectorTest {
@@ -391,10 +394,36 @@ class CreditCommercialPortfolioProjectorTest {
         BUSINESS_DATE);
   }
 
+  private static LoanLifecycle loan(final LocalDate disbursedOn) {
+    return new LoanLifecycle(
+        1L,
+        2L,
+        1L,
+        1L,
+        LoanStatus.ACTIVE,
+        "MXN",
+        null,
+        null,
+        null,
+        disbursedOn,
+        null,
+        null,
+        null,
+        ClientStatus.ACTIVE,
+        null,
+        null,
+        null,
+        null,
+        null,
+        false,
+        null);
+  }
+
   static Source source(
       final CrmProjection crm, final LocalDate disbursedOn, final Executive executive) {
     return new Source(
-        disbursedOn,
+        disbursedOn == null ? null : loan(disbursedOn),
+        null,
         null,
         "Head Office",
         "Simple credit",

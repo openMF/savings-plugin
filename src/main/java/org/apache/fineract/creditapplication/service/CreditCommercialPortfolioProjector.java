@@ -23,6 +23,7 @@ import org.apache.fineract.creditapplication.data.CreditCommercialPortfolioData.
 import org.apache.fineract.creditapplication.data.CreditCommercialPortfolioData.Score;
 import org.apache.fineract.creditapplication.data.CreditCommercialPortfolioData.StageState;
 import org.apache.fineract.creditapplication.data.CreditOriginationAgingData;
+import org.apache.fineract.creditapplication.data.CreditOriginationApplicationData.PreviousLoan;
 import org.apache.fineract.creditapplication.data.CreditOriginationBoardData;
 import org.apache.fineract.creditapplication.data.CreditOriginationScoreComponentData;
 import org.apache.fineract.creditapplication.data.CreditOriginationStageCode;
@@ -30,6 +31,7 @@ import org.apache.fineract.creditapplication.data.CreditOriginationStageData;
 import org.apache.fineract.creditapplication.data.CreditParametricScoreData;
 import org.apache.fineract.creditapplication.service.CreditOriginationBoardAssembler.CrmProjection;
 import org.apache.fineract.creditapplication.service.CreditOriginationProjectionReader.StageEvidence;
+import org.apache.fineract.creditapplication.service.CreditOriginationStageDerivation.LoanLifecycle;
 
 /**
  * Projects one assembled origination board onto the eight-stage commercial portfolio. The board
@@ -57,10 +59,9 @@ final class CreditCommercialPortfolioProjector {
       final Source source,
       final ReportingPeriod period,
       final LocalDate businessDate) {
-    final boolean disbursed = source.disbursedOn() != null;
-    if (disbursed
-        && (source.disbursedOn().isBefore(period.from())
-            || source.disbursedOn().isAfter(period.to()))) {
+    final LocalDate disbursedOn = source.loan() == null ? null : source.loan().disbursedOn();
+    final boolean disbursed = disbursedOn != null;
+    if (disbursed && (disbursedOn.isBefore(period.from()) || disbursedOn.isAfter(period.to()))) {
       return null;
     }
     final CreditOriginationStageCode boardStage =
@@ -86,7 +87,7 @@ final class CreditCommercialPortfolioProjector {
     final CreditOriginationStageData current = stage(board, stage);
     final String sourceStatus = current.details() == null ? null : current.details().sourceStatus();
     final CrmProjection crm = source.crm();
-    final Aging aging = aging(board, source, crm, disbursed, businessDate);
+    final Aging aging = aging(board, crm, disbursedOn, businessDate);
     final Application application =
         new Application(
             board.applicationId(),
@@ -119,7 +120,7 @@ final class CreditCommercialPortfolioProjector {
         disbursed,
         disbursed ? CreditCommercialPortfolioStage.COUNT + 1 : stage.order(),
         actionRequired(board, stage, crm),
-        disbursed ? cycleDays(aging.originationStartedOn(), source.disbursedOn()) : null,
+        disbursed ? cycleDays(aging.originationStartedOn(), disbursedOn) : null,
         board.parametricScore() == null ? null : board.parametricScore().outcome(),
         board.parametricScore() != null && board.parametricScore().progressionPaused());
   }
@@ -175,10 +176,10 @@ final class CreditCommercialPortfolioProjector {
    */
   private static Aging aging(
       final CreditOriginationBoardData board,
-      final Source source,
       final CrmProjection crm,
-      final boolean disbursed,
+      final LocalDate disbursedOn,
       final LocalDate businessDate) {
+    final boolean disbursed = disbursedOn != null;
     final CreditOriginationAgingData boardAging = board.currentStageAging();
     final OffsetDateTime lastActionOn = boardAging == null ? null : boardAging.lastActionOn();
     final Long days = TenantDays.between(lastActionOn, businessDate);
@@ -203,9 +204,7 @@ final class CreditCommercialPortfolioProjector {
     }
     final OffsetDateTime startedOn = originationStart(board, crm);
     final Long daysInOrigination =
-        disbursed
-            ? cycleDays(startedOn, source.disbursedOn())
-            : TenantDays.between(startedOn, businessDate);
+        disbursed ? cycleDays(startedOn, disbursedOn) : TenantDays.between(startedOn, businessDate);
     return new Aging(
         lastActionOn,
         boardAging == null ? null : boardAging.lastActionSource(),
@@ -214,7 +213,7 @@ final class CreditCommercialPortfolioProjector {
         status,
         startedOn,
         daysInOrigination,
-        source.disbursedOn());
+        disbursedOn);
   }
 
   static OffsetDateTime originationStart(
@@ -294,13 +293,15 @@ final class CreditCommercialPortfolioProjector {
   }
 
   /**
-   * Mifos-side context of one application: the Fineract disbursement date, loan account number,
-   * branch and product names, the verified executive assignment, the correlated CRM projection and
-   * the application's synchronization status.
+   * Mifos-side context of one application: the Fineract loan (null for a CRM prospect) with its
+   * account number, the verified credit it continues, branch and product names, the verified
+   * executive assignment, the correlated CRM projection and the application's synchronization
+   * status.
    */
   record Source(
-      LocalDate disbursedOn,
+      LoanLifecycle loan,
       String loanAccountNo,
+      PreviousLoan previousLoan,
       String officeName,
       String productName,
       Executive executive,
