@@ -29,6 +29,7 @@ public record CreditCommercialPortfolioData(
     String agingUnit,
     int inactiveThresholdDays,
     Metrics metrics,
+    RegulatorySummary regulatory,
     List<StageMetrics> stages,
     Page<Application> applications,
     CreditOriginationSyncData crmSync) {
@@ -94,6 +95,53 @@ public record CreditCommercialPortfolioData(
   /** Portfolio applications by finalized parametric-score outcome. */
   public record ScoreDistribution(
       long preApproved, long humanReview, long rejected, long notScored) {}
+
+  /**
+   * Regulatory follow-up of the same population as the metrics. A value that no source publishes
+   * counts as unknown, never as complete, missing or not applicable.
+   */
+  public record RegulatorySummary(
+      FileIndexTotals fileIndex, UpdatedBureauTotals updatedBureau, C0441Totals c0441) {}
+
+  /**
+   * total = complete + missingItems + unknown. missingDocuments adds up the documents that the
+   * missingItems applications still lack at their stage.
+   */
+  public record FileIndexTotals(
+      long total, long complete, long missingItems, long unknown, long missingDocuments) {}
+
+  /**
+   * total = renewals + restructurings = satisfied + missingConsultation + missingAuthorization +
+   * unknown. blockedBeforeProposal is the part of total that the rule holds back now. typeUnknown
+   * counts the applications left out of total because no source reports what they are.
+   */
+  public record UpdatedBureauTotals(
+      long total,
+      long renewals,
+      long restructurings,
+      long satisfied,
+      long missingConsultation,
+      long missingAuthorization,
+      long unknown,
+      long blockedBeforeProposal,
+      long typeUnknown) {}
+
+  /**
+   * legalEntities = applicable + beforeEffectiveDate + otherCreditClass + applicabilityUnknown, and
+   * applicable = complete + incomplete + dataUnknown. profileUnknown counts the applications left
+   * out of legalEntities because no source reports the customer profile.
+   */
+  public record C0441Totals(
+      LocalDate effectiveFrom,
+      long legalEntities,
+      long applicable,
+      long complete,
+      long incomplete,
+      long dataUnknown,
+      long beforeEffectiveDate,
+      long otherCreditClass,
+      long applicabilityUnknown,
+      long profileUnknown) {}
 
   /**
    * One of the eight stages. applications are in origination at this stage; completed counts the

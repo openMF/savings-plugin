@@ -18,6 +18,7 @@ import org.apache.fineract.creditapplication.data.CreditCommercialPortfolioData.
 import org.apache.fineract.creditapplication.data.CreditCommercialPortfolioData.CycleTime;
 import org.apache.fineract.creditapplication.data.CreditCommercialPortfolioData.Metrics;
 import org.apache.fineract.creditapplication.data.CreditCommercialPortfolioData.Rate;
+import org.apache.fineract.creditapplication.data.CreditCommercialPortfolioData.RegulatorySummary;
 import org.apache.fineract.creditapplication.data.CreditCommercialPortfolioData.ScoreDistribution;
 import org.apache.fineract.creditapplication.data.CreditCommercialPortfolioData.StageMetrics;
 import org.apache.fineract.creditapplication.data.CreditCommercialPortfolioData.TenDayRule;
@@ -26,9 +27,9 @@ import org.apache.fineract.creditapplication.service.CreditCommercialPortfolioPr
 import org.apache.fineract.infrastructure.core.service.Page;
 
 /**
- * Filters portfolio entries and folds every match into the metrics, the stage funnel and a page.
- * Only counters, the disbursed cohort's cycle days and a heap bounded by offset + limit are kept,
- * so a request never holds the whole portfolio.
+ * Filters portfolio entries and folds every match into the metrics, the regulatory summary, the
+ * stage funnel and a page. Only counters, the disbursed cohort's cycle days and a heap bounded by
+ * offset + limit are kept, so a request never holds the whole portfolio.
  */
 final class CreditCommercialPortfolioAggregator {
 
@@ -51,6 +52,8 @@ final class CreditCommercialPortfolioAggregator {
   private final long[] stageUnknown = new long[STAGES];
   private final long[] reachedExactly = new long[STAGES + 2];
   private final List<Long> cycleDays = new ArrayList<>();
+  private final CreditCommercialPortfolioRegulatoryCounter regulatory =
+      new CreditCommercialPortfolioRegulatoryCounter();
   private long total;
   private long inOrigination;
   private long disbursed;
@@ -111,6 +114,7 @@ final class CreditCommercialPortfolioAggregator {
       paused++;
     }
     countScore(entry.scoreOutcome());
+    regulatory.accept(entry.application());
     if (entry.completed()) {
       disbursed++;
       if (entry.cycleDays() == null) {
@@ -221,6 +225,10 @@ final class CreditCommercialPortfolioAggregator {
         paused,
         null,
         UNDEFINED);
+  }
+
+  RegulatorySummary regulatory() {
+    return regulatory.summary();
   }
 
   List<StageMetrics> stages() {

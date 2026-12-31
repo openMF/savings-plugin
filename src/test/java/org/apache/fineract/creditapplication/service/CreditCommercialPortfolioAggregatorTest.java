@@ -89,6 +89,8 @@ class CreditCommercialPortfolioAggregatorTest {
     assertEquals(2, stages.get(2).orange());
     assertEquals(
         metrics.inOrigination(), stages.stream().mapToLong(StageMetrics::applications).sum());
+    assertEquals(metrics.totalApplications(), aggregator.regulatory().fileIndex().total());
+    assertEquals(10, aggregator.regulatory().updatedBureau().typeUnknown());
   }
 
   /** Acceptance 3: an executive filter keeps only their applications and recalculates metrics. */
@@ -99,6 +101,7 @@ class CreditCommercialPortfolioAggregatorTest {
     final Metrics metrics = aggregator.metrics();
 
     assertEquals(3, metrics.totalApplications());
+    assertEquals(3, aggregator.regulatory().fileIndex().total());
     assertEquals(1, metrics.inactiveOverThreshold());
     assertEquals(new BigDecimal("66.67"), metrics.tenDayRule().compliancePercent());
     assertEquals(2, metrics.actionRequired().numerator());
@@ -323,9 +326,9 @@ class CreditCommercialPortfolioAggregatorTest {
         null,
         new Aging(null, null, days, light, null, null, null, null),
         List.of(),
-        null,
-        null,
-        null,
+        CreditCommercialPortfolioRegulatoryCounterTest.UNKNOWN_APPLICATION,
+        CreditCommercialPortfolioRegulatoryCounterTest.UNKNOWN_RULES,
+        CreditCommercialPortfolioRegulatoryCounterTest.UNKNOWN_FILE,
         new ApplicationSync("AVAILABLE", null));
   }
 }

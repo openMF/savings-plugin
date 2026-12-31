@@ -34,6 +34,7 @@ import org.apache.fineract.onboarding.data.EnrollmentDashboardData.C0441Status;
 final class CreditOriginationRegulatoryAssembler {
 
   static final LocalDate C0441_EFFECTIVE_FROM = LocalDate.of(2028, 1, 1);
+  static final String BEFORE_EFFECTIVE_DATE = "BEFORE_EFFECTIVE_DATE";
   static final int RETENTION_YEARS = 10;
   static final String TERMINATION_SOURCE = "m_loan.closedon_date";
 
@@ -62,7 +63,7 @@ final class CreditOriginationRegulatoryAssembler {
     } else if (creditClass != null && creditClass != CreditClass.COMMERCIAL) {
       exclusion = "CREDIT_CLASS";
     } else if (eventDate != null && eventDate.isBefore(C0441_EFFECTIVE_FROM)) {
-      exclusion = "BEFORE_EFFECTIVE_DATE";
+      exclusion = BEFORE_EFFECTIVE_DATE;
     } else {
       exclusion = null;
     }

@@ -30,6 +30,9 @@ import org.apache.fineract.creditapplication.data.CreditApplicationType;
 import org.apache.fineract.creditapplication.data.CreditClass;
 import org.apache.fineract.creditapplication.data.CreditCommercialPortfolioData;
 import org.apache.fineract.creditapplication.data.CreditCommercialPortfolioData.Application;
+import org.apache.fineract.creditapplication.data.CreditCommercialPortfolioData.C0441Totals;
+import org.apache.fineract.creditapplication.data.CreditCommercialPortfolioData.FileIndexTotals;
+import org.apache.fineract.creditapplication.data.CreditCommercialPortfolioData.UpdatedBureauTotals;
 import org.apache.fineract.creditapplication.data.CreditCommercialPortfolioRequest;
 import org.apache.fineract.creditapplication.data.CreditCustomerProfile;
 import org.apache.fineract.creditapplication.data.CreditFileDocument;
@@ -393,7 +396,7 @@ class CreditCommercialPortfolioIntegrationTest {
   }
 
   @Test
-  void regulatoryValuesAgreeWithTheIndividualBoards() {
+  void regulatoryValuesAgreeWithTheIndividualBoardsAndAddUp() {
     stubRegulatoryPipeline();
 
     final CreditCommercialPortfolioData portfolio = portfolio(request -> {});
@@ -437,8 +440,26 @@ class CreditCommercialPortfolioIntegrationTest {
     assertEquals(151L, topUp.application().previousLoan().loanId());
     assertNull(application(portfolio, 110L).application().type());
 
+    final var regulatory = portfolio.regulatory();
+    assertEquals(6, portfolio.metrics().totalApplications());
+    assertEquals(new FileIndexTotals(6, 1, 2, 3, 15), regulatory.fileIndex());
+    assertEquals(new UpdatedBureauTotals(3, 2, 1, 1, 2, 0, 0, 2, 2), regulatory.updatedBureau());
+    assertEquals(
+        new C0441Totals(LocalDate.of(2028, 1, 1), 2, 1, 0, 1, 0, 1, 0, 0, 3), regulatory.c0441());
     assertEquals(
         0, jdbc.queryForObject("SELECT COUNT(*) FROM m_enrollment_file_access", int.class));
+
+    // The cards follow every filter, and a page never changes them.
+    final CreditCommercialPortfolioData legalEntities =
+        portfolio(
+            request -> {
+              request.setCustomerProfile("LEGAL_ENTITY");
+              request.setLimit(1);
+            });
+    assertEquals(1, legalEntities.applications().getPageItems().size());
+    assertEquals(2, legalEntities.regulatory().fileIndex().total());
+    assertEquals(2, legalEntities.regulatory().c0441().legalEntities());
+    assertEquals(0, legalEntities.regulatory().c0441().profileUnknown());
   }
 
   @Test
@@ -463,6 +484,7 @@ class CreditCommercialPortfolioIntegrationTest {
     final CreditCommercialPortfolioData large = portfolioOver(spy, request -> request.setLimit(5));
 
     assertEquals(1_204, large.metrics().totalApplications());
+    assertEquals(1_201, large.regulatory().updatedBureau().total());
     assertEquals(5, large.applications().getPageItems().size());
     // Previous loans are read 500 at a time: 1,200 of them take two queries more than one does.
     assertTrue(queries(spy) <= few + 2, () -> queries(spy) + " queries instead of " + few);
