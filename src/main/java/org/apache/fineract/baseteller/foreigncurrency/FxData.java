@@ -4,7 +4,7 @@ import java.math.BigDecimal;
 import java.util.List;
 import org.apache.fineract.baseteller.data.EndOfDayClosingData.Cashier;
 
-/** Draft configuration and incomplete previews. None of these DTOs represents an executed trade. */
+/** Branch rates and incomplete previews. None of these DTOs is an executed trade. */
 public final class FxData {
   private FxData() {}
 
@@ -48,8 +48,13 @@ public final class FxData {
       String nationalCurrency,
       String rateConvention,
       String pointsConvention,
-      Capabilities capabilities) {}
+      Capabilities capabilities,
+      int rateDisplayDecimals) {}
 
+  /**
+   * One immutable revision, DRAFT or PUBLISHED. The purchase and sale rates are exact pesos per
+   * dollar and are absent for revisions whose points were never interpreted.
+   */
   public record RateDraft(
       Long id,
       Long officeId,
@@ -63,9 +68,19 @@ public final class FxData {
       long version,
       String status,
       Long createdBy,
-      String createdAt) {}
+      String createdAt,
+      BigDecimal purchaseRate,
+      BigDecimal saleRate,
+      Long publishedBy,
+      String publishedAt,
+      Long previousRevisionId) {}
 
-  public record RateChange(Branch branch, RateDraft previous, BranchInput proposed) {}
+  public record RateChange(
+      Branch branch,
+      RateDraft previous,
+      BranchInput proposed,
+      BigDecimal purchaseRate,
+      BigDecimal saleRate) {}
 
   public record RatePreview(
       Long operatorId,
@@ -87,6 +102,18 @@ public final class FxData {
       String recordedAt,
       RateDraft previous,
       RateDraft proposed) {}
+
+  /**
+   * Outcome of a publication request. While it awaits approval there are no revisions, and the
+   * command ID identifies the request to approve; a completed publication has no command ID.
+   */
+  public record Publication(
+      String status,
+      Long commandId,
+      String effectiveDate,
+      String baseCurrency,
+      String quoteCurrency,
+      List<RateDraft> revisions) {}
 
   public record Customer(
       Long id, String number, String displayName, Long officeId, boolean active) {}

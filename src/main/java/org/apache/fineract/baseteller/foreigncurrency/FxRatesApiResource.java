@@ -13,11 +13,15 @@ import org.springframework.stereotype.Component;
 @Consumes(MediaType.APPLICATION_JSON)
 @Produces(MediaType.APPLICATION_JSON)
 @Tag(
-    name = "Foreign Currency Rate Drafts",
-    description = "Non-operational branch configuration. Publication is disabled.")
+    name = "Foreign Currency Rates",
+    description =
+        "USD/MXN branch rates: review, drafts, publication and history. Rates are pesos per"
+            + " dollar. Each side is dailyBaseRate plus its signed points, so purchase points are"
+            + " normally negative.")
 @RequiredArgsConstructor
 public class FxRatesApiResource {
   private final FxRateService service;
+  private final FxRatePublicationService publications;
 
   @GET
   @Path("/context")
@@ -29,9 +33,10 @@ public class FxRatesApiResource {
   public List<FxData.RateDraft> history(
       @QueryParam("officeId") Long office,
       @QueryParam("effectiveDate") String date,
+      @QueryParam("status") String status,
       @QueryParam("offset") Integer offset,
       @QueryParam("limit") Integer limit) {
-    return service.history(office, date, offset, limit);
+    return service.history(office, date, status, offset, limit);
   }
 
   @GET
@@ -48,6 +53,11 @@ public class FxRatesApiResource {
 
   @POST
   @Path("/preview")
+  @Operation(
+      summary = "Calculate branch rates and compare them with the latest revisions",
+      description =
+          "Needs CREATE_BASE_TELLER_FX_RATE or PUBLISH_BASE_TELLER_FX_RATE. The previewToken"
+              + " confirms exactly these values for this operator, as a draft or a publication.")
   public FxData.RatePreview preview(String body) {
     return service.preview(FxValidation.rate(body));
   }
@@ -60,8 +70,15 @@ public class FxRatesApiResource {
 
   @POST
   @Path("/publish")
-  @Operation(summary = "Always rejects publication until institutional policies are implemented")
-  public void publish(String body) {
-    service.publish();
+  @Operation(
+      summary = "Publish the reviewed rates of every selected branch, or none",
+      description =
+          "Takes the previewed request with its previewToken, for the current business date only."
+              + " Appends one PUBLISHED revision per branch. With maker-checker enabled for"
+              + " PUBLISH_BASE_TELLER_FX_RATE,"
+              + " the status is PENDING_APPROVAL and nothing is published until commandId is"
+              + " approved.")
+  public FxData.Publication publish(String body) {
+    return publications.publish(body);
   }
 }

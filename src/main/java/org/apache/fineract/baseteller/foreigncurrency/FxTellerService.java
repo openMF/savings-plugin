@@ -45,15 +45,16 @@ public class FxTellerService {
     var permissions = new ArrayList<>(List.of("READ_" + TELLER));
     for (var op : FxData.Operation.values())
       if (actor.hasAnyPermission(permission(op))) permissions.add(permission(op));
+    var currencies = rates.currencies();
     return new FxData.TellerContext(
         actor.getId(),
         date.toString(),
         drawer,
-        rates.currencies(),
-        null,
+        currencies,
+        tradingEnabled(currencies) ? NATIONAL_CURRENCY : null,
         rates.currentDrafts(drawer.officeId(), date, actor),
         List.copyOf(permissions),
-        capabilities());
+        capabilities(currencies));
   }
 
   @PreAuthorize("hasAuthority('ALL_FUNCTIONS') or hasAuthority('READ_BASE_TELLER_FX')")
@@ -166,7 +167,7 @@ public class FxTellerService {
         candidate,
         usdLeg,
         quoteLeg,
-        capabilities());
+        capabilities(rates.currencies()));
   }
 
   /**

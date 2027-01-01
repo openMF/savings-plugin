@@ -62,7 +62,12 @@ class FxTellerPreviewTest {
             1,
             "DRAFT",
             1L,
-            "2026-10-21T00:00:00Z");
+            "2026-10-21T00:00:00Z",
+            null,
+            null,
+            null,
+            null,
+            null);
     when(rates.currency("USD")).thenReturn(new FxData.Currency("USD", "Dollar", 2));
     when(rates.currency("EUR")).thenReturn(new FxData.Currency("EUR", "Euro", 2));
     when(rates.draft(eq(1L), eq(actor))).thenReturn(draft);

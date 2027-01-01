@@ -167,4 +167,5 @@
   <include file="parts/137-credit-application-file-access.xml" relativeToChangelogFile="true"/>
   <include file="parts/138-credit-bureau-authorization.xml" relativeToChangelogFile="true"/>
   <include file="parts/139-credit-file-consultation.xml" relativeToChangelogFile="true"/>
+  <include file="parts/140-foreign-currency-rate-publication.xml" relativeToChangelogFile="true"/>
 </databaseChangeLog>
