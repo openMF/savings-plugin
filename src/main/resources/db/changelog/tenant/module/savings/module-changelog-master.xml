@@ -166,4 +166,5 @@
   <include file="parts/136-acquisition-file-access.xml" relativeToChangelogFile="true"/>
   <include file="parts/137-credit-application-file-access.xml" relativeToChangelogFile="true"/>
   <include file="parts/138-credit-bureau-authorization.xml" relativeToChangelogFile="true"/>
+  <include file="parts/137-service-catalog-code-case.xml" relativeToChangelogFile="true"/>
 </databaseChangeLog>
