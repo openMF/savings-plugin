@@ -6,6 +6,7 @@
  */
 package org.apache.fineract.creditapplication.service;
 
+import java.time.ZoneOffset;
 import java.util.Arrays;
 import java.util.List;
 import java.util.stream.Stream;
@@ -14,10 +15,13 @@ import org.apache.fineract.creditapplication.data.CreditApplicationType;
 import org.apache.fineract.creditapplication.data.CreditCustomerProfile;
 import org.apache.fineract.creditapplication.data.CreditFileDocument;
 import org.apache.fineract.creditapplication.data.CreditOriginationFileIndexData;
+import org.apache.fineract.creditapplication.data.CreditOriginationFileIndexData.Certification;
+import org.apache.fineract.creditapplication.data.CreditOriginationFileIndexData.CertificationStatus;
 import org.apache.fineract.creditapplication.data.CreditOriginationFileIndexData.Entry;
 import org.apache.fineract.creditapplication.data.CreditOriginationFileIndexData.Summary;
 import org.apache.fineract.creditapplication.data.CreditOriginationStageCode;
 import org.apache.fineract.creditapplication.data.CreditOriginationSyncData;
+import org.apache.fineract.creditapplication.service.CreditOriginationProjectionReader.CertificateEvidence;
 import org.apache.fineract.creditapplication.service.CreditOriginationProjectionReader.FileIndexEntry;
 import org.apache.fineract.creditapplication.service.CreditOriginationProjectionReader.Snapshot;
 import org.apache.fineract.onboarding.data.AcquisitionFileIndexData.EntryStatus;
@@ -31,6 +35,12 @@ import org.apache.fineract.onboarding.service.PersonalIdentifiers;
  * the CRM left out is listed as well, so a missing one is never hidden.
  */
 final class CreditOriginationFileIndexAssembler {
+
+  /** A loan of Mifos X is a system record, not a document that a certificate could preserve. */
+  static final String SYSTEM_RECORD = "SYSTEM_RECORD";
+
+  static final String CERTIFICATE_NOT_REPORTED = "CERTIFICATE_NOT_REPORTED";
+  static final String CERTIFICATE_REFERENCE_MISSING = "CERTIFICATE_REFERENCE_MISSING";
 
   private CreditOriginationFileIndexAssembler() {}
 
@@ -163,7 +173,38 @@ final class CreditOriginationFileIndexAssembler {
         entry.system(),
         CreditOriginationCrmProjectionService.text(entry.externalId()),
         PersonalIdentifiers.mask(StringUtils.trimToNull(entry.custodian())),
-        status);
+        status,
+        status == EntryStatus.INDEXED ? certification(entry) : null);
+  }
+
+  /** What the source reports. A certificate without its reference is not proven. */
+  private static Certification certification(final FileIndexEntry entry) {
+    if (entry.document() == CreditFileDocument.NATIVE_LOAN
+        || entry.document() == CreditFileDocument.PREVIOUS_LOAN) {
+      return new Certification(CertificationStatus.NOT_APPLICABLE, SYSTEM_RECORD, null, null);
+    }
+    final CertificateEvidence evidence = entry.certificate();
+    if (evidence == null || evidence.status() == null) {
+      return new Certification(CertificationStatus.UNKNOWN, CERTIFICATE_NOT_REPORTED, null, null);
+    }
+    return switch (evidence.status()) {
+      case NOT_APPLICABLE ->
+          new Certification(CertificationStatus.NOT_APPLICABLE, null, null, null);
+      case NOT_CERTIFIED -> new Certification(CertificationStatus.MISSING, null, null, null);
+      case CERTIFIED -> {
+        final String reference = CreditOriginationCrmProjectionService.text(evidence.reference());
+        yield reference == null
+            ? new Certification(
+                CertificationStatus.UNKNOWN, CERTIFICATE_REFERENCE_MISSING, null, null)
+            : new Certification(
+                CertificationStatus.CERTIFIED,
+                null,
+                reference,
+                evidence.certifiedAt() == null
+                    ? null
+                    : evidence.certifiedAt().atOffset(ZoneOffset.UTC));
+      }
+    };
   }
 
   /**

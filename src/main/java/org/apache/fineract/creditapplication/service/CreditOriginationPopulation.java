@@ -196,7 +196,7 @@ final class CreditOriginationPopulation {
   }
 
   /** The loans that the CRM names as previous credits, whichever client they belong to. */
-  private Map<Long, LoanReference> previousLoans(final Collection<CrmProjection> projections) {
+  Map<Long, LoanReference> previousLoans(final Collection<CrmProjection> projections) {
     final Set<Long> loanIds = new TreeSet<>();
     for (CrmProjection crm : projections) {
       final var previous = crm.snapshot().application().previousLoan();
@@ -221,7 +221,7 @@ final class CreditOriginationPopulation {
     return loans;
   }
 
-  private Map<Long, String> names(final String select, final Set<Long> ids) {
+  Map<Long, String> names(final String select, final Set<Long> ids) {
     final Map<Long, String> names = new HashMap<>();
     for (List<Long> chunk : chunks(ids)) {
       jdbcTemplate.query(
@@ -251,7 +251,7 @@ final class CreditOriginationPopulation {
     return staff;
   }
 
-  private static List<List<Long>> chunks(final Set<Long> ids) {
+  static List<List<Long>> chunks(final Set<Long> ids) {
     final List<Long> sorted = new ArrayList<>(ids);
     final List<List<Long>> chunks = new ArrayList<>();
     for (int start = 0; start < sorted.size(); start += CHUNK) {

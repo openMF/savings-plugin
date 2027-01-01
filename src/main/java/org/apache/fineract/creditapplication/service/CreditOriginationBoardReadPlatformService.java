@@ -6,6 +6,7 @@
  */
 package org.apache.fineract.creditapplication.service;
 
+import org.apache.fineract.creditapplication.data.CreditFileConsultationRequest;
 import org.apache.fineract.creditapplication.data.CreditOriginationBoardData;
 import org.apache.fineract.creditapplication.data.CreditOriginationFileIndexData;
 
@@ -23,9 +24,12 @@ public interface CreditOriginationBoardReadPlatformService {
   /**
    * The file index of the Opportunity of one credit application, never of its client. Every
    * successful query is logged, and fails when it cannot be. Needs READ_CREDIT_APPLICATION_FILE.
+   * consultation is what the user declared when opening the file, or null.
    */
-  CreditOriginationFileIndexData retrieveFileIndex(Long creditApplicationId);
+  CreditOriginationFileIndexData retrieveFileIndex(
+      Long creditApplicationId, CreditFileConsultationRequest consultation);
 
   /** As {@link #retrieveFileIndex}, for a prospect; the log does not need a Fineract client. */
-  CreditOriginationFileIndexData retrieveProspectFileIndex(String applicationId);
+  CreditOriginationFileIndexData retrieveProspectFileIndex(
+      String applicationId, CreditFileConsultationRequest consultation);
 }

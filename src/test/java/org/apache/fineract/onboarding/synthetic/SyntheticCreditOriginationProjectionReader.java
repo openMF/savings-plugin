@@ -19,12 +19,13 @@ import org.apache.fineract.creditapplication.data.CreditFileDocument;
 import org.apache.fineract.creditapplication.data.CreditOriginationScoreComponent;
 import org.apache.fineract.creditapplication.data.CreditOriginationStageCode;
 import org.apache.fineract.creditapplication.service.CreditOriginationProjectionReader;
+import org.apache.fineract.onboarding.data.EnrollmentDashboardData.ExtensionReason;
 import org.apache.fineract.onboarding.data.EnrollmentFileIndexData.FileSystem;
 import org.springframework.stereotype.Component;
 
 /**
  * Synthetic credit Opportunities for the integration tests; it is not part of the plugin. Any other
- * application, and every pipeline, is an outage, as without an adapter.
+ * application, and the pipeline, is an outage.
  */
 @Component
 public class SyntheticCreditOriginationProjectionReader
@@ -40,6 +41,15 @@ public class SyntheticCreditOriginationProjectionReader
 
   /** Written back with a loan of this client. */
   public static final long LOAN_CLIENT_ID = 9_183_901L;
+
+  /** A credit of that client under a legal hold. */
+  public static final long HELD_LOAN_ID = 9_184_102L;
+
+  /** A credit of that client whose legal hold nobody reports. */
+  public static final long UNREPORTED_HOLD_LOAN_ID = 9_184_103L;
+
+  /** An application of that client, without a credit yet, under a legal hold. */
+  public static final long HELD_APPLICATION_LOAN_ID = 9_184_107L;
 
   public static final String ID_HASH = SyntheticEnrollmentProjectionReader.ID_HASH;
 
@@ -62,35 +72,47 @@ public class SyntheticCreditOriginationProjectionReader
     if (clientId != LOAN_CLIENT_ID) {
       throw new UnavailableException();
     }
-    return Optional.of(
-        new Snapshot(
-            tenant,
-            "SOL-" + loanId,
-            ID_HASH,
-            clientId,
-            loanId,
-            ProductKind.CREDIT,
-            1L,
+    return Optional.of(won(tenant, loanId));
+  }
+
+  @Override
+  public List<Snapshot> findCreditFiles(TenantScope tenant) {
+    return List.of(won(tenant, HELD_LOAN_ID), won(tenant, UNREPORTED_HOLD_LOAN_ID));
+  }
+
+  private static Snapshot won(TenantScope tenant, long loanId) {
+    final boolean held = loanId == HELD_LOAN_ID || loanId == HELD_APPLICATION_LOAN_ID;
+    return new Snapshot(
+        tenant,
+        "SOL-" + loanId,
+        ID_HASH,
+        LOAN_CLIENT_ID,
+        loanId,
+        ProductKind.CREDIT,
+        1L,
+        null,
+        CreditCustomerProfile.LEGAL_ENTITY,
+        "Synthetic Company",
+        "Synthetic Officer",
+        Instant.now(),
+        PipelineStatus.WON,
+        Map.of(),
+        Map.of(),
+        null,
+        List.of(),
+        new ApplicationEvidence(
+            CreditApplicationType.NEW,
+            Instant.parse("2025-01-02T15:00:00Z"),
+            CreditClass.COMMERCIAL,
+            false,
             null,
-            CreditCustomerProfile.LEGAL_ENTITY,
-            "Synthetic Company",
-            "Synthetic Officer",
-            Instant.now(),
-            PipelineStatus.WON,
-            Map.of(),
-            Map.of(),
             null,
-            List.of(),
-            new ApplicationEvidence(
-                CreditApplicationType.NEW,
-                Instant.parse("2025-01-02T15:00:00Z"),
-                CreditClass.COMMERCIAL,
-                false,
+            List.of(entry(CreditFileDocument.SIGNED_CONTRACT, FileSystem.MIFIEL, "mf_1")),
+            new RetentionEvidence(
                 null,
-                null,
-                List.of(entry(CreditFileDocument.SIGNED_CONTRACT, FileSystem.MIFIEL, "mf_1")),
-                new RetentionEvidence(null, false, null),
-                null)));
+                loanId == UNREPORTED_HOLD_LOAN_ID ? null : held,
+                held ? ExtensionReason.LITIGATION : null),
+            null));
   }
 
   @Override

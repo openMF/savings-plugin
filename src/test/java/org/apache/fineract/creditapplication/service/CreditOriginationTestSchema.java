@@ -50,7 +50,8 @@ final class CreditOriginationTestSchema {
             + " savings_account_id BIGINT, loan_id BIGINT, file_scope VARCHAR(30),"
             + " application_id VARCHAR(100) NOT NULL, appuser_id BIGINT NOT NULL,"
             + " user_name VARCHAR(255) NOT NULL, role_names TEXT, resource VARCHAR(30) NOT NULL,"
-            + " accessed_at_utc TIMESTAMP(6) NOT NULL)");
+            + " accessed_at_utc TIMESTAMP(6) NOT NULL, consultation_category VARCHAR(30),"
+            + " consultation_reason VARCHAR(250), request_reference VARCHAR(100))");
     jdbc.execute(
         "CREATE TABLE m_prospect_registration (id BIGINT PRIMARY KEY, client_id BIGINT,"
             + " registration_status VARCHAR(50), created_on_utc TIMESTAMP,"

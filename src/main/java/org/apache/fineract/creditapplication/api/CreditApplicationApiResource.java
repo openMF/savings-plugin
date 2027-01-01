@@ -17,6 +17,7 @@ import jakarta.ws.rs.core.MediaType;
 import lombok.RequiredArgsConstructor;
 import org.apache.fineract.creditapplication.data.CreditApplicationData;
 import org.apache.fineract.creditapplication.data.CreditApplicationSearchRequest;
+import org.apache.fineract.creditapplication.data.CreditFileConsultationRequest;
 import org.apache.fineract.creditapplication.data.CreditOriginationBoardData;
 import org.apache.fineract.creditapplication.data.CreditOriginationDashboardData;
 import org.apache.fineract.creditapplication.data.CreditOriginationDashboardRequest;
@@ -106,11 +107,15 @@ public class CreditApplicationApiResource {
               + " and the time, and the request fails if it cannot be logged, so clients must call"
               + " it only when a user asks for the file. Needs READ_LOAN and"
               + " READ_CREDIT_APPLICATION_FILE. The status is UNKNOWN, and nothing is logged, when"
-              + " no current Twenty CRM projection publishes the file.")
+              + " no current Twenty CRM projection publishes the file. consultationCategory,"
+              + " consultationReason and requestReference are optional and stored with the query."
+              + " Each document has the status of its NOM-151 certificate, UNKNOWN unless its"
+              + " source reports it.")
   public CreditOriginationFileIndexData retrieveFileIndex(
-      @PathParam("creditApplicationId") final Long creditApplicationId) {
+      @PathParam("creditApplicationId") final Long creditApplicationId,
+      @BeanParam final CreditFileConsultationRequest consultation) {
     context.authenticatedUser().validateHasReadPermission(RESOURCE_NAME_FOR_PERMISSIONS);
-    return originationBoardReadPlatformService.retrieveFileIndex(creditApplicationId);
+    return originationBoardReadPlatformService.retrieveFileIndex(creditApplicationId, consultation);
   }
 
   @GET
@@ -123,9 +128,11 @@ public class CreditApplicationApiResource {
               + " authorized like that of a credit application. A prospect needs no Fineract client"
               + " to be logged. Returns 503 when the CRM projection is unavailable or stale.")
   public CreditOriginationFileIndexData retrieveProspectFileIndex(
-      @PathParam("applicationId") final String applicationId) {
+      @PathParam("applicationId") final String applicationId,
+      @BeanParam final CreditFileConsultationRequest consultation) {
     context.authenticatedUser().validateHasReadPermission(RESOURCE_NAME_FOR_PERMISSIONS);
-    return originationBoardReadPlatformService.retrieveProspectFileIndex(applicationId);
+    return originationBoardReadPlatformService.retrieveProspectFileIndex(
+        applicationId, consultation);
   }
 
   @GET

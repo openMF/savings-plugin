@@ -14,6 +14,8 @@ import org.apache.fineract.creditapplication.data.CreditCommercialPortfolioData.
 import org.apache.fineract.creditapplication.data.CreditOriginationDecisionData;
 import org.apache.fineract.creditapplication.data.CreditOriginationHistoryData.Event;
 import org.apache.fineract.creditapplication.data.CreditOriginationSyncData;
+import org.apache.fineract.creditapplication.data.CreditRegulatoryFileData;
+import org.apache.fineract.creditapplication.data.CreditRegulatoryFileData.CreditEvent;
 
 /**
  * Read-only boundary through which the WEB-1671 financial panel reuses the WEB-1669 origination
@@ -43,6 +45,35 @@ public interface CreditOriginationPanelReader {
    * loan, or authorized by office) and every deposit and investment prospect.
    */
   CrmTimelines readCrmTimelines(String officeHierarchy, Long officeId);
+
+  /**
+   * Streams the regulatory state of every credit file the user may see, historical ones included
+   * (WEB-1841), each as its individual board reports it. It reads no file index, so nothing is
+   * logged.
+   */
+  CreditFileSources streamCreditFiles(
+      String officeHierarchy, Long officeId, LocalDate businessDate, Consumer<CreditFile> sink);
+
+  /** The file of one loan; null when it does not exist or the user may not see it. */
+  CreditFile readCreditFile(String officeHierarchy, Long loanId, LocalDate businessDate);
+
+  /**
+   * The file of one Opportunity by its Application ID, or of its loan once it has one. file is null
+   * when the user may not see it, or when sync says that the CRM could not confirm it.
+   */
+  CrmCreditFile readCrmCreditFile(
+      String officeHierarchy, String applicationId, LocalDate businessDate);
+
+  /**
+   * One file with the credit events of its applications, the current one first. data.creditEvent is
+   * not set: which event matters depends on the period that is asked for.
+   */
+  record CreditFile(CreditRegulatoryFileData data, List<CreditEvent> creditEvents) {}
+
+  record CrmCreditFile(CreditFile file, CreditOriginationSyncData sync) {}
+
+  /** Status of the current Opportunities and of the historical files; each may be unavailable. */
+  record CreditFileSources(CreditOriginationSyncData pipeline, CreditOriginationSyncData history) {}
 
   /**
    * One application in origination: the WEB-1670 portfolio entry, its latest recorded action as

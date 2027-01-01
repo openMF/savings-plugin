@@ -17,19 +17,25 @@ import jakarta.ws.rs.Produces;
 import jakarta.ws.rs.QueryParam;
 import jakarta.ws.rs.core.MediaType;
 import lombok.RequiredArgsConstructor;
+import org.apache.fineract.creditapplication.data.CreditRegulatoryFileData;
 import org.apache.fineract.financialpanel.data.FinancialPanelHistoryData;
+import org.apache.fineract.financialpanel.data.FinancialPanelRegulatoryFilesData;
+import org.apache.fineract.financialpanel.data.FinancialPanelRegulatoryFilesRequest;
+import org.apache.fineract.financialpanel.data.FinancialPanelRegulatorySummaryData;
 import org.apache.fineract.financialpanel.data.FinancialPanelReportData;
 import org.apache.fineract.financialpanel.data.FinancialPanelReportRequest;
 import org.apache.fineract.financialpanel.data.FinancialPanelSummaryData;
 import org.apache.fineract.financialpanel.data.FinancialPanelTasksData;
 import org.apache.fineract.financialpanel.data.FinancialPanelTasksRequest;
 import org.apache.fineract.financialpanel.service.FinancialPanelReadPlatformService;
+import org.apache.fineract.financialpanel.service.FinancialPanelRegulatoryReadPlatformService;
 import org.apache.fineract.infrastructure.security.service.PlatformSecurityContext;
 import org.springframework.stereotype.Component;
 
 /**
- * Read-only Financial Panel v1.2 (WEB-1671): prospects, credits and collections of the complete
- * customer lifecycle. It never moves a stage, assigns a task or escalates.
+ * Read-only Financial Panel (WEB-1671, extended by WEB-1841): prospects, credits and collections of
+ * the complete customer lifecycle, and the regulatory state of every credit file. It never moves a
+ * stage, assigns a task, escalates, submits a report or deletes a file.
  */
 @Path("/v2/financial-panel")
 @Component
@@ -44,6 +50,7 @@ public class FinancialPanelApiResource {
 
   private final PlatformSecurityContext context;
   private final FinancialPanelReadPlatformService readPlatformService;
+  private final FinancialPanelRegulatoryReadPlatformService regulatoryReadPlatformService;
 
   @GET
   @Path("/summary")
@@ -120,5 +127,69 @@ public class FinancialPanelApiResource {
       @BeanParam final FinancialPanelReportRequest request) {
     context.authenticatedUser().validateHasReadPermission(RESOURCE_NAME_FOR_PERMISSIONS);
     return readPlatformService.timeAndMotionReport(request);
+  }
+
+  @GET
+  @Path("/regulatory/summary")
+  @Produces(MediaType.APPLICATION_JSON)
+  @Operation(
+      summary = "Retrieve the regulatory summary of the credit files",
+      description =
+          "Totals over every credit file the user may see, settled and historical ones included:"
+              + " completeness of the index, retention and legal holds, NOM-151 certificates,"
+              + " requests of the CNBV, the deadlines R1 to R6, and the C-0441 credits and"
+              + " submission (R7) of one quarter. They are not part of the operational totals. A"
+              + " count is omitted, never zero, when no source reported its evidence, and sources"
+              + " names the ones that are unavailable. Requires READ_FINANCIAL_PANEL and READ_LOAN;"
+              + " the requests of the CNBV also READ_AUDIT (authorized=false without it). It opens"
+              + " no file, so nothing is logged.")
+  public FinancialPanelRegulatorySummaryData retrieveRegulatorySummary(
+      @QueryParam("officeId")
+          @Parameter(description = "Branch inside the authenticated user's office hierarchy")
+          final Long officeId,
+      @QueryParam("quarter")
+          @Parameter(
+              description =
+                  "Quarter of the C-0441 report, such as 2028-Q1; by default the one whose"
+                      + " submission is due next")
+          final String quarter) {
+    context.authenticatedUser().validateHasReadPermission(RESOURCE_NAME_FOR_PERMISSIONS);
+    return regulatoryReadPlatformService.summary(officeId, quarter);
+  }
+
+  @GET
+  @Path("/regulatory/files")
+  @Produces(MediaType.APPLICATION_JSON)
+  @Operation(
+      summary = "Search credit files",
+      description =
+          "One page of the credit files the user may see: applications in origination, won"
+              + " Opportunities, granted and settled credits, and any file under a legal hold."
+              + " Filters, order and page apply on the server; totalFilteredRecords and the facets"
+              + " cover every file, never the page. Each file has the state of its index, NOM-151"
+              + " certificates, retention and C-0441 credit event, but not the index itself, which"
+              + " is only read, and logged, at /v2/credit-applications/{id}/origination-board/"
+              + "file-index. Requires READ_FINANCIAL_PANEL and READ_LOAN.")
+  public FinancialPanelRegulatoryFilesData retrieveRegulatoryFiles(
+      @BeanParam final FinancialPanelRegulatoryFilesRequest request) {
+    context.authenticatedUser().validateHasReadPermission(RESOURCE_NAME_FOR_PERMISSIONS);
+    return regulatoryReadPlatformService.files(request);
+  }
+
+  @GET
+  @Path("/regulatory/files/{fileKey}")
+  @Produces(MediaType.APPLICATION_JSON)
+  @Operation(
+      summary = "Retrieve the regulatory state of one credit file",
+      description =
+          "The same values as in the list for LOAN-{loanId} or CRM-{applicationId}. An Opportunity"
+              + " that already has a loan returns the file of the loan. 404 for a file that does"
+              + " not exist or is outside the user's office hierarchy; 503 when an Opportunity"
+              + " cannot be verified because the CRM projection is unavailable or stale. Nothing"
+              + " is logged, because the index is not opened.")
+  public CreditRegulatoryFileData retrieveRegulatoryFile(
+      @PathParam("fileKey") final String fileKey) {
+    context.authenticatedUser().validateHasReadPermission(RESOURCE_NAME_FOR_PERMISSIONS);
+    return regulatoryReadPlatformService.file(fileKey);
   }
 }

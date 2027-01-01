@@ -532,7 +532,39 @@ final class CreditOriginationStageDerivation {
       Integer legalForm,
       LocalDate submittedOn,
       boolean topUp,
-      LocalDate expectedDisbursementOn) {}
+      LocalDate expectedDisbursementOn) {
+
+    /** Only what the retention rule needs. */
+    static LoanLifecycle ofObligations(
+        final Long loanId,
+        final Long clientId,
+        final LoanStatus status,
+        final LocalDate disbursedOn,
+        final LocalDate closedOn) {
+      return new LoanLifecycle(
+          loanId,
+          clientId,
+          null,
+          null,
+          status,
+          null,
+          null,
+          null,
+          null,
+          disbursedOn,
+          null,
+          null,
+          closedOn,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          false,
+          null);
+    }
+  }
 
   record ProspectRegistration(
       Long id, String status, OffsetDateTime createdOn, OffsetDateTime modifiedOn) {}

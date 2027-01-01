@@ -14,6 +14,7 @@ import java.util.Map;
 import java.util.Objects;
 import lombok.RequiredArgsConstructor;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.fineract.creditapplication.data.CreditFileConsultationRequest;
 import org.apache.fineract.creditapplication.data.CreditOriginationApplicationData.PreviousLoan;
 import org.apache.fineract.creditapplication.data.CreditOriginationBoardData;
 import org.apache.fineract.creditapplication.data.CreditOriginationFileIndexData;
@@ -35,6 +36,7 @@ import org.apache.fineract.infrastructure.core.service.DateUtils;
 import org.apache.fineract.infrastructure.security.service.PlatformSecurityContext;
 import org.apache.fineract.onboarding.data.EnrollmentFileIndexData.FileResource;
 import org.apache.fineract.onboarding.service.EnrollmentFileAccessLog;
+import org.apache.fineract.onboarding.service.EnrollmentFileAccessLog.Consultation;
 import org.apache.fineract.portfolio.loanaccount.domain.LoanTransactionType;
 import org.apache.fineract.portfolio.loanaccount.exception.LoanNotFoundException;
 import org.apache.fineract.useradministration.domain.AppUser;
@@ -72,22 +74,26 @@ public class CreditOriginationBoardReadPlatformServiceImpl
   /** Not in the read-only transaction of this class: every query of a file is logged. */
   @Override
   @Transactional(propagation = Propagation.NOT_SUPPORTED)
-  public CreditOriginationFileIndexData retrieveFileIndex(final Long creditApplicationId) {
+  public CreditOriginationFileIndexData retrieveFileIndex(
+      final Long creditApplicationId, final CreditFileConsultationRequest consultation) {
     final AppUser user = authorizedUser();
     user.validateHasReadPermission(FILE_RESOURCE);
-    return logged(user, loan(user, creditApplicationId));
+    final Consultation declared = CreditFileConsultationValidator.validate(consultation);
+    return logged(user, loan(user, creditApplicationId), declared);
   }
 
   @Override
   @Transactional(propagation = Propagation.NOT_SUPPORTED)
-  public CreditOriginationFileIndexData retrieveProspectFileIndex(final String applicationId) {
+  public CreditOriginationFileIndexData retrieveProspectFileIndex(
+      final String applicationId, final CreditFileConsultationRequest consultation) {
     final AppUser user = authorizedUser();
     user.validateHasReadPermission(FILE_RESOURCE);
-    return logged(user, prospect(user, applicationId));
+    final Consultation declared = CreditFileConsultationValidator.validate(consultation);
+    return logged(user, prospect(user, applicationId), declared);
   }
 
   private CreditOriginationFileIndexData logged(
-      final AppUser user, final CompletedBoard application) {
+      final AppUser user, final CompletedBoard application, final Consultation consultation) {
     final CreditOriginationFileIndexData index = application.fileIndex();
     // Without a current Opportunity that publishes its file, nothing was consulted or is logged.
     if (index.entries() == null) {
@@ -99,7 +105,8 @@ public class CreditOriginationBoardReadPlatformServiceImpl
             index.applicationId(),
             application.board().clientId(),
             index.creditApplicationId(),
-            FileResource.FILE_INDEX));
+            FileResource.FILE_INDEX,
+            consultation));
   }
 
   private AppUser authorizedUser() {

@@ -8,10 +8,14 @@ package org.apache.fineract.creditapplication.service;
 
 import java.time.Instant;
 import java.time.LocalDate;
+import org.apache.fineract.creditapplication.data.CreditCustomerProfile;
+import org.apache.fineract.creditapplication.data.CreditOriginationBoardData;
+import org.apache.fineract.creditapplication.service.CreditOriginationProjectionReader.ApplicationEvidence;
 import org.apache.fineract.creditapplication.service.CreditOriginationProjectionReader.PipelineStatus;
 import org.apache.fineract.creditapplication.service.CreditOriginationProjectionReader.ProductKind;
 import org.apache.fineract.creditapplication.service.CreditOriginationProjectionReader.Snapshot;
 import org.apache.fineract.infrastructure.core.domain.FineractPlatformTenant;
+import org.apache.fineract.infrastructure.security.service.PlatformSecurityContext;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 
@@ -44,6 +48,21 @@ public final class CreditOriginationPanelTestSupport {
     return new CreditOriginationPanelReaderImpl(jdbc, CreditOriginationCrmFixtures.service(reader));
   }
 
+  public static void truncate(final JdbcTemplate jdbc) {
+    CreditOriginationTestSchema.truncate(jdbc);
+  }
+
+  /** The individual board of a loan, to compare other views with it. */
+  public static CreditOriginationBoardData board(
+      final NamedParameterJdbcTemplate jdbc,
+      final PlatformSecurityContext context,
+      final CreditOriginationProjectionReader reader,
+      final Long loanId) {
+    return new CreditOriginationBoardReadPlatformServiceImpl(
+            jdbc, context, CreditOriginationCrmFixtures.service(reader), null)
+        .retrieve(loanId);
+  }
+
   /** A verified snapshot builder of the fixture tenant. */
   public static Snapshots snapshot(final String applicationId, final PipelineStatus status) {
     return new Snapshots(CreditOriginationCrmFixtures.prospect(applicationId, status));
@@ -69,6 +88,21 @@ public final class CreditOriginationPanelTestSupport {
 
     public Snapshots kind(final ProductKind kind) {
       builder.kind(kind);
+      return this;
+    }
+
+    public Snapshots application(final ApplicationEvidence application) {
+      builder.application(application);
+      return this;
+    }
+
+    public Snapshots profile(final CreditCustomerProfile profile) {
+      builder.profile(profile);
+      return this;
+    }
+
+    public Snapshots tenant(final CreditOriginationProjectionReader.TenantScope tenant) {
+      builder.tenant(tenant);
       return this;
     }
 

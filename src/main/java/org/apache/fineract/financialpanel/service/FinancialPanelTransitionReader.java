@@ -201,7 +201,8 @@ class FinancialPanelTransitionReader {
 
   /**
    * Fineract loan lifecycle transitions recorded on m_loan: submission (created_on_utc, else the
-   * submitted date), approval, rejection, withdrawal and disbursement dates with their users.
+   * submitted date), approval, rejection, withdrawal, disbursement and closing dates with their
+   * users. Fineract also closes a rejected or withdrawn loan, which is not a second transition.
    */
   void lifecycle(final Scope scope, final Bounded sink) {
     final Map<String, Object> parameters = scope.parameters();
@@ -214,7 +215,8 @@ class FinancialPanelTransitionReader {
               + " OR (l.approvedon_date >= :fromDate AND l.approvedon_date <= :toDate)"
               + " OR (l.rejectedon_date >= :fromDate AND l.rejectedon_date <= :toDate)"
               + " OR (l.withdrawnon_date >= :fromDate AND l.withdrawnon_date <= :toDate)"
-              + " OR (l.disbursedon_date >= :fromDate AND l.disbursedon_date <= :toDate))");
+              + " OR (l.disbursedon_date >= :fromDate AND l.disbursedon_date <= :toDate)"
+              + " OR (l.closedon_date >= :fromDate AND l.closedon_date <= :toDate))");
     }
     jdbcTemplate.query(
         "SELECT l.id AS loan_id, l.account_no, l.submittedon_date, l.created_on_utc,"
@@ -222,7 +224,8 @@ class FinancialPanelTransitionReader {
             + " approved.username AS approved_by, l.rejectedon_date,"
             + " rejected.username AS rejected_by, l.withdrawnon_date,"
             + " withdrawn.username AS withdrawn_by, l.disbursedon_date,"
-            + " disbursed.username AS disbursed_by"
+            + " disbursed.username AS disbursed_by, l.closedon_date,"
+            + " closed.username AS closed_by, l.loan_status_id"
             + " FROM m_loan l"
             + LOAN_JOINS
             + " LEFT JOIN m_appuser submitted ON submitted.id = l.created_by"
@@ -230,6 +233,7 @@ class FinancialPanelTransitionReader {
             + " LEFT JOIN m_appuser rejected ON rejected.id = l.rejectedon_userid"
             + " LEFT JOIN m_appuser withdrawn ON withdrawn.id = l.withdrawnon_userid"
             + " LEFT JOIN m_appuser disbursed ON disbursed.id = l.disbursedon_userid"
+            + " LEFT JOIN m_appuser closed ON closed.id = l.closedon_userid"
             + where
             + " ORDER BY l.id"
             + sink.limit(),
@@ -307,6 +311,22 @@ class FinancialPanelTransitionReader {
               LoanStatus.APPROVED.name(),
               LoanStatus.ACTIVE.name(),
               "Loan disbursed");
+          final LoanStatus status = LoanStatus.fromInt(rs.getInt("loan_status_id"));
+          if (status.isClosed()) {
+            lifecycleDate(
+                scope,
+                sink,
+                rs,
+                loanId,
+                accountNo,
+                "closedon_date",
+                "closed_by",
+                "LOAN_CLOSED",
+                null,
+                null,
+                status.name(),
+                status.isClosedObligationsMet() ? "Loan settled" : "Loan closed");
+          }
         });
   }
 
@@ -530,7 +550,7 @@ class FinancialPanelTransitionReader {
         type,
         stage,
         previous,
-        FINERACT_LIFECYCLE,
+        previous == null ? NOT_RECORDED : FINERACT_LIFECYCLE,
         next,
         description,
         rs.getString(actorColumn),

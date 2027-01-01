@@ -58,7 +58,29 @@ public record EnrollmentFileIndexData(
     FILE_INDEX
   }
 
-  /** One query of the file made through Mifos; other systems keep their own logs. */
+  /** Who a file is consulted for, as declared when it was opened; never derived from a role. */
+  public enum ConsultationCategory {
+    CNBV,
+    INTERNAL_AUDIT,
+    AUTHORIZED_PERSONNEL
+  }
+
+  /**
+   * One query of the file made through Mifos; other systems keep their own logs. category, reason
+   * and requestReference are null when they were not declared, as in every row before WEB-1841.
+   */
   @JsonInclude(JsonInclude.Include.ALWAYS)
-  public record AccessData(String accessedAt, String user, String role, FileResource resource) {}
+  public record AccessData(
+      String accessedAt,
+      String user,
+      String role,
+      FileResource resource,
+      ConsultationCategory category,
+      String reason,
+      String requestReference) {
+
+    public AccessData(String accessedAt, String user, String role, FileResource resource) {
+      this(accessedAt, user, role, resource, null, null, null);
+    }
+  }
 }

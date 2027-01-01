@@ -15,6 +15,7 @@ import org.apache.fineract.creditapplication.data.CreditFileDocument;
 import org.apache.fineract.creditapplication.data.CreditOriginationFileIndexData;
 import org.apache.fineract.creditapplication.data.CreditOriginationRegulatoryData;
 import org.apache.fineract.creditapplication.data.CreditOriginationRegulatoryData.C0441;
+import org.apache.fineract.creditapplication.data.CreditOriginationRegulatoryData.DeletionBlock;
 import org.apache.fineract.creditapplication.data.CreditOriginationRegulatoryData.Item;
 import org.apache.fineract.creditapplication.data.CreditOriginationRegulatoryData.Microcredit;
 import org.apache.fineract.creditapplication.data.CreditOriginationRegulatoryData.RequirementStatus;
@@ -49,14 +50,16 @@ final class CreditOriginationRegulatoryAssembler {
   /**
    * C-0441 applies to commercial credit to legal entities issued, renewed or restructured from
    * 2028. Any one exclusion is enough; without one, every value must be known to apply it.
+   * restructuredInPlace is a restructuring that keeps the loan it restructures.
    */
   static C0441 c0441(
       final CreditCustomerProfile profile,
       final CreditClass creditClass,
       final C0441Evidence evidence,
       final LoanLifecycle loan,
-      final CreditOriginationStageCode stage) {
-    final LocalDate eventDate = eventDate(evidence, loan);
+      final CreditOriginationStageCode stage,
+      final boolean restructuredInPlace) {
+    final LocalDate eventDate = eventDate(evidence, loan, restructuredInPlace);
     final String exclusion;
     if (profile != null && profile != CreditCustomerProfile.LEGAL_ENTITY) {
       exclusion = "CUSTOMER_PROFILE";
@@ -112,8 +115,16 @@ final class CreditOriginationRegulatoryAssembler {
         !complete && beforeWon ? CreditOriginationRegulatoryData.BLOCKS_WON : null);
   }
 
-  /** The recorded disbursement, else the date the CRM gives, else the expected disbursement. */
-  private static LocalDate eventDate(final C0441Evidence evidence, final LoanLifecycle loan) {
+  /**
+   * The recorded disbursement, else the date the CRM gives, else the expected disbursement. A loan
+   * restructured in place keeps its first disbursement in Mifos X, so only the CRM knows when it
+   * was restructured.
+   */
+  private static LocalDate eventDate(
+      final C0441Evidence evidence, final LoanLifecycle loan, final boolean restructuredInPlace) {
+    if (restructuredInPlace) {
+      return evidence == null ? null : evidence.eventDate();
+    }
     if (loan != null && loan.disbursedOn() != null) {
       return loan.disbursedOn();
     }
@@ -186,7 +197,10 @@ final class CreditOriginationRegulatoryAssembler {
           null,
           hold,
           hold,
-          holdReason);
+          holdReason,
+          onHold
+              ? DeletionBlock.LEGAL_HOLD
+              : granted(loan) ? DeletionBlock.OBLIGATIONS_NOT_TERMINATED : null);
     }
     if (loan.closedOn() == null) {
       return new Retention(
@@ -198,7 +212,8 @@ final class CreditOriginationRegulatoryAssembler {
           null,
           hold,
           hold,
-          holdReason);
+          holdReason,
+          onHold ? DeletionBlock.LEGAL_HOLD : DeletionBlock.RETENTION_UNKNOWN);
     }
     final LocalDate minimum = loan.closedOn().plusYears(RETENTION_YEARS);
     final LocalDate calculated = evidence == null ? null : evidence.retainUntil();
@@ -207,14 +222,18 @@ final class CreditOriginationRegulatoryAssembler {
     final boolean longer = retainUntil.isAfter(minimum);
     final boolean elapsed = businessDate.isAfter(retainUntil);
     final RetentionStatus status;
+    final DeletionBlock block;
     String reason = tooEarly ? "RETAIN_UNTIL_BELOW_MINIMUM" : null;
     if (!elapsed || onHold) {
       status = RetentionStatus.ACTIVE;
+      block = onHold ? DeletionBlock.LEGAL_HOLD : DeletionBlock.RETENTION_ACTIVE;
     } else if (hold == null) {
       status = RetentionStatus.UNKNOWN;
       reason = "LEGAL_HOLD_UNKNOWN";
+      block = DeletionBlock.LEGAL_HOLD_UNKNOWN;
     } else {
       status = RetentionStatus.PERIOD_ENDED;
+      block = null;
     }
     return new Retention(
         status,
@@ -225,7 +244,13 @@ final class CreditOriginationRegulatoryAssembler {
         retainUntil,
         hold,
         onHold || longer ? Boolean.TRUE : hold,
-        onHold || longer ? evidence.extensionReason() : null);
+        onHold || longer ? evidence.extensionReason() : null,
+        block);
+  }
+
+  /** The ten years follow the obligations, so the file of a granted credit is kept before too. */
+  private static boolean granted(final LoanLifecycle loan) {
+    return loan != null && loan.disbursedOn() != null;
   }
 
   /** Why the obligations have not terminated, or null when Mifos X records that they have. */

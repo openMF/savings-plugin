@@ -14,6 +14,7 @@ import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import org.apache.fineract.infrastructure.core.service.DateUtils;
 import org.apache.fineract.onboarding.data.EnrollmentFileIndexData.AccessData;
+import org.apache.fineract.onboarding.data.EnrollmentFileIndexData.ConsultationCategory;
 import org.apache.fineract.onboarding.data.EnrollmentFileIndexData.FileResource;
 import org.apache.fineract.useradministration.domain.AppUser;
 import org.apache.fineract.useradministration.domain.Role;
@@ -52,7 +53,8 @@ public class EnrollmentFileAccessLog {
       Long savingsAccountId,
       String applicationId,
       FileResource resource) {
-    insert(user, null, applicationId, clientId, savingsAccountId, null, resource);
+    insert(
+        user, null, applicationId, clientId, savingsAccountId, null, resource, Consultation.NONE);
     return savingsAccountId == null
         ? latest(
             "client_id = ? AND application_id = ? AND file_scope IS NULL"
@@ -74,8 +76,13 @@ public class EnrollmentFileAccessLog {
    */
   @Transactional(propagation = Propagation.REQUIRES_NEW)
   public List<AccessData> recordCreditApplication(
-      AppUser user, String applicationId, Long clientId, Long loanId, FileResource resource) {
-    insert(user, CREDIT_APPLICATION, applicationId, clientId, null, loanId, resource);
+      AppUser user,
+      String applicationId,
+      Long clientId,
+      Long loanId,
+      FileResource resource,
+      Consultation consultation) {
+    insert(user, CREDIT_APPLICATION, applicationId, clientId, null, loanId, resource, consultation);
     return clientId == null
         ? latest(
             "application_id = ? AND file_scope = ? AND client_id IS NULL",
@@ -88,6 +95,21 @@ public class EnrollmentFileAccessLog {
             clientId);
   }
 
+  /** How many times each credit file was opened for this category, over the whole log. */
+  public List<CreditConsultations> countCreditConsultations(ConsultationCategory category) {
+    return jdbc.query(
+        "SELECT application_id, loan_id, COUNT(*) AS consultations FROM m_enrollment_file_access"
+            + " WHERE consultation_category = ? AND file_scope = ?"
+            + " GROUP BY application_id, loan_id",
+        (rs, row) ->
+            new CreditConsultations(
+                rs.getString("application_id"),
+                rs.getObject("loan_id") == null ? null : rs.getLong("loan_id"),
+                rs.getLong("consultations")),
+        category.name(),
+        CREDIT_APPLICATION);
+  }
+
   private void insert(
       AppUser user,
       String scope,
@@ -95,12 +117,14 @@ public class EnrollmentFileAccessLog {
       Long clientId,
       Long savingsAccountId,
       Long loanId,
-      FileResource resource) {
+      FileResource resource,
+      Consultation consultation) {
     jdbc.update(
         "INSERT INTO m_enrollment_file_access"
             + " (file_scope, client_id, savings_account_id, loan_id, application_id, appuser_id,"
-            + " user_name, role_names, resource, accessed_at_utc)"
-            + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            + " user_name, role_names, resource, accessed_at_utc, consultation_category,"
+            + " consultation_reason, request_reference)"
+            + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         scope,
         clientId,
         savingsAccountId,
@@ -110,24 +134,45 @@ public class EnrollmentFileAccessLog {
         user.getDisplayName(),
         user.getRoles().stream().map(Role::getName).sorted().collect(Collectors.joining(", ")),
         resource.name(),
-        DateUtils.getAuditLocalDateTime().truncatedTo(ChronoUnit.MICROS));
+        DateUtils.getAuditLocalDateTime().truncatedTo(ChronoUnit.MICROS),
+        consultation.category() == null ? null : consultation.category().name(),
+        consultation.reason(),
+        consultation.requestReference());
   }
 
   private List<AccessData> latest(String condition, Object... parameters) {
     return jdbc.query(
-        "SELECT user_name, role_names, resource, accessed_at_utc FROM m_enrollment_file_access"
-            + " WHERE "
+        "SELECT user_name, role_names, resource, accessed_at_utc, consultation_category,"
+            + " consultation_reason, request_reference FROM m_enrollment_file_access WHERE "
             + condition
             + " ORDER BY id DESC LIMIT "
             + MAX_ENTRIES,
-        (rs, row) ->
-            new AccessData(
-                rs.getObject("accessed_at_utc", LocalDateTime.class)
-                    .toInstant(ZoneOffset.UTC)
-                    .toString(),
-                rs.getString("user_name"),
-                rs.getString("role_names"),
-                FileResource.valueOf(rs.getString("resource"))),
+        (rs, row) -> {
+          final String category = rs.getString("consultation_category");
+          return new AccessData(
+              rs.getObject("accessed_at_utc", LocalDateTime.class)
+                  .toInstant(ZoneOffset.UTC)
+                  .toString(),
+              rs.getString("user_name"),
+              rs.getString("role_names"),
+              FileResource.valueOf(rs.getString("resource")),
+              category == null ? null : ConsultationCategory.valueOf(category),
+              rs.getString("consultation_reason"),
+              rs.getString("request_reference"));
+        },
         parameters);
   }
+
+  /**
+   * What the user declared when opening the file. It proves that somebody consulted it, not that a
+   * request of the CNBV was fulfilled.
+   */
+  public record Consultation(
+      ConsultationCategory category, String reason, String requestReference) {
+
+    public static final Consultation NONE = new Consultation(null, null, null);
+  }
+
+  /** loanId is null for the consultations made before the application had a loan. */
+  public record CreditConsultations(String applicationId, Long loanId, long count) {}
 }

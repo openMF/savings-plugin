@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+ Copyright since 2026 Mifos Initiative
+
+ This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy
+ of the MPL was not distributed with this file, You can obtain one at http://mozilla.org/MPL/2.0/.
+-->
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.3.xsd">
+    <!--
+     WEB-1841: who a credit file is consulted for, why, and the request of the CNBV it answers, as the
+     user declares them when opening it. NULL in existing rows: nothing was declared then, and it is
+     never derived from the name or role of the user.
+    -->
+    <!-- One DDL statement per changeset, so that an interrupted startup resumes on MySQL too. -->
+    <changeSet author="fineract" id="ss-139-1">
+        <addColumn tableName="m_enrollment_file_access">
+            <column name="consultation_category" type="VARCHAR(30)"/>
+        </addColumn>
+    </changeSet>
+    <changeSet author="fineract" id="ss-139-2">
+        <addColumn tableName="m_enrollment_file_access">
+            <column name="consultation_reason" type="VARCHAR(250)"/>
+        </addColumn>
+    </changeSet>
+    <changeSet author="fineract" id="ss-139-3">
+        <addColumn tableName="m_enrollment_file_access">
+            <column name="request_reference" type="VARCHAR(100)"/>
+        </addColumn>
+    </changeSet>
+    <changeSet author="fineract" id="ss-139-4">
+        <createIndex tableName="m_enrollment_file_access" indexName="idx_efa_category"><column name="consultation_category"/><column name="application_id"/></createIndex>
+    </changeSet>
+</databaseChangeLog>

@@ -77,8 +77,8 @@ public class FinancialPanelReadPlatformServiceImpl implements FinancialPanelRead
     final FinancialPanelAccess access = FinancialPanelAccess.of(user);
     requireAny(access);
     FinancialPanelValidation.summaryOffice(officeId);
-    final String officeHierarchy = hierarchy(user);
-    authorizeOffice(officeId, officeHierarchy);
+    final String officeHierarchy = FinancialPanelAccess.hierarchy(user);
+    FinancialPanelAccess.requireOffice(jdbcTemplate, officeId, officeHierarchy);
     final LocalDate businessDate = DateUtils.getBusinessLocalDate();
 
     final FinancialPanelAggregator aggregator =
@@ -149,8 +149,8 @@ public class FinancialPanelReadPlatformServiceImpl implements FinancialPanelRead
     if (criteria.section() != null) {
       access.require(criteria.section());
     }
-    final String officeHierarchy = hierarchy(user);
-    authorizeOffice(criteria.officeId(), officeHierarchy);
+    final String officeHierarchy = FinancialPanelAccess.hierarchy(user);
+    FinancialPanelAccess.requireOffice(jdbcTemplate, criteria.officeId(), officeHierarchy);
     authorizeStaff(criteria.responsibleStaffId(), officeHierarchy);
     final LocalDate businessDate = DateUtils.getBusinessLocalDate();
 
@@ -175,7 +175,7 @@ public class FinancialPanelReadPlatformServiceImpl implements FinancialPanelRead
     final AppUser user = context.authenticatedUser();
     final FinancialPanelAccess access = FinancialPanelAccess.of(user);
     final TaskKey key = FinancialPanelValidation.taskKey(taskKey);
-    final String officeHierarchy = hierarchy(user);
+    final String officeHierarchy = FinancialPanelAccess.hierarchy(user);
     return switch (key.type()) {
       case LOAN -> loanHistory(key.value(), key.id(), access, officeHierarchy, null);
       case REGISTRATION -> registrationHistory(key, access, officeHierarchy);
@@ -195,8 +195,8 @@ public class FinancialPanelReadPlatformServiceImpl implements FinancialPanelRead
     if (only != null) {
       access.require(only);
     }
-    final String officeHierarchy = hierarchy(user);
-    authorizeOffice(reportScope.officeId(), officeHierarchy);
+    final String officeHierarchy = FinancialPanelAccess.hierarchy(user);
+    FinancialPanelAccess.requireOffice(jdbcTemplate, reportScope.officeId(), officeHierarchy);
 
     final Scope scope =
         new Scope(
@@ -521,9 +521,9 @@ public class FinancialPanelReadPlatformServiceImpl implements FinancialPanelRead
     return new FinancialPanelCompletenessData(
         FinancialPanelTransitionReader.LOAN_LIFECYCLE,
         PARTIAL,
-        "Fineract keeps the current submission, approval, rejection, withdrawal and disbursement"
-            + " dates (approval and later without a time); undone approvals or disbursements are"
-            + " not kept on the loan.");
+        "Fineract keeps the current submission, approval, rejection, withdrawal, disbursement and"
+            + " closing dates (approval and later without a time); undone approvals or"
+            + " disbursements are not kept on the loan.");
   }
 
   private static FinancialPanelCompletenessData notAuthorized(final String source) {
@@ -564,7 +564,7 @@ public class FinancialPanelReadPlatformServiceImpl implements FinancialPanelRead
     }
   }
 
-  private static FinancialPanelSourceData mifos() {
+  static FinancialPanelSourceData mifos() {
     return new FinancialPanelSourceData(
         FinancialPanelLabels.MIFOS_X,
         FinancialPanelLabels.MIFOS_X,
@@ -574,32 +574,8 @@ public class FinancialPanelReadPlatformServiceImpl implements FinancialPanelRead
         null);
   }
 
-  private static String hierarchy(final AppUser user) {
-    return user.getOffice().getHierarchy() + "%";
-  }
-
   private static OffsetDateTime now() {
     return OffsetDateTime.now(ZoneOffset.UTC);
-  }
-
-  /**
-   * A branch outside the user's office hierarchy is refused, whether or not it exists, so the
-   * response never reveals another hierarchy's offices.
-   */
-  private void authorizeOffice(final Long officeId, final String officeHierarchy) {
-    if (officeId == null) {
-      return;
-    }
-    final Integer visible =
-        jdbcTemplate.queryForObject(
-            "SELECT COUNT(*) FROM m_office o WHERE o.id = :id"
-                + " AND o.hierarchy LIKE :officeHierarchy",
-            Map.of("id", officeId, "officeHierarchy", officeHierarchy),
-            Integer.class);
-    if (visible == null || visible == 0) {
-      throw new NoAuthorizationException(
-          "The branch filter is outside the user's office hierarchy.");
-    }
   }
 
   private void authorizeStaff(final Long staffId, final String officeHierarchy) {
