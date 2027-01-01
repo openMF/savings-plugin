@@ -43,6 +43,7 @@ public class FxRatePublicationService {
 
   private final PlatformSecurityContext security;
   private final FxRateRevisions revisions;
+  private final FxBranchActivations activations;
   private final PortfolioCommandSourceWritePlatformService commands;
 
   @PreAuthorize("hasAuthority('ALL_FUNCTIONS') or hasAuthority('PUBLISH_BASE_TELLER_FX_RATE')")
@@ -56,26 +57,31 @@ public class FxRatePublicationService {
     try {
       result = commands.logCommandSource(command(json));
     } catch (RollbackTransactionNotApprovedException pending) {
-      return publication(PENDING, pending.getResult().getCommandId(), request, List.of());
+      return publication(
+          PENDING, pending.getResult().getCommandId(), request, List.of(), hierarchy);
     }
     var published =
         ((List<?>) result.getChanges().get(REVISIONS))
             .stream().map(id -> revisions.find(((Number) id).longValue(), hierarchy)).toList();
-    return publication(FxRateRevisions.PUBLISHED, null, request, published);
+    return publication(FxRateRevisions.PUBLISHED, null, request, published, hierarchy);
   }
 
-  private static FxData.Publication publication(
+  private FxData.Publication publication(
       String status,
       Long commandId,
       FxData.RateRequest request,
-      List<FxData.RateDraft> published) {
+      List<FxData.RateDraft> published,
+      String hierarchy) {
+    var branches =
+        request.branches().stream().map(b -> revisions.branch(b.officeId(), hierarchy)).toList();
     return new FxData.Publication(
         status,
         commandId,
         request.effectiveDate(),
         request.baseCurrency(),
         request.quoteCurrency(),
-        published);
+        published,
+        activations.of(branches, hierarchy, date(request.effectiveDate())));
   }
 
   private static CommandWrapper command(String json) {

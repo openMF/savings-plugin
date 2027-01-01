@@ -45,6 +45,7 @@ class FxInfrastructureIntegrationTest {
   private PlatformSecurityContext security;
   private AppUser actor;
   private FxRateRevisions revisions;
+  private FxBranchActivations activations;
   private FxRateService rates;
   private String schema;
 
@@ -118,7 +119,8 @@ class FxInfrastructureIntegrationTest {
     when(actor.getId()).thenReturn(1L);
     when(security.authenticatedUser()).thenReturn(actor);
     revisions = new FxRateRevisions(jdbc);
-    rates = new FxRateService(security, revisions);
+    activations = new FxBranchActivations(jdbc, revisions);
+    rates = new FxRateService(security, revisions, activations);
     businessDate();
   }
 
@@ -313,9 +315,9 @@ class FxInfrastructureIntegrationTest {
   @Test
   void disabledPublicationAndTradesHaveZeroPersistedFinancialEffects() {
     save(confirmed(request(0)));
-    var teller = new FxTellerService(security, jdbc, rates, null);
+    var teller = new FxTellerService(security, jdbc, rates, null, null);
     var commands = mock(PortfolioCommandSourceWritePlatformService.class);
-    var publications = new FxRatePublicationService(security, revisions, commands);
+    var publications = new FxRatePublicationService(security, revisions, activations, commands);
     for (int retry = 0; retry < 2; retry++) {
       for (var op : FxData.Operation.values())
         assertThrows(GeneralPlatformDomainRuleException.class, () -> teller.confirm(op));

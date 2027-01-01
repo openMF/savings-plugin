@@ -23,15 +23,17 @@ class FxSafetyTest {
     when(office.getHierarchy()).thenReturn(".1.");
     var jdbc = mock(JdbcTemplate.class);
     var revisions = new FxRateRevisions(jdbc);
-    var rates = new FxRateService(security, revisions);
+    var activations = new FxBranchActivations(jdbc, revisions);
+    var rates = new FxRateService(security, revisions, activations);
     var inventory = mock(CashExchangeInventory.class);
-    var teller = new FxTellerService(security, jdbc, rates, inventory);
+    var activated = mock(FxActivatedRateReader.class);
+    var teller = new FxTellerService(security, jdbc, rates, inventory, activated);
     for (var op : FxData.Operation.values()) {
       var error = assertThrows(GeneralPlatformDomainRuleException.class, () -> teller.confirm(op));
       assertTrue(error.getMessage().contains("disabled"));
       verify(actor).validateHasPermissionTo(FxTellerService.permission(op));
     }
-    verifyNoInteractions(jdbc, inventory);
+    verifyNoInteractions(jdbc, inventory, activated);
   }
 
   @Test
@@ -44,16 +46,18 @@ class FxSafetyTest {
         .validateHasPermissionTo(anyString());
     var jdbc = mock(JdbcTemplate.class);
     var revisions = new FxRateRevisions(jdbc);
-    var rates = new FxRateService(security, revisions);
+    var activations = new FxBranchActivations(jdbc, revisions);
+    var rates = new FxRateService(security, revisions, activations);
     var inventory = mock(CashExchangeInventory.class);
-    var teller = new FxTellerService(security, jdbc, rates, inventory);
+    var activated = mock(FxActivatedRateReader.class);
+    var teller = new FxTellerService(security, jdbc, rates, inventory, activated);
     assertThrows(org.springframework.security.access.AccessDeniedException.class, rates::context);
     assertThrows(
         org.springframework.security.access.AccessDeniedException.class, () -> rates.preview(null));
     assertThrows(
         org.springframework.security.access.AccessDeniedException.class, () -> rates.save(null));
     var commands = mock(PortfolioCommandSourceWritePlatformService.class);
-    var publications = new FxRatePublicationService(security, revisions, commands);
+    var publications = new FxRatePublicationService(security, revisions, activations, commands);
     assertThrows(
         org.springframework.security.access.AccessDeniedException.class,
         () -> publications.publish(null));
@@ -65,6 +69,6 @@ class FxSafetyTest {
     assertThrows(
         org.springframework.security.access.AccessDeniedException.class,
         () -> teller.confirm(FxData.Operation.PURCHASE));
-    verifyNoInteractions(jdbc, inventory, commands);
+    verifyNoInteractions(jdbc, inventory, activated, commands);
   }
 }

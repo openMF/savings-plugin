@@ -25,6 +25,12 @@ public class FxRatesApiResource {
 
   @GET
   @Path("/context")
+  @Operation(
+      summary = "Branches, currencies, rate convention and activation status per branch",
+      description =
+          "branchActivations covers the current business date. SYNCHRONIZED means that every"
+              + " current teller session of the branch uses publishedRevision; RESTART_PENDING that"
+              + " some must still sign in again.")
   public FxData.RateContext context() {
     return service.context();
   }
@@ -74,8 +80,8 @@ public class FxRatesApiResource {
       summary = "Publish the reviewed rates of every selected branch, or none",
       description =
           "Takes the previewed request with its previewToken, for the current business date only."
-              + " Appends one PUBLISHED revision per branch. With maker-checker enabled for"
-              + " PUBLISH_BASE_TELLER_FX_RATE,"
+              + " Appends one PUBLISHED revision per branch. Teller sessions keep their rate until"
+              + " they sign in again. With maker-checker enabled for PUBLISH_BASE_TELLER_FX_RATE,"
               + " the status is PENDING_APPROVAL and nothing is published until commandId is"
               + " approved.")
   public FxData.Publication publish(String body) {

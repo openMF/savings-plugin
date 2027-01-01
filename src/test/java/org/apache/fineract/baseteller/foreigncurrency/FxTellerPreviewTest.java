@@ -102,7 +102,8 @@ class FxTellerPreviewTest {
               if (call.getMethod().getName().equals("queryForObject")) return 1L;
               return RETURNS_DEFAULTS.answer(call);
             });
-    service = new FxTellerService(security, jdbc, rates, inventory);
+    service =
+        new FxTellerService(security, jdbc, rates, inventory, mock(FxActivatedRateReader.class));
   }
 
   @AfterEach

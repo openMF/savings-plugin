@@ -36,6 +36,7 @@ public class FxTellerService {
   private final JdbcTemplate jdbc;
   private final FxRateService rates;
   private final CashExchangeInventory inventory;
+  private final FxActivatedRateReader activated;
 
   @PreAuthorize("hasAuthority('ALL_FUNCTIONS') or hasAuthority('READ_BASE_TELLER_FX')")
   public FxData.TellerContext context() {
@@ -54,7 +55,8 @@ public class FxTellerService {
         tradingEnabled(currencies) ? NATIONAL_CURRENCY : null,
         rates.currentDrafts(drawer.officeId(), date, actor),
         List.copyOf(permissions),
-        capabilities(currencies));
+        capabilities(currencies),
+        activated.activation(actor, drawer.officeId(), date));
   }
 
   @PreAuthorize("hasAuthority('ALL_FUNCTIONS') or hasAuthority('READ_BASE_TELLER_FX')")

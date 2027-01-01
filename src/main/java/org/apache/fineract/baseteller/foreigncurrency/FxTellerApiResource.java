@@ -22,6 +22,12 @@ public class FxTellerApiResource {
 
   @GET
   @Path("/context")
+  @Operation(
+      summary = "The signed-in teller's drawer and the rate its session works with",
+      description =
+          "rateActivation is fixed at sign-in. RESTART_REQUIRED means a newer revision is published"
+              + " and the active rates stay valid until the next sign-in. Calling this again never"
+              + " activates a rate.")
   public FxData.TellerContext context() {
     return service.context();
   }

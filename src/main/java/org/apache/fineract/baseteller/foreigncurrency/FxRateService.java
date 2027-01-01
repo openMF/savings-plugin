@@ -20,6 +20,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class FxRateService {
   private final PlatformSecurityContext security;
   private final FxRateRevisions revisions;
+  private final FxBranchActivations activations;
 
   @PreAuthorize("hasAuthority('ALL_FUNCTIONS') or hasAuthority('READ_BASE_TELLER_FX_RATE')")
   public FxData.RateContext context() {
@@ -37,7 +38,8 @@ public class FxRateService {
         enabled ? "MXN_PER_USD" : "UNCONFIRMED",
         enabled ? "SIGNED_ADDITIVE" : "UNINTERPRETED_DRAFT_VALUES",
         capabilities(currencies),
-        RATE_DISPLAY_DECIMALS);
+        RATE_DISPLAY_DECIMALS,
+        enabled ? activations.of(branches, hierarchy(actor), date) : List.of());
   }
 
   @PreAuthorize("hasAuthority('ALL_FUNCTIONS') or hasAuthority('READ_BASE_TELLER_FX_RATE')")
