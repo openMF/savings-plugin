@@ -396,7 +396,8 @@ class FxPublicationApiHttpIntegrationTest {
     assertEquals("SIGNED_ADDITIVE", context.get("pointsConvention").getAsString());
     assertEquals(4, context.get("rateDisplayDecimals").getAsInt());
     assertTrue(context.getAsJsonObject("capabilities").get("publicationEnabled").getAsBoolean());
-    assertFalse(context.getAsJsonObject("capabilities").get("executionEnabled").getAsBoolean());
+    // Whether a trade can be executed depends on the teller, so the administration does not say.
+    assertFalse(context.getAsJsonObject("capabilities").has("executionEnabled"));
 
     var fixture = request("18.2500", points(branch.office(), 0, "-0.4500", "0.3500"));
     var change =

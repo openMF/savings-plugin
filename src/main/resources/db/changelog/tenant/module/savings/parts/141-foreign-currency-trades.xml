@@ -1,0 +1,233 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+ Copyright since 2026 Mifos Initiative
+
+ This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy
+ of the MPL was not distributed with this file, You can obtain one at http://mozilla.org/MPL/2.0/.
+-->
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.3.xsd">
+    <!--
+     WEB-1863: cash purchases and sales of US dollars. Balances stay in Fineract's cashier
+     transactions and journals; these tables hold the evidence of a trade and link to both.
+    -->
+
+    <!-- What the institution approved. Every change is a new version; the latest one applies. -->
+    <changeSet author="fineract" id="ss-141-fx-execution-policy">
+        <createTable tableName="m_fx_execution_policy">
+            <column name="id" type="BIGINT" autoIncrement="true"><constraints nullable="false" primaryKey="true"/></column>
+            <column name="version" type="BIGINT"><constraints nullable="false"/></column>
+            <column name="base_currency" type="VARCHAR(3)"><constraints nullable="false"/></column>
+            <column name="quote_currency" type="VARCHAR(3)"><constraints nullable="false"/></column>
+            <column name="base_position_account_id" type="BIGINT"><constraints nullable="false" foreignKeyName="fk_fxp_base_account" references="acc_gl_account(id)"/></column>
+            <column name="quote_position_account_id" type="BIGINT"><constraints nullable="false" foreignKeyName="fk_fxp_quote_account" references="acc_gl_account(id)"/></column>
+            <column name="maximum_sale_amount" type="DECIMAL(19,6)"><constraints nullable="false"/></column>
+            <column name="maximum_purchase_amount" type="DECIMAL(19,6)"><constraints nullable="false"/></column>
+            <column name="preview_validity_seconds" type="INT"><constraints nullable="false"/></column>
+            <column name="approval_reference" type="VARCHAR(200)"><constraints nullable="false"/></column>
+            <column name="created_by" type="BIGINT"><constraints nullable="false" foreignKeyName="fk_fxp_user" references="m_appuser(id)"/></column>
+            <column name="created_at" type="TIMESTAMP WITH TIME ZONE"><constraints nullable="false"/></column>
+        </createTable>
+        <addUniqueConstraint tableName="m_fx_execution_policy" columnNames="base_currency,quote_currency,version" constraintName="uk_fxp_version"/>
+    </changeSet>
+
+    <!-- A reviewed trade. Only the digest of its token is stored, and no customer data. -->
+    <changeSet author="fineract" id="ss-141-fx-trade-preview">
+        <createTable tableName="m_fx_trade_preview">
+            <column name="id" type="BIGINT" autoIncrement="true"><constraints nullable="false" primaryKey="true"/></column>
+            <column name="token_hash" type="VARCHAR(64)"><constraints nullable="false" unique="true" uniqueConstraintName="uk_fxv_token"/></column>
+            <column name="request_fingerprint" type="VARCHAR(64)"><constraints nullable="false"/></column>
+            <column name="operation" type="VARCHAR(10)"><constraints nullable="false"/></column>
+            <column name="operator_id" type="BIGINT"><constraints nullable="false" foreignKeyName="fk_fxv_operator" references="m_appuser(id)"/></column>
+            <column name="cashier_id" type="BIGINT"><constraints nullable="false" foreignKeyName="fk_fxv_cashier" references="m_cashiers(id)"/></column>
+            <column name="business_date" type="DATE"><constraints nullable="false"/></column>
+            <column name="rate_id" type="BIGINT"><constraints nullable="false" foreignKeyName="fk_fxv_rate" references="m_fx_rate_draft(id)"/></column>
+            <column name="policy_id" type="BIGINT"><constraints nullable="false" foreignKeyName="fk_fxv_policy" references="m_fx_execution_policy(id)"/></column>
+            <column name="base_amount" type="DECIMAL(19,6)"><constraints nullable="false"/></column>
+            <column name="quote_currency" type="VARCHAR(3)"><constraints nullable="false"/></column>
+            <column name="quote_amount" type="DECIMAL(19,6)"><constraints nullable="false"/></column>
+            <column name="created_at" type="TIMESTAMP WITH TIME ZONE"><constraints nullable="false"/></column>
+            <column name="expires_at" type="TIMESTAMP WITH TIME ZONE"><constraints nullable="false"/></column>
+        </createTable>
+        <createIndex tableName="m_fx_trade_preview" indexName="idx_fxv_operator_expiry"><column name="operator_id"/><column name="expires_at"/></createIndex>
+    </changeSet>
+
+    <!-- Purchases and sales are numbered separately. The row lock keeps each series without gaps. -->
+    <changeSet author="fineract" id="ss-141-fx-folio">
+        <createTable tableName="m_fx_folio">
+            <column name="operation" type="VARCHAR(10)"><constraints nullable="false" primaryKey="true"/></column>
+            <column name="last_number" type="BIGINT"><constraints nullable="false"/></column>
+        </createTable>
+        <insert tableName="m_fx_folio"><column name="operation" value="SALE"/><column name="last_number" valueNumeric="0"/></insert>
+        <insert tableName="m_fx_folio"><column name="operation" value="PURCHASE"/><column name="last_number" valueNumeric="0"/></insert>
+        <rollback><dropTable tableName="m_fx_folio"/></rollback>
+    </changeSet>
+
+    <!--
+     One row per trade. identifier_id has no foreign key, as in withdrawals: removing a customer's
+     document in Fineract must stay possible, and the type and masked number remain here.
+    -->
+    <changeSet author="fineract" id="ss-141-fx-transaction">
+        <createTable tableName="m_fx_transaction">
+            <column name="id" type="BIGINT" autoIncrement="true"><constraints nullable="false" primaryKey="true"/></column>
+            <column name="folio" type="VARCHAR(30)"><constraints nullable="false" unique="true" uniqueConstraintName="uk_fxt_folio"/></column>
+            <column name="operation" type="VARCHAR(10)"><constraints nullable="false"/></column>
+            <column name="status" type="VARCHAR(20)"><constraints nullable="false"/></column>
+            <column name="idempotency_key" type="VARCHAR(100)"><constraints nullable="false" unique="true" uniqueConstraintName="uk_fxt_key"/></column>
+            <column name="request_fingerprint" type="VARCHAR(64)"><constraints nullable="false"/></column>
+            <column name="preview_id" type="BIGINT"><constraints nullable="false" unique="true" uniqueConstraintName="uk_fxt_preview" foreignKeyName="fk_fxt_preview" references="m_fx_trade_preview(id)"/></column>
+            <column name="policy_id" type="BIGINT"><constraints nullable="false" foreignKeyName="fk_fxt_policy" references="m_fx_execution_policy(id)"/></column>
+            <column name="client_id" type="BIGINT"><constraints nullable="false" foreignKeyName="fk_fxt_client" references="m_client(id)"/></column>
+            <column name="identifier_id" type="BIGINT"/>
+            <column name="identification_type" type="VARCHAR(100)"/>
+            <column name="identification_mask" type="VARCHAR(8)"/>
+            <column name="reference" type="VARCHAR(100)"/>
+            <column name="office_id" type="BIGINT"><constraints nullable="false" foreignKeyName="fk_fxt_office" references="m_office(id)"/></column>
+            <column name="teller_id" type="BIGINT"><constraints nullable="false" foreignKeyName="fk_fxt_teller" references="m_tellers(id)"/></column>
+            <column name="cashier_id" type="BIGINT"><constraints nullable="false" foreignKeyName="fk_fxt_cashier" references="m_cashiers(id)"/></column>
+            <column name="created_by" type="BIGINT"><constraints nullable="false" foreignKeyName="fk_fxt_operator" references="m_appuser(id)"/></column>
+            <column name="business_date" type="DATE"><constraints nullable="false"/></column>
+            <column name="created_at" type="TIMESTAMP WITH TIME ZONE"><constraints nullable="false"/></column>
+            <column name="completed_at" type="TIMESTAMP WITH TIME ZONE"/>
+            <column name="base_currency" type="VARCHAR(3)"><constraints nullable="false"/></column>
+            <column name="base_amount" type="DECIMAL(19,6)"><constraints nullable="false"/></column>
+            <column name="quote_currency" type="VARCHAR(3)"><constraints nullable="false"/></column>
+            <column name="quote_amount" type="DECIMAL(19,6)"><constraints nullable="false"/></column>
+            <!-- The product before rounding: dollars with up to 6 decimals times a rate with up to 12. -->
+            <column name="exact_quote_amount" type="DECIMAL(38,18)"><constraints nullable="false"/></column>
+            <column name="rounding_mode" type="VARCHAR(20)"><constraints nullable="false"/></column>
+            <column name="applied_rate" type="DECIMAL(32,12)"><constraints nullable="false"/></column>
+            <column name="rate_id" type="BIGINT"><constraints nullable="false" foreignKeyName="fk_fxt_rate" references="m_fx_rate_draft(id)"/></column>
+            <column name="rate_activation_id" type="BIGINT"><constraints nullable="false" foreignKeyName="fk_fxt_activation" references="m_fx_session_rate(id)"/></column>
+            <!-- The receipt exactly as it was first returned. -->
+            <column name="receipt" type="CLOB"/>
+        </createTable>
+        <createIndex tableName="m_fx_transaction" indexName="idx_fxt_office_date"><column name="office_id"/><column name="business_date"/></createIndex>
+        <createIndex tableName="m_fx_transaction" indexName="idx_fxt_cashier_date"><column name="cashier_id"/><column name="business_date"/></createIndex>
+        <createIndex tableName="m_fx_transaction" indexName="idx_fxt_client"><column name="client_id"/></createIndex>
+    </changeSet>
+
+    <!-- One row per currency, with the native movement and journal that carry its amount. -->
+    <changeSet author="fineract" id="ss-141-fx-transaction-leg">
+        <createTable tableName="m_fx_transaction_leg">
+            <column name="id" type="BIGINT" autoIncrement="true"><constraints nullable="false" primaryKey="true"/></column>
+            <column name="transaction_id" type="BIGINT"><constraints nullable="false" foreignKeyName="fk_fxl_transaction" references="m_fx_transaction(id)"/></column>
+            <column name="status" type="VARCHAR(20)"><constraints nullable="false"/></column>
+            <column name="business_date" type="DATE"><constraints nullable="false"/></column>
+            <column name="cashier_id" type="BIGINT"><constraints nullable="false" foreignKeyName="fk_fxl_cashier" references="m_cashiers(id)"/></column>
+            <column name="currency_code" type="VARCHAR(3)"><constraints nullable="false"/></column>
+            <column name="direction" type="VARCHAR(10)"><constraints nullable="false"/></column>
+            <column name="cash_total" type="DECIMAL(19,6)"><constraints nullable="false"/></column>
+            <column name="cashier_transaction_id" type="BIGINT"><constraints nullable="false" unique="true" uniqueConstraintName="uk_fxl_movement" foreignKeyName="fk_fxl_movement" references="m_cashier_transactions(id)"/></column>
+            <column name="accounting_transaction_id" type="VARCHAR(50)"><constraints nullable="false" unique="true" uniqueConstraintName="uk_fxl_journal"/></column>
+        </createTable>
+        <addUniqueConstraint tableName="m_fx_transaction_leg" columnNames="transaction_id,currency_code" constraintName="uk_fxl_currency"/>
+        <addUniqueConstraint tableName="m_fx_transaction_leg" columnNames="transaction_id,direction" constraintName="uk_fxl_direction"/>
+        <createIndex tableName="m_fx_transaction_leg" indexName="idx_fxl_drawer"><column name="cashier_id"/><column name="business_date"/><column name="currency_code"/></createIndex>
+    </changeSet>
+
+    <changeSet author="fineract" id="ss-141-fx-transaction-denomination">
+        <createTable tableName="m_fx_transaction_denomination">
+            <column name="id" type="BIGINT" autoIncrement="true"><constraints nullable="false" primaryKey="true"/></column>
+            <column name="leg_id" type="BIGINT"><constraints nullable="false" foreignKeyName="fk_fxd_leg" references="m_fx_transaction_leg(id)"/></column>
+            <column name="denomination_identifier" type="VARCHAR(100)"><constraints nullable="false"/></column>
+            <column name="denomination_type" type="VARCHAR(20)"><constraints nullable="false"/></column>
+            <column name="denomination_value" type="DECIMAL(19,6)"><constraints nullable="false"/></column>
+            <column name="quantity" type="BIGINT"><constraints nullable="false"/></column>
+            <column name="line_total" type="DECIMAL(19,6)"><constraints nullable="false"/></column>
+        </createTable>
+        <addUniqueConstraint tableName="m_fx_transaction_denomination" columnNames="leg_id,denomination_identifier" constraintName="uk_fxd_denomination"/>
+    </changeSet>
+
+    <changeSet author="fineract" id="ss-141-fx-trade-checks">
+        <sql>
+            ALTER TABLE m_fx_execution_policy ADD CONSTRAINT ck_fxp_policy CHECK (version &gt; 0 AND base_currency='USD' AND quote_currency &lt;&gt; 'USD'
+              AND maximum_sale_amount &gt; 0 AND maximum_purchase_amount &gt; 0 AND preview_validity_seconds BETWEEN 30 AND 3600);
+            ALTER TABLE m_fx_trade_preview ADD CONSTRAINT ck_fxv_preview CHECK (operation IN ('SALE','PURCHASE') AND base_amount &gt; 0 AND quote_amount &gt; 0 AND expires_at &gt; created_at);
+            ALTER TABLE m_fx_transaction ADD CONSTRAINT ck_fxt_trade CHECK (operation IN ('SALE','PURCHASE') AND base_currency='USD' AND quote_currency &lt;&gt; 'USD'
+              AND base_amount &gt; 0 AND quote_amount &gt; 0 AND exact_quote_amount &gt; 0 AND applied_rate &gt; 0);
+            ALTER TABLE m_fx_transaction ADD CONSTRAINT ck_fxt_status CHECK ((status='PROCESSING' AND completed_at IS NULL AND receipt IS NULL)
+              OR (status='COMPLETED' AND completed_at IS NOT NULL AND receipt IS NOT NULL));
+            ALTER TABLE m_fx_transaction ADD CONSTRAINT ck_fxt_identification CHECK (operation='SALE'
+              OR (identifier_id IS NOT NULL AND identification_type IS NOT NULL AND identification_mask IS NOT NULL AND reference IS NOT NULL));
+            ALTER TABLE m_fx_transaction_leg ADD CONSTRAINT ck_fxl_leg CHECK (status='COMPLETED' AND direction IN ('INFLOW','OUTFLOW') AND cash_total &gt; 0);
+            ALTER TABLE m_fx_transaction_denomination ADD CONSTRAINT ck_fxd_line CHECK (quantity &gt; 0 AND denomination_value &gt; 0 AND line_total = quantity * denomination_value);
+        </sql>
+        <!-- The constraints are dropped with their tables. -->
+        <rollback/>
+    </changeSet>
+
+    <!-- A trade changes once, from PROCESSING to COMPLETED inside its own database transaction. -->
+    <changeSet author="fineract" id="ss-141-fx-trade-immutable-pg" dbms="postgresql">
+        <sql splitStatements="false"><![CDATA[
+CREATE FUNCTION fx_trade_immutable() RETURNS trigger AS $$
+BEGIN
+  IF TG_TABLE_NAME = 'm_fx_transaction' AND TG_OP = 'UPDATE' THEN
+    IF OLD.status = 'PROCESSING' AND NEW.status = 'COMPLETED'
+       AND (to_jsonb(OLD) - 'status' - 'completed_at' - 'receipt') = (to_jsonb(NEW) - 'status' - 'completed_at' - 'receipt') THEN
+      RETURN NEW;
+    END IF;
+  END IF;
+  RAISE EXCEPTION 'Foreign currency trades are immutable' USING ERRCODE = 'integrity_constraint_violation';
+END;
+$$ LANGUAGE plpgsql;
+        ]]></sql>
+        <sql>
+            CREATE TRIGGER trg_fxp_immutable BEFORE UPDATE OR DELETE ON m_fx_execution_policy FOR EACH ROW EXECUTE FUNCTION fx_trade_immutable();
+            CREATE TRIGGER trg_fxt_immutable BEFORE UPDATE OR DELETE ON m_fx_transaction FOR EACH ROW EXECUTE FUNCTION fx_trade_immutable();
+            CREATE TRIGGER trg_fxl_immutable BEFORE UPDATE OR DELETE ON m_fx_transaction_leg FOR EACH ROW EXECUTE FUNCTION fx_trade_immutable();
+            CREATE TRIGGER trg_fxd_immutable BEFORE UPDATE OR DELETE ON m_fx_transaction_denomination FOR EACH ROW EXECUTE FUNCTION fx_trade_immutable();
+        </sql>
+        <rollback>
+            <sql>
+                DROP TRIGGER trg_fxd_immutable ON m_fx_transaction_denomination;
+                DROP TRIGGER trg_fxl_immutable ON m_fx_transaction_leg;
+                DROP TRIGGER trg_fxt_immutable ON m_fx_transaction;
+                DROP TRIGGER trg_fxp_immutable ON m_fx_execution_policy;
+                DROP FUNCTION fx_trade_immutable();
+            </sql>
+        </rollback>
+    </changeSet>
+    <changeSet author="fineract" id="ss-141-fx-trade-immutable-mysql" dbms="mysql,mariadb">
+        <sql splitStatements="false"><![CDATA[
+CREATE TRIGGER trg_fxt_final BEFORE UPDATE ON m_fx_transaction FOR EACH ROW
+BEGIN
+  IF NOT (OLD.status = 'PROCESSING' AND NEW.status = 'COMPLETED' AND OLD.id = NEW.id AND OLD.folio = NEW.folio
+      AND OLD.idempotency_key = NEW.idempotency_key AND OLD.request_fingerprint = NEW.request_fingerprint
+      AND OLD.base_amount = NEW.base_amount AND OLD.quote_amount = NEW.quote_amount AND OLD.applied_rate = NEW.applied_rate) THEN
+    SIGNAL SQLSTATE '23000' SET MESSAGE_TEXT = 'Foreign currency trades are immutable';
+  END IF;
+END
+        ]]></sql>
+        <sql splitStatements="false">CREATE TRIGGER trg_fxt_no_delete BEFORE DELETE ON m_fx_transaction FOR EACH ROW SIGNAL SQLSTATE '23000' SET MESSAGE_TEXT = 'Foreign currency trades are immutable'</sql>
+        <sql splitStatements="false">CREATE TRIGGER trg_fxp_no_update BEFORE UPDATE ON m_fx_execution_policy FOR EACH ROW SIGNAL SQLSTATE '23000' SET MESSAGE_TEXT = 'Foreign currency trades are immutable'</sql>
+        <sql splitStatements="false">CREATE TRIGGER trg_fxp_no_delete BEFORE DELETE ON m_fx_execution_policy FOR EACH ROW SIGNAL SQLSTATE '23000' SET MESSAGE_TEXT = 'Foreign currency trades are immutable'</sql>
+        <sql splitStatements="false">CREATE TRIGGER trg_fxl_no_update BEFORE UPDATE ON m_fx_transaction_leg FOR EACH ROW SIGNAL SQLSTATE '23000' SET MESSAGE_TEXT = 'Foreign currency trades are immutable'</sql>
+        <sql splitStatements="false">CREATE TRIGGER trg_fxl_no_delete BEFORE DELETE ON m_fx_transaction_leg FOR EACH ROW SIGNAL SQLSTATE '23000' SET MESSAGE_TEXT = 'Foreign currency trades are immutable'</sql>
+        <sql splitStatements="false">CREATE TRIGGER trg_fxd_no_update BEFORE UPDATE ON m_fx_transaction_denomination FOR EACH ROW SIGNAL SQLSTATE '23000' SET MESSAGE_TEXT = 'Foreign currency trades are immutable'</sql>
+        <sql splitStatements="false">CREATE TRIGGER trg_fxd_no_delete BEFORE DELETE ON m_fx_transaction_denomination FOR EACH ROW SIGNAL SQLSTATE '23000' SET MESSAGE_TEXT = 'Foreign currency trades are immutable'</sql>
+        <!-- MySQL and MariaDB drop triggers together with their tables. -->
+        <rollback/>
+    </changeSet>
+
+    <changeSet author="fineract" id="ss-141-fx-trade-permissions">
+        <sql>
+            INSERT INTO m_permission(grouping,code,entity_name,action_name,can_maker_checker)
+            SELECT 'portfolio',x.code,x.entity,x.action,false FROM (
+              SELECT 'REPRINT_BASE_TELLER_FX' code,'BASE_TELLER_FX' entity,'REPRINT' action
+              UNION ALL SELECT 'READ_BASE_TELLER_FX_POLICY','BASE_TELLER_FX_POLICY','READ'
+              UNION ALL SELECT 'UPDATE_BASE_TELLER_FX_POLICY','BASE_TELLER_FX_POLICY','UPDATE'
+            ) x WHERE NOT EXISTS(SELECT 1 FROM m_permission p WHERE p.code=x.code);
+            INSERT INTO m_role_permission(role_id,permission_id)
+            SELECT r.id,p.id FROM m_role r JOIN m_permission p ON p.code IN ('REPRINT_BASE_TELLER_FX','READ_BASE_TELLER_FX_POLICY','UPDATE_BASE_TELLER_FX_POLICY')
+            WHERE r.name='Super user' AND NOT EXISTS(SELECT 1 FROM m_role_permission rp WHERE rp.role_id=r.id AND rp.permission_id=p.id);
+        </sql>
+        <rollback>
+            <sql>
+                DELETE FROM m_role_permission WHERE permission_id IN (SELECT id FROM m_permission WHERE code IN ('REPRINT_BASE_TELLER_FX','READ_BASE_TELLER_FX_POLICY','UPDATE_BASE_TELLER_FX_POLICY'));
+                DELETE FROM m_permission WHERE code IN ('REPRINT_BASE_TELLER_FX','READ_BASE_TELLER_FX_POLICY','UPDATE_BASE_TELLER_FX_POLICY');
+            </sql>
+        </rollback>
+    </changeSet>
+</databaseChangeLog>

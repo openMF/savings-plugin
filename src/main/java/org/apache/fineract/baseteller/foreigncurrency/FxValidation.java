@@ -15,7 +15,7 @@ import org.apache.fineract.infrastructure.core.exception.GeneralPlatformDomainRu
  * rate being the daily rate plus its signed points. No rounding policy is applied here.
  */
 public final class FxValidation {
-  private static final Gson GSON = new Gson();
+  static final Gson GSON = new Gson();
   public static final String RATES = "BASE_TELLER_FX_RATE";
   public static final String TELLER = "BASE_TELLER_FX";
   public static final String BASE_CURRENCY = "USD";
@@ -24,30 +24,33 @@ public final class FxValidation {
   /** Decimals a screen shows for a rate. Stored and applied rates keep their full precision. */
   public static final int RATE_DISPLAY_DECIMALS = 4;
 
-  /** What still blocks executing a trade once USD/MXN rates can be published. */
-  private static final List<String> EXECUTION_BLOCKERS =
-      List.of(
-          "FX_ROUNDING_AND_LIMITS_NOT_APPROVED",
-          "CUSTOMER_IDENTIFICATION_POLICY_NOT_APPROVED",
-          "FX_ACCOUNTING_AND_ATOMIC_EXECUTION_NOT_VERIFIED");
-
-  /** Every blocker of a tenant that has not enabled both USD and MXN. */
+  /** What blocks a tenant that has not enabled both USD and MXN. */
   public static final List<String> BLOCKERS =
       List.of(
           "NATIONAL_CURRENCY_NOT_VERIFIED",
           "RATE_CONVENTION_NOT_APPROVED",
           "BRANCH_POINTS_FORMULA_NOT_APPROVED",
-          "FX_ROUNDING_AND_LIMITS_NOT_APPROVED",
-          "RATE_ACTIVATION_AND_REAUTH_POLICY_NOT_APPROVED",
-          "CUSTOMER_IDENTIFICATION_POLICY_NOT_APPROVED",
-          "FX_ACCOUNTING_AND_ATOMIC_EXECUTION_NOT_VERIFIED");
+          "RATE_ACTIVATION_AND_REAUTH_POLICY_NOT_APPROVED");
 
   private FxValidation() {}
 
+  /** For rate administration, which does not depend on a teller's drawer. */
   public static FxData.Capabilities capabilities(List<FxData.Currency> enabled) {
     boolean configured = tradingEnabled(enabled);
     return new FxData.Capabilities(
-        configured, false, false, false, configured ? EXECUTION_BLOCKERS : BLOCKERS);
+        configured, null, false, false, configured ? List.of() : BLOCKERS);
+  }
+
+  /** For a teller, whose trades also need everything in executionBlockers resolved. */
+  public static FxData.Capabilities capabilities(
+      List<FxData.Currency> enabled, List<String> executionBlockers) {
+    boolean configured = tradingEnabled(enabled);
+    return new FxData.Capabilities(
+        configured,
+        configured && executionBlockers.isEmpty(),
+        false,
+        false,
+        configured ? List.copyOf(executionBlockers) : BLOCKERS);
   }
 
   public static boolean tradingEnabled(List<FxData.Currency> enabled) {
@@ -118,44 +121,6 @@ public final class FxValidation {
     }
   }
 
-  public static FxData.TradeRequest trade(String json) {
-    try {
-      JsonObject o =
-          object(
-              json,
-              Set.of(
-                  "clientId",
-                  "identifierId",
-                  "reference",
-                  "quoteCurrency",
-                  "usdAmount",
-                  "rateDraftId",
-                  "rateVersion",
-                  "usdDenominations",
-                  "quoteDenominations"));
-      for (String field : List.of("clientId", "rateDraftId", "rateVersion"))
-        number(o.get(field)).longValueExact();
-      if (o.has("identifierId")) number(o.get("identifierId")).longValueExact();
-      string(o.get("quoteCurrency"));
-      string(o.get("reference"));
-      number(o.get("usdAmount"));
-      for (String side : List.of("usdDenominations", "quoteDenominations"))
-        for (var item : o.getAsJsonArray(side)) {
-          var line = item.getAsJsonObject();
-          allowed(line, Set.of("denominationId", "quantity"));
-          string(line.get("denominationId"));
-          number(line.get("quantity")).longValueExact();
-        }
-      var r = GSON.fromJson(o, FxData.TradeRequest.class);
-      validate(r);
-      return r;
-    } catch (GeneralPlatformDomainRuleException e) {
-      throw e;
-    } catch (RuntimeException e) {
-      throw invalid("request.malformed", "Invalid FX preview JSON or field types.");
-    }
-  }
-
   public static void validate(FxData.RateRequest r) {
     if (r == null) throw invalid("request.required", "A rate draft request is required.");
     date(r.effectiveDate());
@@ -177,27 +142,6 @@ public final class FxValidation {
       decimal(b.buyPoints(), false);
       decimal(b.sellPoints(), false);
     }
-  }
-
-  public static void validate(FxData.TradeRequest r) {
-    if (r == null
-        || r.clientId() == null
-        || r.clientId() <= 0
-        || r.rateDraftId() == null
-        || r.rateDraftId() <= 0
-        || r.rateVersion() == null
-        || r.rateVersion() <= 0
-        || (r.identifierId() != null && r.identifierId() <= 0))
-      throw invalid("request.invalid", "A customer and candidate rate ID/version are required.");
-    pair("USD", r.quoteCurrency());
-    decimal(r.usdAmount(), true);
-    if (r.reference() == null
-        || r.reference().isBlank()
-        || r.reference().length() > 100
-        || r.reference().chars().anyMatch(Character::isISOControl))
-      throw invalid("reference.invalid", "A reference of 1-100 printable characters is required.");
-    quantities(r.usdDenominations());
-    quantities(r.quoteDenominations());
   }
 
   public static LocalDate date(String value) {
@@ -239,7 +183,7 @@ public final class FxValidation {
     }
   }
 
-  private static void quantities(List<FxData.Quantity> lines) {
+  static void quantities(List<FxData.Quantity> lines) {
     if (lines == null || lines.isEmpty() || lines.size() > 1000)
       throw invalid("denominations.required", "Both currencies require 1-1000 denomination rows.");
     var ids = new HashSet<String>();
@@ -255,23 +199,23 @@ public final class FxValidation {
     }
   }
 
-  private static JsonObject object(String json, Set<String> fields) {
+  static JsonObject object(String json, Set<String> fields) {
     if (json == null || json.length() > 250_000) throw new IllegalArgumentException();
     var o = GSON.fromJson(json, JsonObject.class);
     allowed(o, fields);
     return o;
   }
 
-  private static void allowed(JsonObject o, Set<String> fields) {
+  static void allowed(JsonObject o, Set<String> fields) {
     if (o == null || !fields.containsAll(o.keySet())) throw new IllegalArgumentException();
   }
 
-  private static void string(JsonElement v) {
+  static void string(JsonElement v) {
     if (v == null || !v.isJsonPrimitive() || !v.getAsJsonPrimitive().isString())
       throw new IllegalArgumentException();
   }
 
-  private static BigDecimal number(JsonElement v) {
+  static BigDecimal number(JsonElement v) {
     if (v == null || !v.isJsonPrimitive() || !v.getAsJsonPrimitive().isNumber())
       throw new IllegalArgumentException();
     return v.getAsBigDecimal();
