@@ -307,7 +307,7 @@ class FxInfrastructureIntegrationTest {
   @Test
   void disabledPublicationAndTradesHaveZeroPersistedFinancialEffects() {
     save(confirmed(request(0)));
-    var teller = new FxTellerService(security, jdbc, rates, null, null);
+    var teller = new FxTellerService(security, jdbc, rates, null);
     for (int retry = 0; retry < 2; retry++) {
       for (var op : FxData.Operation.values())
         assertThrows(GeneralPlatformDomainRuleException.class, () -> teller.confirm(op));

@@ -28,6 +28,8 @@ public class FxTellerApiResource {
 
   @GET
   @Path("/customers")
+  @Operation(
+      summary = "Find customers of the operator's offices by exact number or part of the name")
   public Page<FxData.Customer> customers(
       @QueryParam("clientNumber") String number,
       @QueryParam("name") String name,

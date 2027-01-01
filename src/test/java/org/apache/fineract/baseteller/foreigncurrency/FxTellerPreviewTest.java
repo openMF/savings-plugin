@@ -17,7 +17,6 @@ import org.apache.fineract.infrastructure.core.exception.GeneralPlatformDomainRu
 import org.apache.fineract.infrastructure.core.service.ThreadLocalContextUtil;
 import org.apache.fineract.infrastructure.security.service.PlatformSecurityContext;
 import org.apache.fineract.organisation.office.domain.Office;
-import org.apache.fineract.portfolio.client.service.ClientReadPlatformService;
 import org.apache.fineract.useradministration.domain.AppUser;
 import org.junit.jupiter.api.*;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -98,9 +97,7 @@ class FxTellerPreviewTest {
               if (call.getMethod().getName().equals("queryForObject")) return 1L;
               return RETURNS_DEFAULTS.answer(call);
             });
-    service =
-        new FxTellerService(
-            security, jdbc, rates, inventory, mock(ClientReadPlatformService.class));
+    service = new FxTellerService(security, jdbc, rates, inventory);
   }
 
   @AfterEach

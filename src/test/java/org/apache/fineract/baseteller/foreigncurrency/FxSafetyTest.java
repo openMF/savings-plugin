@@ -7,7 +7,6 @@ import org.apache.fineract.baseteller.service.CashExchangeInventory;
 import org.apache.fineract.infrastructure.core.exception.GeneralPlatformDomainRuleException;
 import org.apache.fineract.infrastructure.security.service.PlatformSecurityContext;
 import org.apache.fineract.organisation.office.domain.Office;
-import org.apache.fineract.portfolio.client.service.ClientReadPlatformService;
 import org.apache.fineract.useradministration.domain.AppUser;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -24,8 +23,7 @@ class FxSafetyTest {
     var jdbc = mock(JdbcTemplate.class);
     var rates = new FxRateService(security, jdbc);
     var inventory = mock(CashExchangeInventory.class);
-    var clients = mock(ClientReadPlatformService.class);
-    var teller = new FxTellerService(security, jdbc, rates, inventory, clients);
+    var teller = new FxTellerService(security, jdbc, rates, inventory);
     for (var op : FxData.Operation.values()) {
       var error = assertThrows(GeneralPlatformDomainRuleException.class, () -> teller.confirm(op));
       assertTrue(error.getMessage().contains("disabled"));
@@ -33,7 +31,7 @@ class FxSafetyTest {
     }
     assertThrows(GeneralPlatformDomainRuleException.class, rates::publish);
     verify(actor).validateHasPermissionTo("PUBLISH_BASE_TELLER_FX_RATE");
-    verifyNoInteractions(jdbc, inventory, clients);
+    verifyNoInteractions(jdbc, inventory);
   }
 
   @Test
@@ -47,8 +45,7 @@ class FxSafetyTest {
     var jdbc = mock(JdbcTemplate.class);
     var rates = new FxRateService(security, jdbc);
     var inventory = mock(CashExchangeInventory.class);
-    var clients = mock(ClientReadPlatformService.class);
-    var teller = new FxTellerService(security, jdbc, rates, inventory, clients);
+    var teller = new FxTellerService(security, jdbc, rates, inventory);
     assertThrows(org.springframework.security.access.AccessDeniedException.class, rates::context);
     assertThrows(
         org.springframework.security.access.AccessDeniedException.class, () -> rates.preview(null));
@@ -61,6 +58,6 @@ class FxSafetyTest {
     assertThrows(
         org.springframework.security.access.AccessDeniedException.class,
         () -> teller.confirm(FxData.Operation.PURCHASE));
-    verifyNoInteractions(jdbc, inventory, clients);
+    verifyNoInteractions(jdbc, inventory);
   }
 }
