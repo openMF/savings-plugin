@@ -53,7 +53,8 @@ class CreditOriginationFileIndexApiHttpIntegrationTest extends SavingsIntegratio
           submittedon_date, activation_date, legal_form_enum, created_on_utc, created_by,
           last_modified_on_utc, last_modified_by
         ) VALUES (%s, '9183901', 300, 1, 'Synthetic Company', 'Synthetic Company',
-          DATE '2025-01-01', DATE '2025-01-01', 2, CURRENT_TIMESTAMP, 1, CURRENT_TIMESTAMP, 1);
+          DATE '2025-01-01', DATE '2025-01-01', 2, CURRENT_TIMESTAMP, 1, CURRENT_TIMESTAMP, 1)
+        ON CONFLICT (id) DO NOTHING;
 
         INSERT INTO m_loan (
           id, account_no, client_id, product_id, loan_status_id, loan_type_enum,

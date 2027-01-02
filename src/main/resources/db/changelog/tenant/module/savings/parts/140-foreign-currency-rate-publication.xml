@@ -1,0 +1,104 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+ Copyright since 2026 Mifos Initiative
+
+ This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy
+ of the MPL was not distributed with this file, You can obtain one at http://mozilla.org/MPL/2.0/.
+-->
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.3.xsd">
+    <!--
+     WEB-1863: publication of USD/MXN branch rates. A published rate is a further revision of the
+     WEB-1264 revisions in m_fx_rate_draft, so there is one history per branch, date and pair, and
+     uk_fx_draft_revision also stops two concurrent publications of the same revision. Existing
+     drafts are left as they are: their effective rates stay NULL and none of them is published.
+    -->
+    <changeSet author="fineract" id="ss-140-fx-publication-columns">
+        <addColumn tableName="m_fx_rate_draft">
+            <column name="purchase_rate" type="DECIMAL(32,12)"/>
+            <column name="sale_rate" type="DECIMAL(32,12)"/>
+            <column name="published_by" type="BIGINT"/>
+            <column name="published_at" type="TIMESTAMP"/>
+        </addColumn>
+        <addForeignKeyConstraint baseTableName="m_fx_rate_draft" baseColumnNames="published_by" referencedTableName="m_appuser" referencedColumnNames="id" constraintName="fk_fx_draft_publisher"/>
+    </changeSet>
+    <changeSet author="fineract" id="ss-140-fx-publication-constraints">
+        <sql>
+            ALTER TABLE m_fx_rate_draft DROP CONSTRAINT ck_fx_draft_only;
+            ALTER TABLE m_fx_rate_audit DROP CONSTRAINT ck_fx_audit_action;
+            ALTER TABLE m_fx_rate_draft ADD CONSTRAINT ck_fx_revision CHECK(base_currency='USD' AND quote_currency &lt;&gt; 'USD' AND daily_base_rate &gt; 0 AND version &gt; 0);
+            ALTER TABLE m_fx_rate_draft ADD CONSTRAINT ck_fx_revision_status CHECK(
+                (status='DRAFT' AND published_by IS NULL AND published_at IS NULL)
+                OR (status='PUBLISHED' AND quote_currency='MXN' AND published_by IS NOT NULL AND published_at IS NOT NULL
+                    AND purchase_rate IS NOT NULL AND sale_rate IS NOT NULL));
+            ALTER TABLE m_fx_rate_draft ADD CONSTRAINT ck_fx_revision_rates CHECK(
+                (purchase_rate IS NULL AND sale_rate IS NULL)
+                OR (purchase_rate &gt; 0 AND sale_rate &gt; 0 AND purchase_rate = daily_base_rate + buy_points AND sale_rate = daily_base_rate + sell_points));
+            ALTER TABLE m_fx_rate_audit ADD CONSTRAINT ck_fx_audit_event CHECK(action IN ('DRAFT_CONFIRMED','PUBLISHED') AND (previous_draft_id IS NULL OR previous_draft_id &lt;&gt; draft_id));
+        </sql>
+    </changeSet>
+
+    <!--
+     One row per sign-in of a user who can work with foreign currency. The latest row of a user is
+     the current session. No credential, token or token digest is stored.
+    -->
+    <changeSet author="fineract" id="ss-140-fx-teller-session">
+        <createTable tableName="m_fx_teller_session">
+            <column name="id" type="BIGINT" autoIncrement="true"><constraints primaryKey="true" nullable="false"/></column>
+            <column name="user_id" type="BIGINT"><constraints nullable="false"/></column>
+            <column name="business_date" type="DATE"><constraints nullable="false"/></column>
+            <column name="started_at" type="TIMESTAMP" defaultValueComputed="CURRENT_TIMESTAMP"><constraints nullable="false"/></column>
+        </createTable>
+        <addForeignKeyConstraint baseTableName="m_fx_teller_session" baseColumnNames="user_id" referencedTableName="m_appuser" referencedColumnNames="id" constraintName="fk_fx_session_user"/>
+        <createIndex tableName="m_fx_teller_session" indexName="idx_fx_session_user"><column name="user_id"/><column name="id"/></createIndex>
+        <createIndex tableName="m_fx_teller_session" indexName="idx_fx_session_date"><column name="business_date"/></createIndex>
+        <!-- The published revision a session works with in one branch, fixed when it signed in. -->
+        <createTable tableName="m_fx_session_rate">
+            <column name="id" type="BIGINT" autoIncrement="true"><constraints primaryKey="true" nullable="false"/></column>
+            <column name="session_id" type="BIGINT"><constraints nullable="false"/></column>
+            <column name="office_id" type="BIGINT"><constraints nullable="false"/></column>
+            <column name="business_date" type="DATE"><constraints nullable="false"/></column>
+            <column name="rate_id" type="BIGINT"><constraints nullable="false"/></column>
+            <column name="activated_at" type="TIMESTAMP" defaultValueComputed="CURRENT_TIMESTAMP"><constraints nullable="false"/></column>
+        </createTable>
+        <addUniqueConstraint tableName="m_fx_session_rate" columnNames="session_id,office_id" constraintName="uk_fx_session_rate_office"/>
+        <addForeignKeyConstraint baseTableName="m_fx_session_rate" baseColumnNames="session_id" referencedTableName="m_fx_teller_session" referencedColumnNames="id" constraintName="fk_fx_session_rate_session"/>
+        <addForeignKeyConstraint baseTableName="m_fx_session_rate" baseColumnNames="office_id" referencedTableName="m_office" referencedColumnNames="id" constraintName="fk_fx_session_rate_office"/>
+        <addForeignKeyConstraint baseTableName="m_fx_session_rate" baseColumnNames="rate_id" referencedTableName="m_fx_rate_draft" referencedColumnNames="id" constraintName="fk_fx_session_rate_revision"/>
+    </changeSet>
+
+    <!-- Lets a role approve a publication when maker-checker is switched on for it. -->
+    <changeSet author="fineract" id="ss-140-fx-publication-checker">
+        <sql>
+            INSERT INTO m_permission(grouping,code,entity_name,action_name,can_maker_checker)
+            SELECT 'portfolio','PUBLISH_BASE_TELLER_FX_RATE_CHECKER','BASE_TELLER_FX_RATE','PUBLISH_CHECKER',false
+            WHERE NOT EXISTS(SELECT 1 FROM m_permission WHERE code='PUBLISH_BASE_TELLER_FX_RATE_CHECKER');
+        </sql>
+    </changeSet>
+
+    <!-- Revisions, their audit events, sessions and activations are append-only. -->
+    <changeSet author="fineract" id="ss-140-fx-immutable-pg" dbms="postgresql">
+        <sql splitStatements="false"><![CDATA[
+CREATE FUNCTION fx_history_immutable() RETURNS trigger AS $$
+BEGIN
+  RAISE EXCEPTION 'Foreign currency rate history is append-only' USING ERRCODE = 'integrity_constraint_violation';
+END;
+$$ LANGUAGE plpgsql;
+        ]]></sql>
+        <sql>CREATE TRIGGER trg_fx_revision_immutable BEFORE UPDATE OR DELETE ON m_fx_rate_draft FOR EACH ROW EXECUTE FUNCTION fx_history_immutable();</sql>
+        <sql>CREATE TRIGGER trg_fx_audit_immutable BEFORE UPDATE OR DELETE ON m_fx_rate_audit FOR EACH ROW EXECUTE FUNCTION fx_history_immutable();</sql>
+        <sql>CREATE TRIGGER trg_fx_session_immutable BEFORE UPDATE OR DELETE ON m_fx_teller_session FOR EACH ROW EXECUTE FUNCTION fx_history_immutable();</sql>
+        <sql>CREATE TRIGGER trg_fx_session_rate_immutable BEFORE UPDATE OR DELETE ON m_fx_session_rate FOR EACH ROW EXECUTE FUNCTION fx_history_immutable();</sql>
+    </changeSet>
+    <changeSet author="fineract" id="ss-140-fx-immutable-mysql" dbms="mysql,mariadb">
+        <sql splitStatements="false">CREATE TRIGGER trg_fx_revision_no_update BEFORE UPDATE ON m_fx_rate_draft FOR EACH ROW SIGNAL SQLSTATE '23000' SET MESSAGE_TEXT = 'Foreign currency rate history is append-only'</sql>
+        <sql splitStatements="false">CREATE TRIGGER trg_fx_revision_no_delete BEFORE DELETE ON m_fx_rate_draft FOR EACH ROW SIGNAL SQLSTATE '23000' SET MESSAGE_TEXT = 'Foreign currency rate history is append-only'</sql>
+        <sql splitStatements="false">CREATE TRIGGER trg_fx_audit_no_update BEFORE UPDATE ON m_fx_rate_audit FOR EACH ROW SIGNAL SQLSTATE '23000' SET MESSAGE_TEXT = 'Foreign currency rate history is append-only'</sql>
+        <sql splitStatements="false">CREATE TRIGGER trg_fx_audit_no_delete BEFORE DELETE ON m_fx_rate_audit FOR EACH ROW SIGNAL SQLSTATE '23000' SET MESSAGE_TEXT = 'Foreign currency rate history is append-only'</sql>
+        <sql splitStatements="false">CREATE TRIGGER trg_fx_session_no_update BEFORE UPDATE ON m_fx_teller_session FOR EACH ROW SIGNAL SQLSTATE '23000' SET MESSAGE_TEXT = 'Foreign currency rate history is append-only'</sql>
+        <sql splitStatements="false">CREATE TRIGGER trg_fx_session_no_delete BEFORE DELETE ON m_fx_teller_session FOR EACH ROW SIGNAL SQLSTATE '23000' SET MESSAGE_TEXT = 'Foreign currency rate history is append-only'</sql>
+        <sql splitStatements="false">CREATE TRIGGER trg_fx_session_rate_no_update BEFORE UPDATE ON m_fx_session_rate FOR EACH ROW SIGNAL SQLSTATE '23000' SET MESSAGE_TEXT = 'Foreign currency rate history is append-only'</sql>
+        <sql splitStatements="false">CREATE TRIGGER trg_fx_session_rate_no_delete BEFORE DELETE ON m_fx_session_rate FOR EACH ROW SIGNAL SQLSTATE '23000' SET MESSAGE_TEXT = 'Foreign currency rate history is append-only'</sql>
+    </changeSet>
+</databaseChangeLog>

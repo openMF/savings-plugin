@@ -17,7 +17,6 @@ import org.apache.fineract.infrastructure.core.exception.GeneralPlatformDomainRu
 import org.apache.fineract.infrastructure.core.service.ThreadLocalContextUtil;
 import org.apache.fineract.infrastructure.security.service.PlatformSecurityContext;
 import org.apache.fineract.organisation.office.domain.Office;
-import org.apache.fineract.portfolio.client.service.ClientReadPlatformService;
 import org.apache.fineract.useradministration.domain.AppUser;
 import org.junit.jupiter.api.*;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -63,7 +62,12 @@ class FxTellerPreviewTest {
             1,
             "DRAFT",
             1L,
-            "2026-10-21T00:00:00Z");
+            "2026-10-21T00:00:00Z",
+            null,
+            null,
+            null,
+            null,
+            null);
     when(rates.currency("USD")).thenReturn(new FxData.Currency("USD", "Dollar", 2));
     when(rates.currency("EUR")).thenReturn(new FxData.Currency("EUR", "Euro", 2));
     when(rates.draft(eq(1L), eq(actor))).thenReturn(draft);
@@ -99,8 +103,7 @@ class FxTellerPreviewTest {
               return RETURNS_DEFAULTS.answer(call);
             });
     service =
-        new FxTellerService(
-            security, jdbc, rates, inventory, mock(ClientReadPlatformService.class));
+        new FxTellerService(security, jdbc, rates, inventory, mock(FxActivatedRateReader.class));
   }
 
   @AfterEach

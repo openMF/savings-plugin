@@ -3,6 +3,8 @@ package org.apache.fineract.baseteller.foreigncurrency;
 import static org.apache.fineract.baseteller.foreigncurrency.FxValidation.*;
 
 import java.math.BigDecimal;
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
@@ -13,11 +15,9 @@ import org.apache.fineract.baseteller.data.EndOfDayClosingData.Cashier;
 import org.apache.fineract.baseteller.service.CashExchangeInventory;
 import org.apache.fineract.infrastructure.core.service.DateUtils;
 import org.apache.fineract.infrastructure.core.service.Page;
-import org.apache.fineract.infrastructure.core.service.SearchParameters;
 import org.apache.fineract.infrastructure.security.service.PlatformSecurityContext;
 import org.apache.fineract.portfolio.client.domain.ClientIdentifierStatus;
 import org.apache.fineract.portfolio.client.domain.ClientStatus;
-import org.apache.fineract.portfolio.client.service.ClientReadPlatformService;
 import org.apache.fineract.useradministration.domain.AppUser;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -29,11 +29,14 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 @Transactional(readOnly = true, transactionManager = "jdbcTransactionManager")
 public class FxTellerService {
+  private static final String CUSTOMER =
+      "SELECT c.id,c.account_no,c.display_name,c.office_id,c.status_enum";
+
   private final PlatformSecurityContext security;
   private final JdbcTemplate jdbc;
   private final FxRateService rates;
   private final CashExchangeInventory inventory;
-  private final ClientReadPlatformService clients;
+  private final FxActivatedRateReader activated;
 
   @PreAuthorize("hasAuthority('ALL_FUNCTIONS') or hasAuthority('READ_BASE_TELLER_FX')")
   public FxData.TellerContext context() {
@@ -43,15 +46,17 @@ public class FxTellerService {
     var permissions = new ArrayList<>(List.of("READ_" + TELLER));
     for (var op : FxData.Operation.values())
       if (actor.hasAnyPermission(permission(op))) permissions.add(permission(op));
+    var currencies = rates.currencies();
     return new FxData.TellerContext(
         actor.getId(),
         date.toString(),
         drawer,
-        rates.currencies(),
-        null,
+        currencies,
+        tradingEnabled(currencies) ? NATIONAL_CURRENCY : null,
         rates.currentDrafts(drawer.officeId(), date, actor),
         List.copyOf(permissions),
-        capabilities());
+        capabilities(currencies),
+        activated.activation(actor, drawer.officeId(), date));
   }
 
   @PreAuthorize("hasAuthority('ALL_FUNCTIONS') or hasAuthority('READ_BASE_TELLER_FX')")
@@ -69,35 +74,24 @@ public class FxTellerService {
         || ((number == null || number.isBlank()) && (name == null || name.isBlank())))
       throw invalid(
           "search.invalid", "Supply a customer number or name, offset >= 0 and limit 1-100.");
-    if (number != null && !number.isBlank()) {
-      var rows =
-          jdbc.query(
-              "SELECT c.id,c.account_no,c.display_name,c.office_id,c.status_enum FROM m_client c"
-                  + " JOIN m_office o ON o.id=c.office_id WHERE c.account_no=? AND o.hierarchy LIKE"
-                  + " ?",
-              (rs, i) ->
-                  new FxData.Customer(
-                      rs.getLong(1),
-                      rs.getString(2),
-                      rs.getString(3),
-                      rs.getLong(4),
-                      rs.getInt(5) == ClientStatus.ACTIVE.getValue()),
-              number.trim(),
-              FxRateService.hierarchy(actor));
-      return new Page<>(start == 0 ? rows : List.of(), rows.size());
-    }
-    // Native Fineract search applies the authenticated office scope and search conventions.
-    var found =
-        clients.retrieveAll(
-            SearchParameters.builder()
-                .name(name)
-                .offset(start)
-                .limit(size)
-                .orderBy("id")
-                .sortOrder("ASC")
-                .build());
-    var rows = found.getPageItems().stream().map(c -> customer(c.getId(), actor)).toList();
-    return new Page<>(rows, found.getTotalFilteredRecords());
+    // Plain JDBC on purpose. Fineract's client search opens a JPA transaction, which Spring refuses
+    // to start on the connection that this JDBC transaction already holds.
+    boolean byNumber = number != null && !number.isBlank();
+    String from =
+        " FROM m_client c JOIN m_office o ON o.id=c.office_id WHERE o.hierarchy LIKE ? AND "
+            + (byNumber ? "c.account_no=?" : "LOWER(c.display_name) LIKE LOWER(?) ESCAPE '!'");
+    String hierarchy = FxRateService.hierarchy(actor);
+    String term = byNumber ? number.trim() : "%" + name.trim().replaceAll("[!%_]", "!$0") + "%";
+    Integer total = jdbc.queryForObject("SELECT COUNT(*)" + from, Integer.class, hierarchy, term);
+    var rows =
+        jdbc.query(
+            CUSTOMER + from + " ORDER BY c.id LIMIT ? OFFSET ?",
+            FxTellerService::customer,
+            hierarchy,
+            term,
+            size,
+            start);
+    return new Page<>(rows, total == null ? 0 : total);
   }
 
   @PreAuthorize("hasAuthority('ALL_FUNCTIONS') or hasAuthority('READ_BASE_TELLER_FX')")
@@ -175,7 +169,7 @@ public class FxTellerService {
         candidate,
         usdLeg,
         quoteLeg,
-        capabilities());
+        capabilities(rates.currencies()));
   }
 
   /**
@@ -256,20 +250,24 @@ public class FxTellerService {
   private FxData.Customer customer(Long id, AppUser actor) {
     var rows =
         jdbc.query(
-            "SELECT c.id,c.account_no,c.display_name,c.office_id,c.status_enum FROM m_client c JOIN"
-                + " m_office o ON o.id=c.office_id WHERE c.id=? AND o.hierarchy LIKE ?",
-            (rs, i) ->
-                new FxData.Customer(
-                    rs.getLong(1),
-                    rs.getString(2),
-                    rs.getString(3),
-                    rs.getLong(4),
-                    rs.getInt(5) == ClientStatus.ACTIVE.getValue()),
+            CUSTOMER
+                + " FROM m_client c JOIN m_office o ON o.id=c.office_id WHERE c.id=? AND"
+                + " o.hierarchy LIKE ?",
+            FxTellerService::customer,
             id,
             FxRateService.hierarchy(actor));
     if (rows.size() != 1)
       throw invalid("customer.not.found", "Customer not found in the authenticated office scope.");
     return rows.getFirst();
+  }
+
+  private static FxData.Customer customer(ResultSet rs, int row) throws SQLException {
+    return new FxData.Customer(
+        rs.getLong(1),
+        rs.getString(2),
+        rs.getString(3),
+        rs.getLong(4),
+        rs.getInt(5) == ClientStatus.ACTIVE.getValue());
   }
 
   private void identifier(Long id, Long client, LocalDate date) {

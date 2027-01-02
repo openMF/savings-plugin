@@ -10,11 +10,28 @@ import java.util.List;
 import java.util.Set;
 import org.apache.fineract.infrastructure.core.exception.GeneralPlatformDomainRuleException;
 
-/** Structural validation only: storage bounds do not prescribe a financial rate/rounding policy. */
+/**
+ * Structural validation and the approved USD/MXN rate convention: pesos per dollar, each effective
+ * rate being the daily rate plus its signed points. No rounding policy is applied here.
+ */
 public final class FxValidation {
   private static final Gson GSON = new Gson();
   public static final String RATES = "BASE_TELLER_FX_RATE";
   public static final String TELLER = "BASE_TELLER_FX";
+  public static final String BASE_CURRENCY = "USD";
+  public static final String NATIONAL_CURRENCY = "MXN";
+
+  /** Decimals a screen shows for a rate. Stored and applied rates keep their full precision. */
+  public static final int RATE_DISPLAY_DECIMALS = 4;
+
+  /** What still blocks executing a trade once USD/MXN rates can be published. */
+  private static final List<String> EXECUTION_BLOCKERS =
+      List.of(
+          "FX_ROUNDING_AND_LIMITS_NOT_APPROVED",
+          "CUSTOMER_IDENTIFICATION_POLICY_NOT_APPROVED",
+          "FX_ACCOUNTING_AND_ATOMIC_EXECUTION_NOT_VERIFIED");
+
+  /** Every blocker of a tenant that has not enabled both USD and MXN. */
   public static final List<String> BLOCKERS =
       List.of(
           "NATIONAL_CURRENCY_NOT_VERIFIED",
@@ -27,8 +44,32 @@ public final class FxValidation {
 
   private FxValidation() {}
 
-  public static FxData.Capabilities capabilities() {
-    return new FxData.Capabilities(false, false, false, false, BLOCKERS);
+  public static FxData.Capabilities capabilities(List<FxData.Currency> enabled) {
+    boolean configured = tradingEnabled(enabled);
+    return new FxData.Capabilities(
+        configured, false, false, false, configured ? EXECUTION_BLOCKERS : BLOCKERS);
+  }
+
+  public static boolean tradingEnabled(List<FxData.Currency> enabled) {
+    return enabled.stream()
+        .map(FxData.Currency::code)
+        .toList()
+        .containsAll(List.of(BASE_CURRENCY, NATIONAL_CURRENCY));
+  }
+
+  /** The only pair whose points have an approved meaning. */
+  public static boolean tradable(String base, String quote) {
+    return BASE_CURRENCY.equals(base) && NATIONAL_CURRENCY.equals(quote);
+  }
+
+  /** Points are signed, so both sides are added: 18.2500 + (-0.4500) = 17.8000. */
+  public static BigDecimal effectiveRate(BigDecimal dailyBaseRate, BigDecimal signedPoints) {
+    var rate = dailyBaseRate.add(signedPoints);
+    if (rate.signum() <= 0)
+      throw invalid(
+          "rate.effective.invalid", "The purchase and sale rates of a branch must be positive.");
+    decimal(rate, true);
+    return rate;
   }
 
   public static GeneralPlatformDomainRuleException invalid(String code, String message) {

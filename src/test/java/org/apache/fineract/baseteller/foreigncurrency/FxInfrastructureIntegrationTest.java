@@ -16,6 +16,7 @@ import liquibase.Liquibase;
 import liquibase.database.DatabaseFactory;
 import liquibase.database.jvm.JdbcConnection;
 import liquibase.resource.ClassLoaderResourceAccessor;
+import org.apache.fineract.commands.service.PortfolioCommandSourceWritePlatformService;
 import org.apache.fineract.infrastructure.businessdate.domain.BusinessDateType;
 import org.apache.fineract.infrastructure.core.exception.GeneralPlatformDomainRuleException;
 import org.apache.fineract.infrastructure.core.service.ThreadLocalContextUtil;
@@ -32,8 +33,10 @@ import org.testcontainers.containers.PostgreSQLContainer;
 
 /** Real PostgreSQL, real Liquibase and transaction boundaries. Authentication alone is stubbed. */
 class FxInfrastructureIntegrationTest {
-  private static final String CHANGELOG =
-      "db/changelog/tenant/module/savings/parts/078-create-foreign-currency-drafts.xml";
+  private static final List<String> CHANGELOGS =
+      List.of(
+          "db/changelog/tenant/module/savings/parts/078-create-foreign-currency-drafts.xml",
+          "db/changelog/tenant/module/savings/parts/140-foreign-currency-rate-publication.xml");
   private static PostgreSQLContainer<?> container;
   private static String url, username, password;
   private JdbcTemplate jdbc, root;
@@ -41,6 +44,8 @@ class FxInfrastructureIntegrationTest {
   private TransactionTemplate tx;
   private PlatformSecurityContext security;
   private AppUser actor;
+  private FxRateRevisions revisions;
+  private FxBranchActivations activations;
   private FxRateService rates;
   private String schema;
 
@@ -113,7 +118,9 @@ class FxInfrastructureIntegrationTest {
     when(actor.getOffice()).thenReturn(office);
     when(actor.getId()).thenReturn(1L);
     when(security.authenticatedUser()).thenReturn(actor);
-    rates = new FxRateService(security, jdbc);
+    revisions = new FxRateRevisions(jdbc);
+    activations = new FxBranchActivations(jdbc, revisions);
+    rates = new FxRateService(security, revisions, activations);
     businessDate();
   }
 
@@ -135,7 +142,8 @@ class FxInfrastructureIntegrationTest {
     try (var c = ds.getConnection()) {
       var db =
           DatabaseFactory.getInstance().findCorrectDatabaseImplementation(new JdbcConnection(c));
-      try (var l = new Liquibase(CHANGELOG, new ClassLoaderResourceAccessor(), db)) {
+      for (String changelog : CHANGELOGS) {
+        var l = new Liquibase(changelog, new ClassLoaderResourceAccessor(), db);
         l.update(new Contexts(), new LabelExpression());
       }
     }
@@ -173,8 +181,8 @@ class FxInfrastructureIntegrationTest {
   @Test
   void repeatableMigrationPermissionsAndTenantSchemaScope() throws Exception {
     migrate();
-    assertEquals(3, count("databasechangelog"));
-    assertEquals(6, count("m_permission"));
+    assertEquals(8, count("databasechangelog"));
+    assertEquals(7, count("m_permission"));
     assertEquals(
         6,
         jdbc.queryForObject("SELECT COUNT(*) FROM m_role_permission WHERE role_id=1", Long.class));
@@ -308,11 +316,15 @@ class FxInfrastructureIntegrationTest {
   void disabledPublicationAndTradesHaveZeroPersistedFinancialEffects() {
     save(confirmed(request(0)));
     var teller = new FxTellerService(security, jdbc, rates, null, null);
+    var commands = mock(PortfolioCommandSourceWritePlatformService.class);
+    var publications = new FxRatePublicationService(security, revisions, activations, commands);
     for (int retry = 0; retry < 2; retry++) {
       for (var op : FxData.Operation.values())
         assertThrows(GeneralPlatformDomainRuleException.class, () -> teller.confirm(op));
-      assertThrows(GeneralPlatformDomainRuleException.class, rates::publish);
+      // MXN is not enabled in this tenant, so no publication command may be submitted.
+      assertThrows(GeneralPlatformDomainRuleException.class, () -> publications.publish("{}"));
     }
+    verifyNoInteractions(commands);
     for (String table :
         List.of(
             "m_cashier_transactions",
@@ -336,7 +348,7 @@ class FxInfrastructureIntegrationTest {
                 new FxData.RateRequest(
                     r.effectiveDate(), "USD", "MXN", r.dailyBaseRate(), r.branches(), null)));
     assertThrows(
-        GeneralPlatformDomainRuleException.class, () -> rates.history(3L, null, null, null));
+        GeneralPlatformDomainRuleException.class, () -> rates.history(3L, null, null, null, null));
     assertEquals(0, count("m_fx_rate_draft"));
   }
 }
