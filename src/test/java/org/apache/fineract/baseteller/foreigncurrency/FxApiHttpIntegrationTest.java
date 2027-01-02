@@ -178,8 +178,19 @@ class FxApiHttpIntegrationTest {
     assertEquals(401, call(null, "GET", RATES + "/context", null).statusCode());
     assertEquals(403, call(reader, "GET", RATES + "/context", null).statusCode());
     assertEquals(403, call(reader, "POST", RATES + "/preview", draft(1, 0)).statusCode());
-    for (String path : List.of("/sales", "/purchases", "/sales/preview", "/purchases/preview"))
-      assertEquals(403, call(reader, "POST", TELLER + path, FxValidationTest.TRADE).statusCode());
+    for (String operation : List.of("/sales", "/purchases")) {
+      denied(call(reader, "POST", TELLER + operation + "/quote", Map.of("usdAmount", 1)));
+      denied(call(reader, "POST", TELLER + operation + "/preview", FxTradeValidationTest.TRADE));
+      denied(call(reader, "POST", TELLER + operation, FxTradeValidationTest.EXECUTION));
+    }
+    denied(call(reader, "GET", TELLER + "/execution-policy", null));
+    denied(call(reader, "GET", TELLER + "/transactions/1/receipt", null));
+  }
+
+  /** Refused by permission, not by a rule of the operation itself. */
+  private static void denied(Response r) {
+    assertEquals(403, r.statusCode(), r::asString);
+    assertFalse(r.asString().contains("error.msg.base.teller.fx."), r::asString);
   }
 
   @Test
@@ -211,16 +222,29 @@ class FxApiHttpIntegrationTest {
   void privilegedConfirmationPublicationAndRetriesLeaveEveryFinancialTableUnchanged()
       throws Exception {
     var before = snapshot();
-    for (int retry = 0; retry < 2; retry++)
-      for (String path : List.of(TELLER + "/sales", TELLER + "/purchases", RATES + "/publish")) {
-        var r = call("mifos", "POST", path, Map.of("execute", true, "active", true));
-        assertEquals(403, r.statusCode());
-        assertEquals(
-            "error.msg.base.teller.fx.operation.unsupported",
-            r.jsonPath().getString("errors[0].userMessageGlobalisationCode"));
+    var forged = Map.of("execute", true, "active", true);
+    for (int retry = 0; retry < 2; retry++) {
+      refused("operation.unsupported", call("mifos", "POST", RATES + "/publish", forged));
+      for (String path : List.of("/sales", "/purchases")) {
+        refused("request.malformed", call("mifos", "POST", TELLER + path, forged));
+        // All functions are not enough: a trade needs a teller who works at a drawer.
+        refused(
+            "cashier.required",
+            call("mifos", "POST", TELLER + path, FxTradeValidationTest.EXECUTION));
+        refused(
+            "cashier.required",
+            call("mifos", "POST", TELLER + path + "/preview", FxTradeValidationTest.TRADE));
       }
+    }
     assertEquals(before, snapshot());
     assertEquals(404, call("mifos", "GET", TELLER + "/transactions/1/receipt", null).statusCode());
+  }
+
+  private static void refused(String code, Response r) {
+    assertEquals(403, r.statusCode(), r::asString);
+    assertEquals(
+        "error.msg.base.teller.fx." + code,
+        r.jsonPath().getString("errors[0].userMessageGlobalisationCode"));
   }
 
   @Test

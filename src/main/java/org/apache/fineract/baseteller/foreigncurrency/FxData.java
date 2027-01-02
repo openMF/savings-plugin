@@ -5,9 +5,7 @@ import java.time.LocalDate;
 import java.util.List;
 import org.apache.fineract.baseteller.data.EndOfDayClosingData.Cashier;
 
-/**
- * Branch rates, their activation and incomplete previews. None of these DTOs is an executed trade.
- */
+/** Branch rates, their activation and what a teller's drawer holds. See FxTradeData for trades. */
 public final class FxData {
   private FxData() {}
 
@@ -36,9 +34,10 @@ public final class FxData {
 
   public record Currency(String code, String name, int decimalPlaces) {}
 
+  /** executionEnabled depends on the teller, so rate administration leaves it out. */
   public record Capabilities(
       boolean publicationEnabled,
-      boolean executionEnabled,
+      Boolean executionEnabled,
       boolean checksSupported,
       boolean vouchersSupported,
       List<String> blockers) {}
@@ -215,36 +214,4 @@ public final class FxData {
       List<String> permissions,
       Capabilities capabilities,
       SessionActivation rateActivation) {}
-
-  public record TradeRequest(
-      Long clientId,
-      Long identifierId,
-      String reference,
-      String quoteCurrency,
-      BigDecimal usdAmount,
-      Long rateDraftId,
-      Long rateVersion,
-      List<Quantity> usdDenominations,
-      List<Quantity> quoteDenominations) {}
-
-  public record TradePreview(
-      Operation operation,
-      String status,
-      boolean executable,
-      boolean valuationValidated,
-      Customer customer,
-      Long identifierId,
-      String reference,
-      Cashier cashier,
-      String businessDate,
-      String quotedAt,
-      BigDecimal usdAmount,
-      String quoteCurrency,
-      String nationalCurrency,
-      BigDecimal appliedRate,
-      BigDecimal calculatedNationalAmount,
-      RateDraft candidateRateDraft,
-      CashLeg usdCash,
-      CashLeg quoteCash,
-      Capabilities capabilities) {}
 }

@@ -52,7 +52,8 @@ public final class CashierCashLedger {
         SELECT ct.*, CASE
           WHEN ct.created_date IS NULL THEN CAST(ct.txn_date AS timestamp)
           WHEN ct.entity_type IN ('BASE_TELLER_SERVICE_PAYMENT', 'BASE_TELLER_CREDIT_PAYMENT',
-                                  'BASE_TELLER_RETURNED_CHECK_PAYMENT') THEN ct.created_date
+                                  'BASE_TELLER_RETURNED_CHECK_PAYMENT',
+                                  'BASE_TELLER_FX_TRANSACTION') THEN ct.created_date
           WHEN CAST(:nativeOffset AS integer) IS NOT NULL THEN
             ct.created_date - make_interval(secs => CAST(:nativeOffset AS integer))
           ELSE (ct.created_date AT TIME ZONE :nativeZone) AT TIME ZONE 'UTC'

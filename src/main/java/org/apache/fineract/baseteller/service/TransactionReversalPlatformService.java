@@ -207,7 +207,7 @@ public class TransactionReversalPlatformService {
     canonical(request.historyId(), actor, false);
     Source initial = source(request.historyId(), actor, false);
     if (initial == null)
-      throw invalid("source.unsupported", "This source has no complete reversal mechanism.");
+      throw invalid("source.unsupported", unsupported(sourceType(request.historyId())));
     lockCustody(initial, sourceType(request.historyId()));
     canonical(request.historyId(), actor, false);
     String fingerprint = fingerprint(request);
@@ -495,7 +495,7 @@ public class TransactionReversalPlatformService {
                   rs.getBigDecimal("cash_received"),
                   rs.getBigDecimal("checks_received"),
                   rs.getBigDecimal("outflow").signum() > 0 ? "OUT" : "IN",
-                  new Eligibility(false, "This source has no complete reversal mechanism."),
+                  new Eligibility(false, unsupported(sourceType(historyId))),
                   List.of(),
                   List.of(),
                   List.of(),
@@ -529,7 +529,7 @@ public class TransactionReversalPlatformService {
   private Eligibility eligibility(Source source, String historyId, AppUser actor) {
     String reason =
         source == null
-            ? "This source has no complete reversal mechanism."
+            ? unsupported(sourceType(historyId))
             : reversedId(historyId) != null
                 ? "This transaction is already reversed."
                 : !Set.of("COMPLETED", "CLEARED").contains(source.status())
@@ -655,8 +655,14 @@ public class TransactionReversalPlatformService {
     return handlers.stream()
         .filter(h -> h.sourceType().equals(type))
         .findFirst()
-        .orElseThrow(
-            () -> invalid("source.unsupported", "This source has no complete reversal mechanism."));
+        .orElseThrow(() -> invalid("source.unsupported", unsupported(type)));
+  }
+
+  /** No policy is approved for undoing a trade in two currencies, whose rate may have changed. */
+  private static String unsupported(String sourceType) {
+    return "FX_TRANSACTION".equals(sourceType)
+        ? "Foreign currency trades cannot be reversed: no reversal policy has been approved."
+        : "This source has no complete reversal mechanism.";
   }
 
   private Source source(String historyId, AppUser actor, boolean supervisor) {
