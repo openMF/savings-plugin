@@ -313,14 +313,11 @@ class FxInfrastructureIntegrationTest {
   }
 
   @Test
-  void disabledPublicationAndTradesHaveZeroPersistedFinancialEffects() {
+  void disabledPublicationHasZeroPersistedFinancialEffects() {
     save(confirmed(request(0)));
-    var teller = new FxTellerService(security, jdbc, rates, null, null);
     var commands = mock(PortfolioCommandSourceWritePlatformService.class);
     var publications = new FxRatePublicationService(security, revisions, activations, commands);
     for (int retry = 0; retry < 2; retry++) {
-      for (var op : FxData.Operation.values())
-        assertThrows(GeneralPlatformDomainRuleException.class, () -> teller.confirm(op));
       // MXN is not enabled in this tenant, so no publication command may be submitted.
       assertThrows(GeneralPlatformDomainRuleException.class, () -> publications.publish("{}"));
     }

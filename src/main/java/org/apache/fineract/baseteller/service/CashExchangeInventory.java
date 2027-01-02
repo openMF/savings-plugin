@@ -179,7 +179,25 @@ public class CashExchangeInventory {
               "h.cashier_id=:cashier",
               -1,
               "false",
-              "d.direction='DELIVERED'"));
+              "d.direction='DELIVERED'"),
+          new Source(
+              "m_fx_transaction_leg",
+              "m_fx_transaction_denomination",
+              "leg_id",
+              "h.business_date",
+              "h.cash_total",
+              "h.cashier_id=:cashier AND h.direction='INFLOW'",
+              1,
+              "false"),
+          new Source(
+              "m_fx_transaction_leg",
+              "m_fx_transaction_denomination",
+              "leg_id",
+              "h.business_date",
+              "h.cash_total",
+              "h.cashier_id=:cashier AND h.direction='OUTFLOW'",
+              -1,
+              "false"));
 
   public Map<String, Long> quantities(Long cashierId, String currency, LocalDate date) {
     Map<String, Long> result = new HashMap<>();
@@ -262,6 +280,7 @@ SELECT 1 FROM m_cashier_transactions ct
             AND NOT EXISTS (SELECT 1 FROM m_cash_allocation a WHERE a.status='COMPLETED' AND (a.source_cashier_transaction_id=ct.id OR a.destination_cashier_transaction_id=ct.id))
             AND NOT EXISTS (SELECT 1 FROM m_cash_teller_transfer_currency p WHERE p.source_cashier_transaction_id=ct.id OR p.destination_cashier_transaction_id=ct.id)
             AND NOT EXISTS (SELECT 1 FROM m_cash_drawer_pickup_currency p WHERE p.source_cashier_transaction_id=ct.id OR p.destination_cashier_transaction_id=ct.id)
+            AND NOT EXISTS (SELECT 1 FROM m_fx_transaction_leg f WHERE f.cashier_transaction_id=ct.id)
             AND NOT EXISTS (SELECT 1 FROM m_service_payment a WHERE a.status='COMPLETED' AND a.cashier_transaction_id=ct.id)
             AND NOT EXISTS (SELECT 1 FROM m_base_teller_credit_payment a WHERE a.status='COMPLETED' AND a.payment_method='CASH' AND a.cashier_transaction_id=ct.id)
             AND NOT EXISTS (SELECT 1 FROM m_base_teller_returned_check_payment a WHERE a.status='COMPLETED' AND a.cashier_transaction_id=ct.id)

@@ -25,6 +25,7 @@ import org.apache.fineract.baseteller.data.TransactionHistoryDenominationLineDat
 import org.apache.fineract.baseteller.data.TransactionHistoryDenominationStatus;
 import org.apache.fineract.baseteller.data.TransactionHistoryDenominationsData;
 import org.apache.fineract.baseteller.data.TransactionHistoryDetailData;
+import org.apache.fineract.baseteller.data.TransactionHistoryForeignCurrencyData;
 import org.apache.fineract.baseteller.data.TransactionHistoryItemData;
 import org.apache.fineract.baseteller.data.TransactionHistoryOptionData;
 import org.apache.fineract.baseteller.data.TransactionHistoryQuery;
@@ -33,6 +34,7 @@ import org.apache.fineract.baseteller.data.TransactionHistoryReportData;
 import org.apache.fineract.baseteller.data.TransactionHistorySearchData;
 import org.apache.fineract.baseteller.data.TransactionHistoryTellerData;
 import org.apache.fineract.baseteller.data.TransactionHistoryTotalsData;
+import org.apache.fineract.baseteller.foreigncurrency.FxTradeService;
 import org.apache.fineract.baseteller.transfer.AccountTransferPlatformService;
 import org.apache.fineract.infrastructure.core.exception.GeneralPlatformDomainRuleException;
 import org.apache.fineract.infrastructure.core.exception.PlatformDataIntegrityException;
@@ -74,6 +76,17 @@ public class TransactionHistoryReadPlatformServiceImpl
           "status", "h.status",
           "reference", "h.reference");
 
+  private static final String FX_TRANSACTION = "FX_TRANSACTION";
+
+  /** A trade is one record with two currencies, so its amounts travel beside the single-currency ones. */
+  private static final String FX_COLUMNS =
+      ",fxt.operation fx_operation,fxt.base_currency fx_base_currency,fxt.base_amount"
+          + " fx_base_amount,fxt.quote_currency fx_quote_currency,fxt.quote_amount fx_quote_amount,"
+          + "fxt.applied_rate fx_applied_rate,fxt.reference fx_reference";
+
+  private static final String FX_JOIN =
+      " LEFT JOIN m_fx_transaction fxt ON h.source_type='FX_TRANSACTION' AND fxt.id=h.source_id";
+
   private final NamedParameterJdbcTemplate jdbcTemplate;
   private final PlatformSecurityContext securityContext;
   private final BaseTellerReadPlatformService baseTellerReadPlatformService;
@@ -86,6 +99,7 @@ public class TransactionHistoryReadPlatformServiceImpl
   private final CashTransferPlatformService cashTransferPlatformService;
   private final AccountTransferPlatformService accountTransferPlatformService;
   private final org.apache.fineract.baseteller.withdrawal.WithdrawalPlatformService withdrawalPlatformService;
+  private final FxTradeService fxTradeService;
 
   @Override
   public TransactionHistoryContextData context() {
@@ -131,8 +145,11 @@ public class TransactionHistoryReadPlatformServiceImpl
         historyCte()
             + " SELECT h.*,oc.decimal_places,c.display_name client_name,CAST(c.external_id AS"
             + " varchar) identification, t.name teller_name,s.display_name cashier_name,o.name"
-            + " office_name, COALESCE(au.username,CAST(h.cashier_id AS varchar)) cashier_code FROM"
-            + " history h JOIN m_office o ON o.id=h.office_id LEFT JOIN m_organisation_currency oc"
+            + " office_name, COALESCE(au.username,CAST(h.cashier_id AS varchar)) cashier_code"
+            + FX_COLUMNS
+            + " FROM history h"
+            + FX_JOIN
+            + " JOIN m_office o ON o.id=h.office_id LEFT JOIN m_organisation_currency oc"
             + " ON UPPER(oc.code)=h.currency_code LEFT JOIN m_client c ON c.id=h.client_id LEFT"
             + " JOIN m_tellers t ON t.id=h.teller_id LEFT JOIN m_cashiers ca ON ca.id=h.cashier_id"
             + " LEFT JOIN m_staff s ON s.id=ca.staff_id LEFT JOIN m_appuser au ON au.staff_id=s.id"
@@ -194,6 +211,16 @@ public class TransactionHistoryReadPlatformServiceImpl
           exchangeLines(key.sourceId(), "RECEIVED"),
           exchangeLines(key.sourceId(), "DELIVERED"));
     }
+    if (FX_TRANSACTION.equals(key.sourceType())) {
+      return new TransactionHistoryDenominationsData(
+          historyId,
+          false,
+          List.of(),
+          false,
+          List.of(),
+          foreignCurrencyLines(key.sourceId(), "INFLOW"),
+          foreignCurrencyLines(key.sourceId(), "OUTFLOW"));
+    }
     final DenominationSource source = denominationSource(key.sourceType());
     if (source == null) {
       return new TransactionHistoryDenominationsData(historyId, false, List.of(), false, List.of());
@@ -238,6 +265,10 @@ public class TransactionHistoryReadPlatformServiceImpl
           case "CASH_EXCHANGE" ->
               "SELECT currency_code,received_total,delivered_total FROM m_cash_exchange"
                   + " WHERE id=:id";
+          case FX_TRANSACTION ->
+              "SELECT currency_code,CASE WHEN direction='INFLOW' THEN cash_total ELSE 0 END,"
+                  + "CASE WHEN direction='OUTFLOW' THEN cash_total ELSE 0 END"
+                  + " FROM m_fx_transaction_leg WHERE transaction_id=:id ORDER BY currency_code";
           default -> {
             final DenominationSource source = denominationSource(key.sourceType());
             yield source == null
@@ -268,7 +299,7 @@ public class TransactionHistoryReadPlatformServiceImpl
     if ("ACCOUNT_TRANSFER".equals(key.sourceType())) {
       return TransactionHistoryDenominationStatus.NOT_APPLICABLE;
     }
-    final boolean exchange = "CASH_EXCHANGE".equals(key.sourceType());
+    final boolean exchange = Set.of("CASH_EXCHANGE", FX_TRANSACTION).contains(key.sourceType());
     final List<TransactionHistoryDenominationLineData> lines =
         exchange ? recorded.receivedDenominations() : recorded.operationDenominations();
     if (lines.isEmpty() && (!exchange || recorded.deliveredDenominations().isEmpty())) {
@@ -346,6 +377,7 @@ public class TransactionHistoryReadPlatformServiceImpl
           case "CASH_ALLOCATION" -> cashAllocationReadPlatformService.reprint(key.sourceId());
           case "CASHIER_CLOSING" -> cashManagementReadPlatformService.closing(key.sourceId());
           case "CASH_EXCHANGE" -> cashExchangePlatformService.receipt(key.sourceId());
+          case FX_TRANSACTION -> fxTradeService.receipt(key.sourceId());
           case "CASH_TRANSFER" -> cashTransferPlatformService.receipt(key.sourceId());
           case "CASH_DRAWER_PICKUP" -> cashDrawerPickupPlatformService.receipt(key.sourceId());
           case "SAVINGS_WITHDRAWAL" -> withdrawalPlatformService.receipt(key.sourceId());
@@ -401,7 +433,10 @@ public class TransactionHistoryReadPlatformServiceImpl
             + effectiveInflow(perspective)
             + " effective_inflow,"
             + effectiveOutflow(perspective)
-            + " effective_outflow FROM history h"
+            + " effective_outflow"
+            + FX_COLUMNS
+            + " FROM history h"
+            + FX_JOIN
             + " JOIN m_office o ON o.id=h.office_id"
             + " LEFT JOIN m_organisation_currency oc ON UPPER(oc.code)=h.currency_code"
             + where
@@ -435,7 +470,27 @@ public class TransactionHistoryReadPlatformServiceImpl
         rs.getString("status"),
         rs.getString("reference"),
         nullableLong(rs, "cashier_id"),
-        nullableLong(rs, "client_id"));
+        nullableLong(rs, "client_id"),
+        foreignCurrency(rs));
+  }
+
+  private static TransactionHistoryForeignCurrencyData foreignCurrency(final ResultSet rs)
+      throws SQLException {
+    final String operation = rs.getString("fx_operation");
+    if (operation == null) {
+      return null;
+    }
+    final boolean sale = "SALE".equals(operation);
+    return new TransactionHistoryForeignCurrencyData(
+        operation,
+        rs.getString("fx_base_currency"),
+        rs.getBigDecimal("fx_base_amount"),
+        sale ? "OUTFLOW" : "INFLOW",
+        rs.getString("fx_quote_currency"),
+        rs.getBigDecimal("fx_quote_amount"),
+        sale ? "INFLOW" : "OUTFLOW",
+        rs.getBigDecimal("fx_applied_rate"),
+        rs.getString("fx_reference"));
   }
 
   private TransactionHistoryDetailData mapDetail(final ResultSet rs, final String historyId)
@@ -481,7 +536,8 @@ public class TransactionHistoryReadPlatformServiceImpl
         rs.getBigDecimal("adjustment"),
         rs.getBigDecimal("total_amount"),
         cancellation,
-        rs.getBoolean("receipt_supported"));
+        rs.getBoolean("receipt_supported"),
+        foreignCurrency(rs));
   }
 
   private ResolvedQuery validate(
@@ -558,7 +614,9 @@ public class TransactionHistoryReadPlatformServiceImpl
     if (query.currencyCode() != null) {
       params.put("currencyCode", query.currencyCode());
       where.append(" AND (UPPER(h.currency_code)=:currencyCode OR (h.source_type='CASH_TRANSFER' AND h.currency_code IS NULL"
-          + " AND EXISTS(SELECT 1 FROM m_cash_teller_transfer_currency tc WHERE tc.transfer_id=h.source_id AND tc.currency_code=:currencyCode)))");
+          + " AND EXISTS(SELECT 1 FROM m_cash_teller_transfer_currency tc WHERE tc.transfer_id=h.source_id AND tc.currency_code=:currencyCode))"
+          + " OR (h.source_type='FX_TRANSACTION' AND h.currency_code IS NULL"
+          + " AND EXISTS(SELECT 1 FROM m_fx_transaction_leg f WHERE f.transaction_id=h.source_id AND f.currency_code=:currencyCode)))");
     }
     appendEqual(where, params, "status", "status", query.status());
     appendEqual(where, params, "transaction_type", "transactionType", query.type());
@@ -886,6 +944,25 @@ public class TransactionHistoryReadPlatformServiceImpl
                 rs.getString(6)));
   }
 
+  private List<TransactionHistoryDenominationLineData> foreignCurrencyLines(
+      final Long id, final String direction) {
+    return jdbcTemplate.query(
+        "SELECT f.currency_code,d.denomination_identifier,d.denomination_value,d.quantity,"
+            + "d.line_total,d.denomination_type FROM m_fx_transaction_denomination d"
+            + " JOIN m_fx_transaction_leg f ON f.id=d.leg_id WHERE f.transaction_id=:id"
+            + " AND f.direction=:direction"
+            + " ORDER BY d.denomination_value DESC,d.denomination_identifier",
+        Map.of("id", id, "direction", direction),
+        (rs, row) ->
+            new TransactionHistoryDenominationLineData(
+                rs.getString(1),
+                rs.getString(2),
+                rs.getBigDecimal(3),
+                rs.getLong(4),
+                rs.getBigDecimal(5),
+                rs.getString(6)));
+  }
+
   private static String historyId(final String sourceType, final Long sourceId) {
     return sourceType + ":" + sourceId;
   }
@@ -1059,6 +1136,13 @@ public class TransactionHistoryReadPlatformServiceImpl
         CAST(0 AS decimal(19,6)),e.received_total,NULL,NULL,NULL,e.received_total,NULL,NULL,NULL,true,e.created_by
       FROM m_cash_exchange e
       UNION ALL
+      SELECT 'FX_TRANSACTION',f.id,f.completed_at,f.business_date,
+        CONCAT('FOREIGN_CURRENCY_',f.operation),'CASH','FOREIGN_CURRENCY',f.status,f.folio,CONCAT_WS(' ',f.folio,f.reference),
+        NULL,CAST(0 AS decimal(19,6)),CAST(0 AS decimal(19,6)),
+        f.client_id,f.office_id,f.teller_id,f.cashier_id,f.cashier_id,f.cashier_id,
+        CAST(0 AS decimal(19,6)),NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,true,f.created_by
+      FROM m_fx_transaction f WHERE f.status='COMPLETED'
+      UNION ALL
       SELECT 'CASHIER_CLOSING',r.id,r.completed_on_utc,r.business_date,'CLOSE_CASHIER','MIXED',
         'CASHIER_RECONCILIATION',r.status,r.receipt_number,r.receipt_number,UPPER(r.currency_code),
         CAST(0 AS decimal(19,6)),COALESCE(r.settled_cash_total,r.cash_total)+r.check_total,NULL,r.office_id,r.teller_id,r.cashier_id,r.cashier_id,r.cashier_id,
@@ -1094,6 +1178,7 @@ public class TransactionHistoryReadPlatformServiceImpl
         AND NOT EXISTS (SELECT 1 FROM m_cash_allocation a WHERE a.source_cashier_transaction_id=ct.id OR a.destination_cashier_transaction_id=ct.id)
         AND NOT EXISTS (SELECT 1 FROM m_cash_teller_transfer_currency p WHERE p.source_cashier_transaction_id=ct.id OR p.destination_cashier_transaction_id=ct.id)
         AND NOT EXISTS (SELECT 1 FROM m_cash_drawer_pickup_currency p WHERE p.source_cashier_transaction_id=ct.id OR p.destination_cashier_transaction_id=ct.id)
+        AND NOT EXISTS (SELECT 1 FROM m_fx_transaction_leg f WHERE f.cashier_transaction_id=ct.id)
         AND NOT EXISTS (SELECT 1 FROM m_cashier_reconciliation r WHERE r.cashier_transaction_id=ct.id)
         AND NOT EXISTS (SELECT 1 FROM m_cash_operation_transaction x WHERE x.cashier_transaction_id=ct.id)
     ), history AS (
@@ -1124,9 +1209,9 @@ public class TransactionHistoryReadPlatformServiceImpl
         + ", h.status"
         + ", h.reference"
         + ", h.searchable_reference"
-        + ", COALESCE(tc.currency_code,h.currency_code) currency_code"
-        + ", h.inflow"
-        + ", h.outflow"
+        + ", COALESCE(tc.currency_code,fx.currency_code,h.currency_code) currency_code"
+        + ", CASE WHEN fx.direction='INFLOW' THEN fx.cash_total ELSE h.inflow END inflow"
+        + ", CASE WHEN fx.direction='OUTFLOW' THEN fx.cash_total ELSE h.outflow END outflow"
         + ", h.client_id"
         + ", h.office_id"
         + ", h.teller_id"
@@ -1138,13 +1223,14 @@ public class TransactionHistoryReadPlatformServiceImpl
         + ", h.checks_received"
         + ", h.change_amount"
         + ", h.adjustment"
-        + ", COALESCE(tc.cash_total,h.total_amount) total_amount"
+        + ", COALESCE(tc.cash_total,fx.cash_total,h.total_amount) total_amount"
         + ", h.cancellation_reason"
         + ", h.cancellation_user"
         + ", h.cancellation_date"
         + ", h.receipt_supported"
         + ", h.performed_by"
-        + " FROM history h LEFT JOIN m_cash_teller_transfer_currency tc ON h.source_type='CASH_TRANSFER' AND tc.transfer_id=h.source_id) ";
+        + " FROM history h LEFT JOIN m_cash_teller_transfer_currency tc ON h.source_type='CASH_TRANSFER' AND tc.transfer_id=h.source_id"
+        + " LEFT JOIN m_fx_transaction_leg fx ON h.source_type='FX_TRANSACTION' AND fx.transaction_id=h.source_id) ";
   }
 
   private record Scope(
