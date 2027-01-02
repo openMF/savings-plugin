@@ -275,7 +275,16 @@ class FxPublicationApiHttpIntegrationTest {
         Long.parseLong(fineract.read("SELECT id FROM m_cashiers WHERE staff_id=" + staff));
     fund(cashier, office);
     return new Branch(
-        office, cashier, user("teller", office, staff, "READ_BASE_TELLER_FX", "READ_CLIENT"));
+        office,
+        cashier,
+        user(
+            "teller",
+            office,
+            staff,
+            "READ_BASE_TELLER_FX",
+            "READ_CLIENT",
+            "CREATE_BASE_TELLER_FX_SALE",
+            "CREATE_BASE_TELLER_FX_PURCHASE"));
   }
 
   /** The drawer's recorded opening for today, which the teller context requires. */
@@ -467,9 +476,11 @@ class FxPublicationApiHttpIntegrationTest {
       assertEquals(first.get("publishedBy"), event.getAsJsonObject().get("operatorId"));
     }
 
-    // Trading stays blocked, the public conversion API sees nothing, no other table is written.
-    for (String path : List.of("/sales", "/purchases"))
-      refused("operation.unsupported", call("mifos", "POST", TELLER + path, Map.of()));
+    // An activated rate still requires an approved execution policy to quote a trade.
+    for (String path : List.of("/sales/quote", "/purchases/quote"))
+      refused(
+          "policy.required",
+          call(branch.teller(), "POST", TELLER + path, Map.of("usdAmount", 1)));
     assertEquals(
         0,
         ok("mifos", "GET", "/exchange-rates?sourceCurrencyCode=USD&targetCurrencyCode=MXN", null)
