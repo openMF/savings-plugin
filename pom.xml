@@ -158,10 +158,18 @@
         <artifactId>swagger-annotations</artifactId>
         <version>${swagger.version}</version>
       </dependency>
+      <!-- Fineract supplies OpenPDF at runtime. PDFBox independently checks generated documents in tests. -->
+      <dependency>
+        <groupId>com.github.librepdf</groupId>
+        <artifactId>openpdf</artifactId>
+        <version>3.0.4</version>
+        <scope>provided</scope>
+      </dependency>
       <dependency>
         <groupId>org.apache.pdfbox</groupId>
         <artifactId>pdfbox</artifactId>
         <version>3.0.8</version>
+        <scope>test</scope>
       </dependency>
       <!-- Spreadsheets. Fineract already contains it with the full schemas, which replace the lite ones. -->
       <dependency>

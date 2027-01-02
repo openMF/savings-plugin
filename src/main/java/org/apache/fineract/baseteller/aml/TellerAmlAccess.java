@@ -7,6 +7,7 @@ import lombok.RequiredArgsConstructor;
 import org.apache.fineract.baseteller.service.CreditPaymentCashierResolver;
 import org.apache.fineract.infrastructure.core.exception.AbstractPlatformResourceNotFoundException;
 import org.apache.fineract.infrastructure.core.service.ThreadLocalContextUtil;
+import org.apache.fineract.infrastructure.security.exception.NoAuthorizationException;
 import org.apache.fineract.infrastructure.security.service.PlatformSecurityContext;
 import org.apache.fineract.portfolio.client.domain.ClientStatus;
 import org.apache.fineract.portfolio.loanaccount.domain.LoanStatus;
@@ -33,29 +34,44 @@ class TellerAmlAccess {
   AppUser user(String permission) {
     tenant();
     AppUser user = security.authenticatedUser();
-    user.validateHasPermissionTo(permission);
+    try {
+      user.validateHasPermissionTo(permission);
+    } catch (NoAuthorizationException ex) {
+      if (("CREATE_" + RESOURCE).equals(permission)) {
+        throw invalid("permission.screening", "The operator lacks the AML screening permission.");
+      }
+      throw ex;
+    }
     return user;
   }
 
   Scope teller(AppUser user, Transaction t) {
-    switch (t.operation()) {
-      case DEPOSIT -> {
-        user.validateHasCreatePermission("BASE_TELLER_DEPOSIT");
-        user.validateHasPermissionTo("DEPOSIT_SAVINGSACCOUNT");
-      }
-      case WITHDRAWAL -> {
-        user.validateHasCreatePermission("BASE_TELLER_WITHDRAWAL");
-        user.validateHasPermissionTo("WITHDRAWAL_SAVINGSACCOUNT");
-      }
-      case CREDIT_PAYMENT -> {
-        user.validateHasCreatePermission("BASE_TELLER_CREDIT_PAYMENT");
-        user.validateHasPermissionTo("REPAYMENT_LOAN");
-      }
-    }
+    OperationPermissions permissions =
+        switch (t.operation()) {
+          case DEPOSIT ->
+              new OperationPermissions("CREATE_BASE_TELLER_DEPOSIT", "DEPOSIT_SAVINGSACCOUNT");
+          case WITHDRAWAL ->
+              new OperationPermissions(
+                  "CREATE_BASE_TELLER_WITHDRAWAL", "WITHDRAWAL_SAVINGSACCOUNT");
+          case CREDIT_PAYMENT ->
+              new OperationPermissions("CREATE_BASE_TELLER_CREDIT_PAYMENT", "REPAYMENT_LOAN");
+        };
+    requireOperationPermission(user, permissions.plugin(), "permission.operation.plugin");
+    requireOperationPermission(user, permissions.nativePermission(), "permission.operation.native");
     var cashier = cashiers.resolve(user);
     return new Scope(
         tenant(), user.getId(), cashier.getOfficeId(), cashier.getTellerId(), cashier.getId());
   }
+
+  private static void requireOperationPermission(AppUser user, String permission, String code) {
+    try {
+      user.validateHasPermissionTo(permission);
+    } catch (NoAuthorizationException ex) {
+      throw invalid(code, "The operator lacks the required transaction permission: " + permission);
+    }
+  }
+
+  private record OperationPermissions(String plugin, String nativePermission) {}
 
   CustomerType customer(Transaction t, AppUser user) {
     boolean loan = t.operation() == Operation.CREDIT_PAYMENT;

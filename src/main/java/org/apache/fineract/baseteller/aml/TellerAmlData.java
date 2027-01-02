@@ -136,7 +136,27 @@ public final class TellerAmlData {
       String policyVersion,
       Instant screenedAt,
       Instant expiresAt,
-      boolean escalationRequired) {}
+      boolean escalationRequired,
+      Review reviewDisposition) {
+    public Status(
+        String correlationId,
+        Decision decision,
+        String reason,
+        String policyVersion,
+        Instant screenedAt,
+        Instant expiresAt,
+        boolean escalationRequired) {
+      this(
+          correlationId,
+          decision,
+          reason,
+          policyVersion,
+          screenedAt,
+          expiresAt,
+          escalationRequired,
+          null);
+    }
+  }
 
   record Assessment(
       Decision decision,
