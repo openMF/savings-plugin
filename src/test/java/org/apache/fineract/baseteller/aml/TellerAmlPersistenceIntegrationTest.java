@@ -23,6 +23,7 @@ import liquibase.resource.ClassLoaderResourceAccessor;
 import org.apache.fineract.baseteller.service.CreditPaymentCashierResolver;
 import org.apache.fineract.infrastructure.businessdate.domain.BusinessDateType;
 import org.apache.fineract.infrastructure.core.domain.FineractPlatformTenant;
+import org.apache.fineract.infrastructure.core.exception.GeneralPlatformDomainRuleException;
 import org.apache.fineract.infrastructure.core.service.ThreadLocalContextUtil;
 import org.apache.fineract.infrastructure.core.service.tenant.TenantDetailsService;
 import org.apache.fineract.infrastructure.security.exception.NoAuthorizationException;
@@ -335,16 +336,30 @@ class TellerAmlPersistenceIntegrationTest {
     assertNotNull(maintenance().deliveries(false).getFirst().deliveredAt());
   }
 
+  private void assertPermissionDenial(
+      String permission, String code, org.junit.jupiter.api.function.Executable action) {
+    doThrow(new NoAuthorizationException("denied")).when(actor).validateHasPermissionTo(permission);
+    var error = assertThrows(GeneralPlatformDomainRuleException.class, action);
+    assertEquals("error.msg.base.teller.aml." + code, error.getGlobalisationMessageCode());
+    doNothing().when(actor).validateHasPermissionTo(permission);
+  }
+
   @Test
   void permissionAndTenantChecksAndVerifiedSignatureAreIndependentOfScreening() {
     var transaction = transaction(Operation.DEPOSIT, Method.CASH, "300000", 1);
-    doThrow(new NoAuthorizationException("denied"))
-        .when(actor)
-        .validateHasPermissionTo("DEPOSIT_SAVINGSACCOUNT");
-    assertThrows(
-        NoAuthorizationException.class,
+    assertPermissionDenial(
+        "CREATE_BASE_TELLER_AML",
+        "permission.screening",
+        () -> access.user("CREATE_BASE_TELLER_AML"));
+    assertPermissionDenial(
+        "CREATE_BASE_TELLER_DEPOSIT",
+        "permission.operation.plugin",
         () -> screening.screen(transaction, "forbidden", actor, "PREVIEW"));
-    doNothing().when(actor).validateHasPermissionTo("DEPOSIT_SAVINGSACCOUNT");
+    assertPermissionDenial(
+        "DEPOSIT_SAVINGSACCOUNT",
+        "permission.operation.native",
+        () -> screening.screen(transaction, "forbidden", actor, "PREVIEW"));
+    assertEquals(0, count("m_teller_aml_decision"));
     var wrongOwner =
         new Transaction(
             Operation.DEPOSIT,

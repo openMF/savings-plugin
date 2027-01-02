@@ -73,23 +73,21 @@ class TellerAmlScreeningService {
 
   Status current(Recorded record) {
     Status status = record.status();
-    if (status.decision() != Decision.ALLOW && status.decision() != Decision.ALERT) return status;
+    boolean review = status.decision() == Decision.REVIEW_REQUIRED;
+    if (!review && status.decision() != Decision.ALLOW && status.decision() != Decision.ALERT) {
+      return status;
+    }
+    Review disposition = review ? reviewDisposition(status.correlationId()) : null;
+    if (disposition == Review.DENY) return withDisposition(status, disposition);
     Instant now = Instant.now();
     var policy = store.policy(DateUtils.getBusinessLocalDate());
     if (policy != null
         && policy.version().equals(status.policyVersion())
-        && status.expiresAt() != null
-        && status.expiresAt().isAfter(now)) {
-      var fresh = freshSources(policy, now);
-      var evidence = store.evidence(status.correlationId());
-      if (fresh.size() == policy.rules().size()
-          && !evidence.isEmpty()
-          && evidence.stream()
-              .allMatch(
-                  item ->
-                      fresh.containsKey(item.source())
-                          && fresh.get(item.source()).version().equals(item.version())))
-        return status;
+        && (status.expiresAt() == null ? review : status.expiresAt().isAfter(now))) {
+      // An incomplete party directory can require review before provider evidence exists.
+      if ((review && status.screenedAt() == null) || currentSources(status, policy, now)) {
+        return disposition == null ? status : withDisposition(status, disposition);
+      }
     }
     return new Status(
         status.correlationId(),
@@ -99,6 +97,39 @@ class TellerAmlScreeningService {
         status.screenedAt(),
         status.expiresAt(),
         status.escalationRequired());
+  }
+
+  private Review reviewDisposition(String correlation) {
+    return store.events(correlation).stream()
+        .map(AuditEvent::event)
+        .filter(event -> event.equals("REVIEW_DENY") || event.equals("REVIEW_REQUEST_RESCREEN"))
+        .map(event -> Review.valueOf(event.substring("REVIEW_".length())))
+        .findFirst()
+        .orElse(null);
+  }
+
+  private static Status withDisposition(Status status, Review disposition) {
+    return new Status(
+        status.correlationId(),
+        status.decision(),
+        status.reason(),
+        status.policyVersion(),
+        status.screenedAt(),
+        status.expiresAt(),
+        status.escalationRequired(),
+        disposition);
+  }
+
+  private boolean currentSources(Status status, Policy policy, Instant now) {
+    var fresh = freshSources(policy, now);
+    var evidence = store.evidence(status.correlationId());
+    return fresh.size() == policy.rules().size()
+        && !evidence.isEmpty()
+        && evidence.stream()
+            .allMatch(
+                item ->
+                    fresh.containsKey(item.source())
+                        && fresh.get(item.source()).version().equals(item.version()));
   }
 
   private Assessment assess(

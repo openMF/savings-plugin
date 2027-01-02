@@ -76,7 +76,7 @@ public class TellerAmlApiResource {
     if (request == null)
       throw invalid("review.invalid", "Provide a review action and case reference.");
     reviews.review(
-        record(id, reviewer, false, false), reviewer, request.action(), request.caseReference());
+        currentForReview(id, reviewer, false), reviewer, request.action(), request.caseReference());
     return Response.noContent().build();
   }
 
@@ -84,7 +84,7 @@ public class TellerAmlApiResource {
   @Path("/screenings/{id}/escalation")
   public TellerAmlEscalationService.FormStatus issue(@PathParam("id") String id) {
     AppUser reviewer = access.user(REVIEW);
-    return escalations.issue(record(id, reviewer, false, false), reviewer);
+    return escalations.issue(currentForReview(id, reviewer, true), reviewer);
   }
 
   @GET
@@ -114,7 +114,7 @@ public class TellerAmlApiResource {
     if (evidence == null)
       throw invalid("signature.invalid", "Provide the signature evidence reference.");
     return escalations.verify(
-        record(id, reviewer, false, false), reviewer, evidence.evidenceReference());
+        currentForReview(id, reviewer, true), reviewer, evidence.evidenceReference());
   }
 
   @GET
@@ -137,6 +137,18 @@ public class TellerAmlApiResource {
       @QueryParam("pendingOnly") boolean pendingOnly) {
     access.user(NOTIFICATIONS);
     return maintenance.deliveries(pendingOnly);
+  }
+
+  private Recorded currentForReview(String id, AppUser reviewer, boolean formAction) {
+    var recorded = record(id, reviewer, true, false);
+    var status = screening.current(recorded);
+    if (!id.equals(status.correlationId())
+        || status.decision() == Decision.UNAVAILABLE
+        || status.decision() == Decision.BLOCK
+        || (formAction && status.reviewDisposition() != null)) {
+      throw invalid("review.stale", "Use an eligible current screening decision.");
+    }
+    return recorded;
   }
 
   private Recorded record(String id, AppUser actor, boolean latest, boolean ownerOnly) {
